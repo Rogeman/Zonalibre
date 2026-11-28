@@ -413,8 +413,15 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
                     author_user.insert(a.author_id, *uid);
                     continue;
                 }
-                // ¿ya existe una cuenta nueva con ese email? Entonces es suya.
-                let existing: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE email = ?").bind(&email).fetch_optional(db).await?;
+                // ¿ya existe una cuenta nueva con ese email *confirmado*? Entonces es suya.
+                // (Sin confirmar no: cualquiera podría haberse registrado con el email de otro.)
+                let existing: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE email = ? AND email_verified = 1").bind(&email).fetch_optional(db).await?;
+                let unverified: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE email = ? AND email_verified = 0").bind(&email).fetch_optional(db).await?;
+                if let Some(uid) = unverified {
+                    // la cuenta sin confirmar pierde el email: el dueño real lo recupera pidiendo contraseña
+                    sqlx::query("UPDATE users SET email = CONCAT('sin-confirmar-', id, '@invalid.zonalibre.org'), disabled = 1 WHERE id = ?").bind(uid).execute(db).await?;
+                    tracing::warn!("cuenta {uid} sin confirmar con el email de un autor antiguo: desactivada");
+                }
                 if let Some(uid) = existing {
                     by_email.insert(email.clone(), uid);
                     author_user.insert(a.author_id, uid);
