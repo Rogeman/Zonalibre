@@ -133,6 +133,11 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
             };
             let propia = freq.get(&md5).copied().unwrap_or(0) < GENERICA;
             let mut texto = crate::import_mt::https_zonalibre(&texto);
+            let mut outfile = r.template_outfile.clone().filter(|o| !o.trim().is_empty());
+            // blogs con publicación dinámica de MT: su Main Index no tenía fichero; aquí es index.html
+            if outfile.is_none() && kind == "index" && r.template_name.eq_ignore_ascii_case("Main Index") {
+                outfile = Some("index.html".into());
+            }
             // StyleCatcher escribía el tema elegido en el CSS publicado, no siempre en la plantilla
             if let (Some(root), Some(dir), Some(of)) = (&opts.legacy_root, &legacy_dir, &outfile) {
                 if of.to_ascii_lowercase().ends_with(".css") {
@@ -144,11 +149,6 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
                         }
                     }
                 }
-            }
-            let mut outfile = r.template_outfile.clone().filter(|o| !o.trim().is_empty());
-            // blogs con publicación dinámica de MT: su Main Index no tenía fichero; aquí es index.html
-            if outfile.is_none() && kind == "index" && r.template_name.eq_ignore_ascii_case("Main Index") {
-                outfile = Some("index.html".into());
             }
             elegidas.push((kind, r.template_name.clone(), outfile, texto, propia));
         }
