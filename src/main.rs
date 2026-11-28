@@ -41,6 +41,9 @@ enum Cmd {
         /// También los blogs con plantillas genéricas
         #[arg(long)]
         all: bool,
+        /// Carpeta de los blogs antiguos (para tomar la hoja de estilos publicada)
+        #[arg(long)]
+        legacy_root: Option<std::path::PathBuf>,
         /// Regenerar los blogs al terminar
         #[arg(long)]
         build: bool,
@@ -110,8 +113,8 @@ async fn main() -> Result<()> {
                 println!("Generados {} blogs en {:?}", ids.len(), t.elapsed());
             }
         }
-        Cmd::ImportMtTemplates { source, only, all, build } => {
-            let hechos = import_mt_templates::run(&db, &import_mt_templates::Opts { source, only, all }).await?;
+        Cmd::ImportMtTemplates { source, only, all, legacy_root, build } => {
+            let hechos = import_mt_templates::run(&db, &import_mt_templates::Opts { source, only, all, legacy_root }).await?;
             println!("{} blogs con plantilla propia", hechos.len());
             if build {
                 for name in &hechos {

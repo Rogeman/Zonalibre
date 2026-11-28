@@ -21,6 +21,9 @@ pub struct Opts {
     pub only: Vec<String>,
     /// Pasar también a modo "mt" los blogs con plantillas genéricas
     pub all: bool,
+    /// Carpeta de los blogs antiguos: de ahí se toma la hoja de estilos publicada cuando
+    /// StyleCatcher la cambió sin tocar la plantilla.
+    pub legacy_root: Option<std::path::PathBuf>,
 }
 
 /// Una plantilla genérica la comparten al menos estos blogs
@@ -86,14 +89,14 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
     .into_iter()
     .collect();
 
-    let mut blogs: Vec<(i64, String, i64)> =
-        sqlx::query_as("SELECT id, name, legacy_mt_id FROM blogs WHERE legacy_mt_id IS NOT NULL ORDER BY id").fetch_all(db).await?;
+    let mut blogs: Vec<(i64, String, i64, Option<String>)> =
+        sqlx::query_as("SELECT id, name, legacy_mt_id, legacy_dir FROM blogs WHERE legacy_mt_id IS NOT NULL ORDER BY id").fetch_all(db).await?;
     if !opts.only.is_empty() {
         blogs.retain(|b| opts.only.iter().any(|o| o.eq_ignore_ascii_case(&b.1)));
     }
 
     let mut hechos = Vec::new();
-    for (bid, name, legacy) in blogs {
+    for (bid, name, legacy, legacy_dir) in blogs {
         // No pisar plantillas ya importadas (pueden tener cambios hechos desde el panel),
         // salvo que se pida ese blog expresamente con --only.
         if opts.only.is_empty() {
@@ -129,7 +132,19 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
                 _ => (r.text.as_deref().map(dec).unwrap_or_default(), r.md5.clone()),
             };
             let propia = freq.get(&md5).copied().unwrap_or(0) < GENERICA;
-            let texto = crate::import_mt::https_zonalibre(&texto);
+            let mut texto = crate::import_mt::https_zonalibre(&texto);
+            // StyleCatcher escribía el tema elegido en el CSS publicado, no siempre en la plantilla
+            if let (Some(root), Some(dir), Some(of)) = (&opts.legacy_root, &legacy_dir, &outfile) {
+                if of.to_ascii_lowercase().ends_with(".css") {
+                    let f = root.join(dir).join(of.trim_start_matches('/'));
+                    if let Ok(publicado) = std::fs::read(&f) {
+                        let publicado = dec(&publicado);
+                        if publicado.contains("StyleCatcher theme addition") {
+                            texto = publicado;
+                        }
+                    }
+                }
+            }
             let mut outfile = r.template_outfile.clone().filter(|o| !o.trim().is_empty());
             // blogs con publicación dinámica de MT: su Main Index no tenía fichero; aquí es index.html
             if outfile.is_none() && kind == "index" && r.template_name.eq_ignore_ascii_case("Main Index") {
