@@ -276,7 +276,7 @@ fn quitar_formularios_cerrados(d: &Data, html: &str) -> String {
     if !html.to_ascii_lowercase().contains("<form") {
         return html.to_string();
     }
-    form.replace_all(html, |c: &regex_lite::Captures| {
+    let out = form.replace_all(html, |c: &regex_lite::Captures| {
         let f = c.get(0).unwrap().as_str();
         let cabecera = f.split('>').next().unwrap_or("").to_ascii_lowercase();
         if !(cabecera.contains("mt-comments.cgi") || cabecera.contains("/comentar/")) {
@@ -290,7 +290,27 @@ fn quitar_formularios_cerrados(d: &Data, html: &str) -> String {
             .is_some_and(|e| e.comments_enabled);
         if abierta { f.to_string() } else { String::new() }
     })
-    .to_string()
+    .to_string();
+    // Plantillas a las que les falta el </form>: se oculta el formulario y se le quita el destino
+    static ABRE: OnceLock<regex_lite::Regex> = OnceLock::new();
+    let abre = ABRE.get_or_init(|| regex_lite::Regex::new(r#"(?is)<form\b[^>]*(mt-comments\.cgi|/comentar/)[^>]*>"#).unwrap());
+    let mut res = String::with_capacity(out.len());
+    let mut ultimo = 0;
+    for m in abre.find_iter(&out) {
+        let resto = &out[m.end()..(m.end() + 3000).min(out.len())];
+        let resto = &resto[..(0..=resto.len()).rev().find(|&i| resto.is_char_boundary(i)).unwrap_or(0)];
+        let abierta = entry
+            .captures(resto)
+            .and_then(|c| c.get(1).or(c.get(2)))
+            .and_then(|v| v.as_str().parse::<i64>().ok())
+            .and_then(|id| d.entries.iter().find(|e| e.out_id == id))
+            .is_some_and(|e| e.comments_enabled);
+        res.push_str(&out[ultimo..m.start()]);
+        res.push_str(if abierta { m.as_str() } else { r##"<form hidden style="display:none" action="#">"## });
+        ultimo = m.end();
+    }
+    res.push_str(&out[ultimo..]);
+    res
 }
 
 // ------------------------------------------------------------ rutas
