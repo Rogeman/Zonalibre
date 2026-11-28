@@ -11,7 +11,7 @@ if [ -n "$(git status --porcelain)" ]; then echo "Hay cambios sin commit; despli
 
 echo "== Compilando $REV en claudiobox"
 ssh $BUILD 'rm -rf ~/build/zonalibre && mkdir -p ~/build/zonalibre'
-git archive --format=tar HEAD | ssh $BUILD 'tar -x -C ~/build/zonalibre && cd ~/build/zonalibre && ~/.cargo/bin/cargo build -q --release --target x86_64-unknown-linux-musl'
+git archive --format=tar HEAD | ssh $BUILD 'tar -x -C ~/build/zonalibre && cd ~/build/zonalibre && CC_x86_64_unknown_linux_musl=gcc ~/.cargo/bin/cargo build -q --release --target x86_64-unknown-linux-musl'
 
 echo "== Copiando al servidor"
 ssh $BUILD 'cat ~/build/zonalibre/target/x86_64-unknown-linux-musl/release/zonalibre' | ssh $SERVER 'cat > /tmp/zonalibre.new && chmod 755 /tmp/zonalibre.new && /tmp/zonalibre.new --version'
