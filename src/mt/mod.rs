@@ -218,19 +218,19 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
         let portada = t.name.eq_ignore_ascii_case("Main Index") || of.trim_start_matches('/').to_ascii_lowercase().starts_with("index.");
         let vars: &[&str] = if portada { &["main_index"] } else { &["archive_index"] };
         let page = render_page_vars(d, &parse::parse(&t.text), Page::Index, vars);
-        out.push((format!("/{}", of.trim_start_matches('/')), finish(of, page)));
+        out.push((format!("/{}", of.trim_start_matches('/')), finish(d, of, page)));
     }
     if let Some(t) = find_tpl(d, "individual", d.mt.individual_template.as_deref()) {
         let nodes = parse::parse(&t.text);
         for (i, e) in d.entries.iter().enumerate() {
-            out.push((e.path.clone(), finish(&e.path, render_page_vars(d, &nodes, Page::Individual(i), &["entry_archive", "archive_template"]))));
+            out.push((e.path.clone(), finish(d, &e.path, render_page_vars(d, &nodes, Page::Individual(i), &["entry_archive", "archive_template"]))));
         }
     }
     if let Some(t) = find_tpl(d, "archive", d.mt.monthly_template.as_deref()) {
         let nodes = parse::parse(&t.text);
         for &(y, m) in &d.months {
             let path = monthly_path(d, y, m);
-            out.push((path.clone(), finish(&path, render_page_vars(d, &nodes, Page::Monthly(y, m), &["archive_template", "datebased_archive", "monthly_archive", "archive_listing"]))));
+            out.push((path.clone(), finish(d, &path, render_page_vars(d, &nodes, Page::Monthly(y, m), &["archive_template", "datebased_archive", "monthly_archive", "archive_listing"]))));
         }
     }
     out
@@ -250,15 +250,47 @@ fn find_tpl<'a>(d: &'a Data, kind: &str, name: Option<&str>) -> Option<&'a Tpl> 
         .or_else(|| d.templates.iter().find(|t| t.kind == kind))
 }
 
-fn finish(path: &str, body: String) -> String {
+fn finish(d: &Data, path: &str, body: String) -> String {
     let p = path.to_ascii_lowercase();
     if p.ends_with(".css") {
         sanitize_css_output(&body)
     } else if p.ends_with(".xml") || p.ends_with(".rdf") || p.ends_with(".js") {
         body
     } else {
-        sanitize_html_output(&body)
+        quitar_formularios_cerrados(d, &sanitize_html_output(&body))
     }
+}
+
+/// Quita los formularios de comentarios (POST a mt-comments.cgi o /comentar/) de las entradas que
+/// no los admiten ahora. Muchas plantillas de MT4 los ponen dentro de MTEntryIfAllowComments, que
+/// solo mira si la entrada los tuvo activados, no si siguen abiertos.
+fn quitar_formularios_cerrados(d: &Data, html: &str) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<(regex_lite::Regex, regex_lite::Regex)> = OnceLock::new();
+    let (form, entry) = RE.get_or_init(|| {
+        (
+            regex_lite::Regex::new(r"(?is)<form\b[^>]*>.*?</form\s*>").unwrap(),
+            regex_lite::Regex::new(r#"(?is)name\s*=\s*["']?entry_id["']?[^>]*?value\s*=\s*["']?(\d+)|value\s*=\s*["']?(\d+)["']?[^>]*?name\s*=\s*["']?entry_id"#).unwrap(),
+        )
+    });
+    if !html.to_ascii_lowercase().contains("<form") {
+        return html.to_string();
+    }
+    form.replace_all(html, |c: &regex_lite::Captures| {
+        let f = c.get(0).unwrap().as_str();
+        let cabecera = f.split('>').next().unwrap_or("").to_ascii_lowercase();
+        if !(cabecera.contains("mt-comments.cgi") || cabecera.contains("/comentar/")) {
+            return f.to_string();
+        }
+        let abierta = entry
+            .captures(f)
+            .and_then(|m| m.get(1).or(m.get(2)))
+            .and_then(|v| v.as_str().parse::<i64>().ok())
+            .and_then(|id| d.entries.iter().find(|e| e.out_id == id))
+            .is_some_and(|e| e.comments_enabled);
+        if abierta { f.to_string() } else { String::new() }
+    })
+    .to_string()
 }
 
 // ------------------------------------------------------------ rutas
