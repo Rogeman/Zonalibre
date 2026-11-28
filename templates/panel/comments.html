@@ -1,0 +1,33 @@
+{% extends "layout.html" %}
+{% block title %}Comentarios · {{ blog.title }}{% endblock %}
+{% block main %}
+<h1>{{ blog.title }}</h1>
+<nav class="subnav">
+  <a href="/b/{{ blog.name }}">Entradas</a>
+  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
+  <a class="activo" href="/b/{{ blog.name }}/comentarios">Comentarios</a>
+  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
+</nav>
+<nav class="subnav">
+  <a {% if estado == "pending" %}class="activo"{% endif %} href="?estado=pending">Pendientes</a>
+  <a {% if estado == "approved" %}class="activo"{% endif %} href="?estado=approved">Publicados</a>
+  <a {% if estado == "spam" %}class="activo"{% endif %} href="?estado=spam">Spam</a>
+</nav>
+<div class="carta">
+{% for c in comments %}
+  <div class="comentario">
+    <p class="meta"><b>{{ c.author_name }}</b>{% if c.author_email %} · {{ c.author_email }}{% endif %}{% if c.author_url %} · {{ c.author_url }}{% endif %} · {{ c.date }} · IP {{ c.ip }}<br>
+      en <a href="/b/{{ blog.name }}/post/{{ c.post_id }}">{{ c.post_title }}</a></p>
+    <p style="white-space:pre-wrap">{{ c.body }}</p>
+    {% for accion, texto in [("aprobar", "Publicar"), ("pendiente", "A pendientes"), ("spam", "Spam"), ("borrar", "Borrar")] %}
+      {% if not (accion == "aprobar" and estado == "approved") and not (accion == "pendiente" and estado == "pending") and not (accion == "spam" and estado == "spam") %}
+      <form method="post" action="/b/{{ blog.name }}/comentarios/{{ c.id }}/{{ accion }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="{% if accion == 'aprobar' %}{% elif accion == 'borrar' %}peligro{% else %}secundario{% endif %}">{{ texto }}</button></form>
+      {% endif %}
+    {% endfor %}
+  </div>
+{% else %}
+  <p class="vacio">No hay comentarios aquí.</p>
+{% endfor %}
+</div>
+{% endblock %}

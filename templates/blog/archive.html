@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Archivo · {{ blog.title }}{% endblock %}
+{% block main %}
+<h1>Archivo</h1>
+{% for m in months %}
+<section class="mes">
+  <h2>{{ m.label }}</h2>
+  <ul>{% for p in m.posts %}<li><a href="{{ p.url }}">{{ p.title }}</a> <span class="fecha">{{ p.day }}</span></li>{% endfor %}</ul>
+</section>
+{% else %}
+<p class="vacio">Todavía no hay entradas.</p>
+{% endfor %}
+{% endblock %}

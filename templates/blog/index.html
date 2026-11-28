@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block main %}
+{% for p in posts %}
+<article class="entrada">
+  <h2 class="entrada-titulo"><a href="{{ p.url }}">{{ p.title }}</a></h2>
+  <p class="fecha">{{ p.date }}{% if p.author %} · {{ p.author }}{% endif %}</p>
+  <div class="cuerpo">{{ p.html|safe }}</div>
+  <p class="pie-entrada"><a href="{{ p.url }}">Enlace permanente</a>{% if p.comments_enabled or p.comment_count %} · <a href="{{ p.url }}#comentarios">{{ p.comment_count }} comentario{% if p.comment_count != 1 %}s{% endif %}</a>{% endif %}</p>
+</article>
+{% else %}
+<p class="vacio">Todavía no hay entradas.</p>
+{% endfor %}
+{% if prev_url or next_url %}
+<nav class="paginas">
+  {% if next_url %}<a href="{{ next_url }}">← Entradas anteriores</a>{% endif %}
+  {% if prev_url %}<a class="mas-nuevas" href="{{ prev_url }}">Entradas más recientes →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

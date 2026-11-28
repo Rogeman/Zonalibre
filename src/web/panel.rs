@@ -1,0 +1,865 @@
+//! Panel de los usuarios: cuenta, blogs, entradas, aspecto, comentarios.
+
+use super::{check_csrf, check_origin, client_ip, page, AppError, AppState, Auth, MaybeAuth};
+use crate::auth::{self, Session, SESSION_COOKIE, SESSION_DAYS};
+use crate::db::{self, Blog, BlogWithRole, Post};
+use minijinja::value::Serde;
+use crate::generator;
+use crate::mailer;
+use crate::render;
+use crate::themes::{self, Settings};
+use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::Form;
+use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
+use minijinja::{context, Value};
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
+use std::time::Duration;
+
+type R = Result<Response, AppError>;
+
+#[derive(Deserialize, Default)]
+pub struct Flash {
+    #[serde(default)]
+    ok: String,
+}
+
+async fn my_blogs(st: &AppState, uid: i64) -> Result<Vec<BlogWithRole>, AppError> {
+    Ok(sqlx::query_as::<_, BlogWithRole>(
+        "SELECT b.id, b.name, b.title, m.role FROM blogs b JOIN blog_members m ON m.blog_id = b.id
+         WHERE m.user_id = ? ORDER BY b.title",
+    )
+    .bind(uid)
+    .fetch_all(&st.db)
+    .await?)
+}
+
+/// Contexto común de todas las páginas del panel con sesión.
+pub(super) async fn base(st: &AppState, s: &Session) -> Result<Value, AppError> {
+    Ok(context! {
+        user => Serde(&s.user),
+        csrf => &s.csrf,
+        blogs => Serde(my_blogs(st, s.user.id).await?),
+        base_domain => &st.cfg.base_domain,
+        scheme => &st.cfg.scheme,
+    })
+}
+
+/// Blog al que el usuario tiene acceso, con su rol ("owner" / "author").
+pub(super) async fn access(st: &AppState, s: &Session, name: &str) -> Result<(Blog, String), AppError> {
+    let blog = db::blog_by_name(&st.db, name).await?.ok_or(AppError::NotFound)?;
+    let role = match db::role_in_blog(&st.db, s.user.id, blog.id).await? {
+        Some(r) => r,
+        None if s.user.is_admin => "owner".into(),
+        None => return Err(AppError::Forbidden),
+    };
+    Ok((blog, role))
+}
+
+async fn owner_access(st: &AppState, s: &Session, name: &str) -> Result<Blog, AppError> {
+    let (b, role) = access(st, s, name).await?;
+    if role != "owner" {
+        return Err(AppError::Forbidden);
+    }
+    Ok(b)
+}
+
+async fn rebuild(st: &AppState, blog_id: i64) -> Result<(), AppError> {
+    generator::build_blog(&st.cfg, &st.db, blog_id).await?;
+    Ok(())
+}
+
+fn session_cookie(st: &AppState, token: String) -> Cookie<'static> {
+    // Sin Domain: la cookie es solo de panel.zonalibre.org, los blogs no la ven.
+    Cookie::build((SESSION_COOKIE, token))
+        .path("/")
+        .http_only(true)
+        .secure(!st.cfg.dev)
+        .same_site(SameSite::Lax)
+        .max_age(time_days(SESSION_DAYS))
+        .build()
+}
+
+fn time_days(d: i64) -> time::Duration {
+    time::Duration::days(d)
+}
+
+// ===================== inicio, login, registro =====================
+
+pub async fn home(State(st): State<AppState>, MaybeAuth(s): MaybeAuth, Query(f): Query<Flash>) -> R {
+    let Some(s) = s else { return Ok(Redirect::to("/entrar").into_response()) };
+    page("home.html", context! { ok => f.ok, ..base(&st, &s).await? })
+}
+
+pub async fn login_form(MaybeAuth(s): MaybeAuth) -> R {
+    if s.is_some() {
+        return Ok(Redirect::to("/").into_response());
+    }
+    page("login.html", context! {})
+}
+
+#[derive(Deserialize)]
+pub struct LoginForm {
+    usuario: String,
+    password: String,
+}
+
+pub async fn login(
+    State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Form(f): Form<LoginForm>,
+) -> R {
+    check_origin(&st, &headers)?;
+    let ip = client_ip(&st, &headers, addr);
+    if !st.limiter.allow("login", ip, 10, Duration::from_secs(600)) {
+        return Err(AppError::TooMany);
+    }
+    let user = sqlx::query_as::<_, db::User>(sqlx::AssertSqlSafe(format!(
+        "SELECT {} FROM users WHERE (username = ? OR email = ?) AND disabled = 0",
+        db::USER_COLS
+    )))
+    .bind(f.usuario.trim())
+    .bind(f.usuario.trim())
+    .fetch_optional(&st.db)
+    .await?;
+    let ok = match &user {
+        Some(u) => auth::verify_password(&f.password, &u.password_hash),
+        None => {
+            // mismo coste aunque el usuario no exista
+            let _ = auth::verify_password(&f.password, "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+            false
+        }
+    };
+    if !ok {
+        return page("login.html", context! { error => "Usuario o contraseña incorrectos.", usuario => f.usuario });
+    }
+    let token = auth::create_session(&st.db, user.unwrap().id).await?;
+    Ok((jar.add(session_cookie(&st, token)), Redirect::to("/")).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct CsrfOnly {
+    pub csrf: String,
+}
+
+pub async fn logout(State(st): State<AppState>, Auth(s): Auth, headers: HeaderMap, jar: CookieJar, Form(f): Form<CsrfOnly>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    auth::delete_session(&st.db, &s.token_hash).await?;
+    Ok((jar.remove(Cookie::build(SESSION_COOKIE).path("/").build()), Redirect::to("/entrar")).into_response())
+}
+
+pub async fn register_form(MaybeAuth(s): MaybeAuth) -> R {
+    if s.is_some() {
+        return Ok(Redirect::to("/").into_response());
+    }
+    page("register.html", context! {})
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct RegisterForm {
+    usuario: String,
+    email: String,
+    nombre: String,
+    password: String,
+    #[serde(default)]
+    sitio: String, // trampa para bots
+}
+
+pub async fn register(
+    State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Form(f): Form<RegisterForm>,
+) -> R {
+    check_origin(&st, &headers)?;
+    let ip = client_ip(&st, &headers, addr);
+    if !f.sitio.is_empty() || !st.limiter.allow("registro", ip, 5, Duration::from_secs(3600)) {
+        return Err(AppError::TooMany);
+    }
+    let usuario = f.usuario.trim().to_string();
+    let email = f.email.trim().to_lowercase();
+    let nombre = f.nombre.trim().to_string();
+    let err = |m: &str| page("register.html", context! { error => m, form => Serde(&f) });
+    if let Err(m) = render::valid_username(&usuario) {
+        return err(m);
+    }
+    if !email.contains('@') || email.len() > 120 || email.contains(char::is_whitespace) {
+        return err("El email no parece válido.");
+    }
+    if f.password.chars().count() < 10 {
+        return err("La contraseña debe tener al menos 10 caracteres.");
+    }
+    if nombre.is_empty() || nombre.chars().count() > 60 {
+        return err("Pon un nombre para mostrar (máximo 60 caracteres).");
+    }
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE username = ? OR email = ?")
+        .bind(&usuario)
+        .bind(&email)
+        .fetch_optional(&st.db)
+        .await?;
+    if exists.is_some() {
+        return err("Ese usuario o email ya está registrado.");
+    }
+    let first: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(&st.db).await?;
+    let uid: i64 = sqlx::query_scalar(
+        "INSERT INTO users (username, email, password_hash, display_name, is_admin) VALUES (?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(&usuario)
+    .bind(&email)
+    .bind(auth::hash_password(&f.password)?)
+    .bind(&nombre)
+    .bind(first == 0) // el primer usuario es administrador
+    .fetch_one(&st.db)
+    .await?;
+    send_verification(&st, uid, &email).await?;
+    let token = auth::create_session(&st.db, uid).await?;
+    Ok((jar.add(session_cookie(&st, token)), Redirect::to("/?ok=registrado")).into_response())
+}
+
+async fn send_verification(st: &AppState, uid: i64, email: &str) -> Result<(), AppError> {
+    let t = auth::create_email_token(&st.db, uid, "verify", 48).await?;
+    let link = format!("{}/verificar?t={t}", st.cfg.panel_url);
+    mailer::send(&st.cfg, email, "Confirma tu email en zonalibre", &format!("Hola,\n\nPara confirmar tu email abre este enlace:\n{link}\n\nCaduca en 48 horas.")).await;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct TokenQ {
+    #[serde(default)]
+    t: String,
+}
+
+pub async fn verify_email(State(st): State<AppState>, Query(q): Query<TokenQ>) -> R {
+    match auth::take_email_token(&st.db, &q.t, "verify").await? {
+        Some(uid) => {
+            sqlx::query("UPDATE users SET email_verified = 1 WHERE id = ?").bind(uid).execute(&st.db).await?;
+            Ok(Redirect::to("/?ok=verificado").into_response())
+        }
+        None => page("message.html", context! { title => "Enlace no válido", message => "El enlace ha caducado o ya se usó. Entra en tu cuenta y pide otro." }),
+    }
+}
+
+pub async fn resend_verification(State(st): State<AppState>, Auth(s): Auth, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    if !s.user.email_verified {
+        send_verification(&st, s.user.id, &s.user.email).await?;
+    }
+    Ok(Redirect::to("/?ok=reenviado").into_response())
+}
+
+pub async fn forgot_form() -> R {
+    page("forgot.html", context! {})
+}
+
+#[derive(Deserialize)]
+pub struct ForgotForm {
+    email: String,
+}
+
+pub async fn forgot(
+    State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(f): Form<ForgotForm>,
+) -> R {
+    check_origin(&st, &headers)?;
+    let ip = client_ip(&st, &headers, addr);
+    if !st.limiter.allow("recuperar", ip, 5, Duration::from_secs(3600)) {
+        return Err(AppError::TooMany);
+    }
+    let email = f.email.trim().to_lowercase();
+    let uid: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE email = ? AND disabled = 0")
+        .bind(&email)
+        .fetch_optional(&st.db)
+        .await?;
+    if let Some(uid) = uid {
+        let t = auth::create_email_token(&st.db, uid, "reset", 2).await?;
+        let link = format!("{}/restablecer?t={t}", st.cfg.panel_url);
+        mailer::send(&st.cfg, &email, "Cambiar tu contraseña de zonalibre", &format!("Hola,\n\nPara elegir una contraseña nueva abre este enlace:\n{link}\n\nCaduca en 2 horas. Si no lo has pedido tú, ignora este email.")).await;
+    }
+    // misma respuesta exista o no la cuenta
+    page("message.html", context! { title => "Revisa tu correo", message => "Si ese email tiene cuenta, te hemos enviado un enlace para cambiar la contraseña." })
+}
+
+pub async fn reset_form(Query(q): Query<TokenQ>) -> R {
+    page("reset.html", context! { t => q.t })
+}
+
+#[derive(Deserialize)]
+pub struct ResetForm {
+    t: String,
+    password: String,
+}
+
+pub async fn reset(State(st): State<AppState>, headers: HeaderMap, Form(f): Form<ResetForm>) -> R {
+    check_origin(&st, &headers)?;
+    if f.password.chars().count() < 10 {
+        return page("reset.html", context! { t => f.t, error => "La contraseña debe tener al menos 10 caracteres." });
+    }
+    let Some(uid) = auth::take_email_token(&st.db, &f.t, "reset").await? else {
+        return page("message.html", context! { title => "Enlace no válido", message => "El enlace ha caducado o ya se usó. Pide otro." });
+    };
+    sqlx::query("UPDATE users SET password_hash = ?, email_verified = 1 WHERE id = ?")
+        .bind(auth::hash_password(&f.password)?)
+        .bind(uid)
+        .execute(&st.db)
+        .await?;
+    // cerrar todas las sesiones abiertas
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(uid).execute(&st.db).await?;
+    Ok(Redirect::to("/entrar").into_response())
+}
+
+pub async fn account_form(State(st): State<AppState>, Auth(s): Auth, Query(f): Query<Flash>) -> R {
+    page("account.html", context! { ok => f.ok, ..base(&st, &s).await? })
+}
+
+#[derive(Deserialize)]
+pub struct AccountForm {
+    csrf: String,
+    nombre: String,
+    #[serde(default)]
+    actual: String,
+    #[serde(default)]
+    nueva: String,
+}
+
+pub async fn account(State(st): State<AppState>, Auth(s): Auth, headers: HeaderMap, Form(f): Form<AccountForm>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let nombre = f.nombre.trim();
+    if nombre.is_empty() || nombre.chars().count() > 60 {
+        return page("account.html", context! { error => "Nombre no válido.", ..base(&st, &s).await? });
+    }
+    sqlx::query("UPDATE users SET display_name = ? WHERE id = ?").bind(nombre).bind(s.user.id).execute(&st.db).await?;
+    if !f.nueva.is_empty() {
+        if !auth::verify_password(&f.actual, &s.user.password_hash) {
+            return page("account.html", context! { error => "La contraseña actual no es correcta.", ..base(&st, &s).await? });
+        }
+        if f.nueva.chars().count() < 10 {
+            return page("account.html", context! { error => "La contraseña nueva debe tener al menos 10 caracteres.", ..base(&st, &s).await? });
+        }
+        sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+            .bind(auth::hash_password(&f.nueva)?)
+            .bind(s.user.id)
+            .execute(&st.db)
+            .await?;
+        sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
+            .bind(s.user.id)
+            .bind(&s.token_hash)
+            .execute(&st.db)
+            .await?;
+    }
+    // el nombre aparece en las entradas: regenerar sus blogs
+    for b in my_blogs(&st, s.user.id).await? {
+        rebuild(&st, b.id).await?;
+    }
+    Ok(Redirect::to("/cuenta?ok=guardado").into_response())
+}
+
+// ===================== blogs =====================
+
+pub async fn new_blog_form(State(st): State<AppState>, Auth(s): Auth) -> R {
+    page("new_blog.html", context! { ..base(&st, &s).await? })
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct NewBlogForm {
+    #[serde(skip_serializing)]
+    csrf: String,
+    nombre: String,
+    titulo: String,
+    #[serde(default)]
+    descripcion: String,
+}
+
+pub async fn new_blog(State(st): State<AppState>, Auth(s): Auth, headers: HeaderMap, Form(f): Form<NewBlogForm>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let name = f.nombre.trim().to_lowercase();
+    let titulo = f.titulo.trim();
+    if let Err(m) = validate_new_blog(&st, &s, &name, titulo).await? {
+        return page("new_blog.html", context! { error => m, form => Serde(&f), ..base(&st, &s).await? });
+    }
+    let mut tx = st.db.begin().await?;
+    let bid: i64 = sqlx::query_scalar("INSERT INTO blogs (name, title, description, settings) VALUES (?, ?, ?, '{}') RETURNING id")
+        .bind(&name)
+        .bind(titulo)
+        .bind(f.descripcion.trim())
+        .fetch_one(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO blog_members (blog_id, user_id, role) VALUES (?, ?, 'owner')")
+        .bind(bid)
+        .bind(s.user.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    rebuild(&st, bid).await?;
+    Ok(Redirect::to(&format!("/b/{name}?ok=creado")).into_response())
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct PostRow {
+    id: i64,
+    title: String,
+    status: String,
+    published_at: Option<chrono::NaiveDateTime>,
+    updated_at: chrono::NaiveDateTime,
+    author: Option<String>,
+    author_id: Option<i64>,
+    comments_enabled: bool,
+}
+
+pub async fn blog_home(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<Flash>) -> R {
+    let (blog, role) = access(&st, &s, &name).await?;
+    let posts = sqlx::query_as::<_, PostRow>(
+        "SELECT p.id, p.title, p.status, p.published_at, p.updated_at, u.display_name AS author, p.author_id, p.comments_enabled
+         FROM posts p LEFT JOIN users u ON u.id = p.author_id
+         WHERE p.blog_id = ? ORDER BY (p.status = 'draft') DESC, p.published_at DESC, p.id DESC LIMIT 500",
+    )
+    .bind(blog.id)
+    .fetch_all(&st.db)
+    .await?;
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.blog_id = ? AND c.status = 'pending'",
+    )
+    .bind(blog.id)
+    .fetch_one(&st.db)
+    .await?;
+    let posts: Vec<Value> = posts
+        .into_iter()
+        .map(|p| {
+            let date = p.published_at.as_ref().map(generator::fecha_larga).unwrap_or_default();
+            let can_edit = role == "owner" || p.author_id == Some(s.user.id);
+            context! { can_edit, date, ..Value::from(Serde(&p)) }
+        })
+        .collect();
+    page("blog_home.html", context! {
+        blog => Serde(&blog), role => role, posts => posts, pending => pending, ok => f.ok,
+        blog_url => st.cfg.blog_url(&blog.name),
+        ..base(&st, &s).await?
+    })
+}
+
+// ===================== entradas =====================
+
+#[derive(Deserialize)]
+pub struct PostForm {
+    csrf: String,
+    titulo: String,
+    #[serde(default)]
+    slug: String,
+    formato: String,
+    #[serde(default)]
+    texto: String,
+    #[serde(default)]
+    comentarios: Option<String>,
+    accion: String, // "borrador" | "publicar"
+}
+
+async fn post_form_page(st: &AppState, s: &Session, blog: &Blog, role: &str, post: Option<&Post>, error: Option<String>, ok: &str) -> R {
+    let url = post.filter(|p| p.status == "published").map(|p| format!("{}{}", st.cfg.blog_url(&blog.name), generator::post_path(p)));
+    page("post_form.html", context! {
+        blog => Serde(blog), role => role, post => Serde(post), error => error, post_url => url, ok => ok,
+        comments_default => blog.comments_default,
+        ..base(st, s).await?
+    })
+}
+
+pub async fn new_post_form(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>) -> R {
+    let (blog, role) = access(&st, &s, &name).await?;
+    post_form_page(&st, &s, &blog, &role, None, None, "").await
+}
+
+pub async fn edit_post_form(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, Query(f): Query<Flash>) -> R {
+    let (blog, role) = access(&st, &s, &name).await?;
+    let post = editable_post(&st, &s, &blog, &role, id).await?;
+    post_form_page(&st, &s, &blog, &role, Some(&post), None, &f.ok).await
+}
+
+async fn editable_post(st: &AppState, s: &Session, blog: &Blog, role: &str, id: i64) -> Result<Post, AppError> {
+    let post = db::post_by_id(&st.db, id).await?.filter(|p| p.blog_id == blog.id).ok_or(AppError::NotFound)?;
+    if role != "owner" && post.author_id != Some(s.user.id) {
+        return Err(AppError::Forbidden);
+    }
+    Ok(post)
+}
+
+pub async fn save_new_post(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<PostForm>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let (blog, role) = access(&st, &s, &name).await?;
+    store_post(&st, &s, &blog, &role, None, f).await
+}
+
+pub async fn save_post(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, headers: HeaderMap, Form(f): Form<PostForm>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let (blog, role) = access(&st, &s, &name).await?;
+    let post = editable_post(&st, &s, &blog, &role, id).await?;
+    store_post(&st, &s, &blog, &role, Some(post), f).await
+}
+
+async fn store_post(st: &AppState, s: &Session, blog: &Blog, role: &str, existing: Option<Post>, f: PostForm) -> R {
+    let titulo = f.titulo.trim().to_string();
+    let formato = if f.formato == "html" { "html" } else { "markdown" };
+    if titulo.is_empty() || titulo.chars().count() > 200 || f.texto.len() > 1_000_000 {
+        let msg = "El título es obligatorio (máximo 200 caracteres) y el texto no puede pasar de 1 MB.".to_string();
+        return post_form_page(st, s, blog, role, existing.as_ref(), Some(msg), "").await;
+    }
+    let mut slug = render::slugify(if f.slug.trim().is_empty() { &titulo } else { f.slug.trim() });
+    // slug único dentro del blog
+    let base_slug = slug.clone();
+    for i in 2.. {
+        let clash: Option<i64> = sqlx::query_scalar("SELECT id FROM posts WHERE blog_id = ? AND slug = ? AND id != ?")
+            .bind(blog.id)
+            .bind(&slug)
+            .bind(existing.as_ref().map(|p| p.id).unwrap_or(0))
+            .fetch_optional(&st.db)
+            .await?;
+        if clash.is_none() {
+            break;
+        }
+        slug = format!("{base_slug}-{i}");
+    }
+    let html = render::post_html(formato, &f.texto);
+    let publish = f.accion == "publicar";
+    let status = if publish { "published" } else { "draft" };
+    // Solo el dueño decide si hay comentarios; los autores heredan el valor por defecto del blog.
+    let comments = if role == "owner" {
+        f.comentarios.is_some()
+    } else {
+        existing.as_ref().map(|p| p.comments_enabled).unwrap_or(blog.comments_default)
+    };
+    let now = db::now();
+    let id = match &existing {
+        Some(p) => {
+            // la fecha de publicación (y con ella la URL) se fija la primera vez que se publica
+            let published_at = if publish { p.published_at.or(Some(now)) } else { p.published_at };
+            // si ya estaba publicado, mantener el slug para no romper la URL
+            let slug = if p.published_at.is_some() { p.slug.clone() } else { slug };
+            sqlx::query(
+                "UPDATE posts SET title = ?, slug = ?, format = ?, body_source = ?, body_html = ?, status = ?,
+                 comments_enabled = ?, published_at = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(&titulo).bind(&slug).bind(formato).bind(&f.texto).bind(&html).bind(status)
+            .bind(comments).bind(published_at).bind(now).bind(p.id)
+            .execute(&st.db)
+            .await?;
+            p.id
+        }
+        None => sqlx::query_scalar(
+            "INSERT INTO posts (blog_id, author_id, title, slug, format, body_source, body_html, status, comments_enabled, published_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        )
+        .bind(blog.id).bind(s.user.id).bind(&titulo).bind(&slug).bind(formato).bind(&f.texto).bind(&html)
+        .bind(status).bind(comments).bind(if publish { Some(now) } else { None })
+        .fetch_one(&st.db)
+        .await?,
+    };
+    let was_published = existing.as_ref().is_some_and(|p| p.status == "published");
+    if publish || was_published {
+        rebuild(st, blog.id).await?;
+    }
+    let ok = if publish { "publicado" } else if was_published { "despublicado" } else { "guardado" };
+    Ok(Redirect::to(&format!("/b/{}/post/{id}?ok={ok}", blog.name)).into_response())
+}
+
+pub async fn delete_post(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let (blog, role) = access(&st, &s, &name).await?;
+    let post = editable_post(&st, &s, &blog, &role, id).await?;
+    sqlx::query("DELETE FROM posts WHERE id = ?").bind(post.id).execute(&st.db).await?;
+    rebuild(&st, blog.id).await?;
+    Ok(Redirect::to(&format!("/b/{}?ok=borrado", blog.name)).into_response())
+}
+
+// ===================== aspecto =====================
+
+pub async fn appearance_form(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<Flash>) -> R {
+    let blog = owner_access(&st, &s, &name).await?;
+    let settings = Settings::parse(&blog.settings);
+    let themes: Vec<Value> = themes::THEMES
+        .iter()
+        .map(|t| context! { id => t.id, name => t.name, description => t.description, fondo => t.fondo, texto => t.texto, titulo => t.titulo, acento => t.acento, fuente => t.fuente })
+        .collect();
+    let fonts: Vec<Value> = themes::FONTS.iter().map(|f| context! { id => f.0, name => f.1 }).collect();
+    page("appearance.html", context! {
+        blog => Serde(&blog), settings => Serde(settings), themes => themes, fonts => fonts, ok => f.ok,
+        blog_url => st.cfg.blog_url(&blog.name),
+        ..base(&st, &s).await?
+    })
+}
+
+#[derive(Deserialize)]
+pub struct AppearanceForm {
+    csrf: String,
+    tema: String,
+    #[serde(default)]
+    fondo: String,
+    #[serde(default)]
+    texto: String,
+    #[serde(default)]
+    titulo: String,
+    #[serde(default)]
+    acento: String,
+    #[serde(default)]
+    fuente: String,
+    #[serde(default)]
+    tamano: u32,
+    #[serde(default)]
+    ancho: u32,
+    #[serde(default)]
+    lateral: Option<String>,
+    #[serde(default)]
+    sobre: String,
+    #[serde(default)]
+    css: String,
+    #[serde(default)]
+    por_pagina: u32,
+    #[serde(default)]
+    restaurar: Option<String>,
+}
+
+pub async fn appearance(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<AppearanceForm>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let blog = owner_access(&st, &s, &name).await?;
+    let tema = themes::theme(&f.tema).id;
+    let t = themes::theme(tema);
+    let old = Settings::parse(&blog.settings);
+    // Si un color es igual al del tema, se guarda vacío: así al cambiar de tema se usan los suyos.
+    let keep = |v: &str, d: &str| {
+        let c = render::safe_color(v, d);
+        if f.restaurar.is_some() || c == d { String::new() } else { c }
+    };
+    let settings = Settings {
+        fondo: keep(&f.fondo, t.fondo),
+        texto: keep(&f.texto, t.texto),
+        titulo: keep(&f.titulo, t.titulo),
+        acento: keep(&f.acento, t.acento),
+        fuente: if f.restaurar.is_some() || f.fuente == t.fuente || !themes::FONTS.iter().any(|x| x.0 == f.fuente) { String::new() } else { f.fuente.clone() },
+        tamano: f.tamano,
+        ancho: f.ancho,
+        sidebar: f.lateral.is_some(),
+        about: f.sobre.chars().take(5000).collect(),
+        custom_css: if f.restaurar.is_some() { old.custom_css } else { f.css.chars().take(20_000).collect() },
+        posts_per_page: f.por_pagina,
+    };
+    sqlx::query("UPDATE blogs SET theme = ?, settings = ? WHERE id = ?")
+        .bind(tema)
+        .bind(serde_json::to_string(&settings)?)
+        .bind(blog.id)
+        .execute(&st.db)
+        .await?;
+    rebuild(&st, blog.id).await?;
+    Ok(Redirect::to(&format!("/b/{}/aspecto?ok=guardado", blog.name)).into_response())
+}
+
+// ===================== ajustes y miembros =====================
+
+#[derive(Serialize, sqlx::FromRow)]
+struct MemberRow {
+    id: i64,
+    username: String,
+    display_name: String,
+    role: String,
+}
+
+pub async fn settings_form(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<Flash>) -> R {
+    let blog = owner_access(&st, &s, &name).await?;
+    let members = sqlx::query_as::<_, MemberRow>(
+        "SELECT u.id, u.username, u.display_name, m.role FROM blog_members m JOIN users u ON u.id = m.user_id
+         WHERE m.blog_id = ? ORDER BY m.role DESC, u.username",
+    )
+    .bind(blog.id)
+    .fetch_all(&st.db)
+    .await?;
+    page("settings.html", context! { blog => Serde(&blog), members => Serde(members), ok => f.ok, ..base(&st, &s).await? })
+}
+
+#[derive(Deserialize)]
+pub struct SettingsForm {
+    csrf: String,
+    titulo: String,
+    #[serde(default)]
+    descripcion: String,
+    #[serde(default)]
+    comentarios: Option<String>,
+    #[serde(default)]
+    moderar: Option<String>,
+    #[serde(default)]
+    aplicar_todos: Option<String>,
+}
+
+pub async fn settings(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<SettingsForm>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let blog = owner_access(&st, &s, &name).await?;
+    let titulo = f.titulo.trim();
+    if titulo.is_empty() || titulo.chars().count() > 100 {
+        return Err(AppError::BadRequest("Pon un título (máximo 100 caracteres).".into()));
+    }
+    let comments = f.comentarios.is_some();
+    sqlx::query("UPDATE blogs SET title = ?, description = ?, comments_default = ?, moderate_comments = ? WHERE id = ?")
+        .bind(titulo)
+        .bind(f.descripcion.trim().chars().take(300).collect::<String>())
+        .bind(comments)
+        .bind(f.moderar.is_some())
+        .bind(blog.id)
+        .execute(&st.db)
+        .await?;
+    if f.aplicar_todos.is_some() {
+        sqlx::query("UPDATE posts SET comments_enabled = ? WHERE blog_id = ?").bind(comments).bind(blog.id).execute(&st.db).await?;
+    }
+    rebuild(&st, blog.id).await?;
+    Ok(Redirect::to(&format!("/b/{}/ajustes?ok=guardado", blog.name)).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct MemberForm {
+    csrf: String,
+    usuario: String,
+}
+
+pub async fn add_member(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<MemberForm>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let blog = owner_access(&st, &s, &name).await?;
+    let uid: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE username = ? AND disabled = 0")
+        .bind(f.usuario.trim())
+        .fetch_optional(&st.db)
+        .await?;
+    let Some(uid) = uid else { return Ok(Redirect::to(&format!("/b/{}/ajustes?ok=no-existe", blog.name)).into_response()) };
+    sqlx::query("INSERT IGNORE INTO blog_members (blog_id, user_id, role) VALUES (?, ?, 'author')")
+        .bind(blog.id)
+        .bind(uid)
+        .execute(&st.db)
+        .await?;
+    Ok(Redirect::to(&format!("/b/{}/ajustes?ok=miembro", blog.name)).into_response())
+}
+
+pub async fn remove_member(State(st): State<AppState>, Auth(s): Auth, Path((name, uid)): Path<(String, i64)>, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let blog = owner_access(&st, &s, &name).await?;
+    // nunca dejar un blog sin dueño
+    sqlx::query("DELETE FROM blog_members WHERE blog_id = ? AND user_id = ? AND role = 'author'")
+        .bind(blog.id)
+        .bind(uid)
+        .execute(&st.db)
+        .await?;
+    Ok(Redirect::to(&format!("/b/{}/ajustes?ok=quitado", blog.name)).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct DeleteBlogForm {
+    csrf: String,
+    confirmar: String,
+}
+
+pub async fn delete_blog(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<DeleteBlogForm>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let blog = owner_access(&st, &s, &name).await?;
+    if f.confirmar.trim() != blog.name {
+        return Err(AppError::BadRequest("Para borrar el blog escribe su nombre exacto.".into()));
+    }
+    sqlx::query("DELETE FROM blogs WHERE id = ?").bind(blog.id).execute(&st.db).await?;
+    generator::remove_blog_dir(&st.cfg, &blog.name)?;
+    Ok(Redirect::to("/?ok=blog-borrado").into_response())
+}
+
+// ===================== comentarios =====================
+
+#[derive(Serialize, sqlx::FromRow)]
+struct CommentRow {
+    id: i64,
+    author_name: String,
+    author_email: String,
+    author_url: String,
+    body: String,
+    status: String,
+    created_at: chrono::NaiveDateTime,
+    ip: String,
+    post_id: i64,
+    post_title: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct CommentsQ {
+    #[serde(default)]
+    estado: String,
+    #[serde(default)]
+    ok: String,
+}
+
+pub async fn comments_list(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(q): Query<CommentsQ>) -> R {
+    let blog = owner_access(&st, &s, &name).await?;
+    let estado = match q.estado.as_str() {
+        "approved" | "spam" => q.estado.clone(),
+        _ => "pending".to_string(),
+    };
+    let rows = sqlx::query_as::<_, CommentRow>(
+        "SELECT c.id, c.author_name, c.author_email, c.author_url, c.body, c.status, c.created_at, c.ip, p.id AS post_id, p.title AS post_title
+         FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.blog_id = ? AND c.status = ?
+         ORDER BY c.created_at DESC LIMIT 200",
+    )
+    .bind(blog.id)
+    .bind(&estado)
+    .fetch_all(&st.db)
+    .await?;
+    let rows: Vec<Value> = rows
+        .into_iter()
+        .map(|c| context! { date => generator::fecha_larga(&c.created_at), ..Value::from(Serde(&c)) })
+        .collect();
+    page("comments.html", context! { blog => Serde(&blog), comments => rows, estado => estado, ok => q.ok, ..base(&st, &s).await? })
+}
+
+pub async fn moderate_comment(
+    State(st): State<AppState>,
+    Auth(s): Auth,
+    Path((name, id, accion)): Path<(String, i64, String)>,
+    headers: HeaderMap,
+    Form(f): Form<CsrfOnly>,
+) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let blog = owner_access(&st, &s, &name).await?;
+    let belongs: Option<String> = sqlx::query_scalar(
+        "SELECT c.status FROM comments c JOIN posts p ON p.id = c.post_id WHERE c.id = ? AND p.blog_id = ?",
+    )
+    .bind(id)
+    .bind(blog.id)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some(before) = belongs else { return Err(AppError::NotFound) };
+    match accion.as_str() {
+        "aprobar" => sqlx::query("UPDATE comments SET status = 'approved' WHERE id = ?").bind(id).execute(&st.db).await?,
+        "spam" => sqlx::query("UPDATE comments SET status = 'spam' WHERE id = ?").bind(id).execute(&st.db).await?,
+        "pendiente" => sqlx::query("UPDATE comments SET status = 'pending' WHERE id = ?").bind(id).execute(&st.db).await?,
+        "borrar" => sqlx::query("DELETE FROM comments WHERE id = ?").bind(id).execute(&st.db).await?,
+        _ => return Err(AppError::NotFound),
+    };
+    // la página cambia si el comentario estaba o pasa a estar publicado
+    if before == "approved" || accion == "aprobar" {
+        rebuild(&st, blog.id).await?;
+    }
+    Ok(Redirect::to(&format!("/b/{}/comentarios?estado={before}&ok={accion}", blog.name)).into_response())
+}
+
+async fn validate_new_blog(st: &AppState, s: &Session, name: &str, titulo: &str) -> Result<Result<(), String>, AppError> {
+    if !s.user.email_verified && !s.user.is_admin {
+        return Ok(Err("Antes de crear un blog tienes que confirmar tu email.".into()));
+    }
+    if let Err(m) = render::valid_blog_name(name) {
+        return Ok(Err(m.into()));
+    }
+    if titulo.is_empty() || titulo.chars().count() > 100 {
+        return Ok(Err("Pon un título (máximo 100 caracteres).".into()));
+    }
+    let taken: Option<String> =
+        sqlx::query_scalar("SELECT name FROM blogs WHERE name = ? UNION SELECT name FROM reserved_names WHERE name = ?")
+            .bind(name)
+            .bind(name)
+            .fetch_optional(&st.db)
+            .await?;
+    if taken.is_some() {
+        return Ok(Err(format!("{name}.{} ya está cogido.", st.cfg.base_domain)));
+    }
+    Ok(Ok(()))
+}

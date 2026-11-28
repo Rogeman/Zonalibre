@@ -1,0 +1,70 @@
+{% extends "layout.html" %}
+{% block title %}Aspecto · {{ blog.title }}{% endblock %}
+{% block main %}
+<div class="cabecera-blog">
+  <h1>{{ blog.title }}</h1>
+  <a href="{{ blog_url }}/" target="_blank" rel="noopener">Ver el blog ↗</a>
+</div>
+<nav class="subnav">
+  <a href="/b/{{ blog.name }}">Entradas</a>
+  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
+  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
+  <a class="activo" href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
+</nav>
+<form method="post" action="/b/{{ blog.name }}/aspecto">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="carta">
+    <h2 style="margin-top:0">Tema</h2>
+    <div class="rejilla">
+      {% for t in themes %}
+      <label class="tema">
+        <input type="radio" name="tema" value="{{ t.id }}" {% if blog.theme == t.id %}checked{% endif %}> <b>{{ t.name }}</b>
+        <div class="muestra" style="background:{{ t.fondo }};color:{{ t.texto }}"><b style="color:{{ t.titulo }}">Título</b><br><span style="color:{{ t.acento }}">un enlace</span></div>
+        <span class="ayuda">{{ t.description }}</span>
+      </label>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% set t = themes|selectattr("id", "equalto", blog.theme)|first %}
+  <div class="carta">
+    <h2 style="margin-top:0">Colores y letra</h2>
+    <p class="ayuda">Por defecto se usan los del tema. Si cambias de tema, pulsa «Volver a los del tema» para cargar los suyos.</p>
+    <div class="colores">
+      <label>Fondo <input type="color" name="fondo" value="{{ settings.fondo or t.fondo }}"></label>
+      <label>Texto <input type="color" name="texto" value="{{ settings.texto or t.texto }}"></label>
+      <label>Títulos <input type="color" name="titulo" value="{{ settings.titulo or t.titulo }}"></label>
+      <label>Enlaces y acentos <input type="color" name="acento" value="{{ settings.acento or t.acento }}"></label>
+    </div>
+    <div class="colores">
+      <label>Tipografía
+        <select name="fuente">{% set fa = settings.fuente or t.fuente %}
+          {% for f in fonts %}<option value="{{ f.id }}" {% if f.id == fa %}selected{% endif %}>{{ f.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Tamaño de letra (px) <input type="number" name="tamano" min="14" max="22" value="{{ settings.tamano or 17 }}"></label>
+      <label>Ancho de la página (px) <input type="number" name="ancho" min="600" max="1400" step="10" value="{{ settings.ancho or 1000 }}"></label>
+      <label>Entradas por página <input type="number" name="por_pagina" min="1" max="50" value="{{ settings.posts_per_page or 10 }}"></label>
+    </div>
+  </div>
+
+  <div class="carta">
+    <h2 style="margin-top:0">Columna lateral</h2>
+    <label class="check"><input type="checkbox" name="lateral" {% if settings.sidebar %}checked{% endif %}> Mostrar columna lateral (sobre el blog, últimas entradas, archivo)</label>
+    <label for="sobre">Sobre este blog <span class="ayuda">(Markdown)</span></label>
+    <textarea id="sobre" name="sobre" maxlength="5000">{{ settings.about }}</textarea>
+  </div>
+
+  <div class="carta">
+    <h2 style="margin-top:0">CSS propio</h2>
+    <p class="ayuda">Para retocar lo que quieras. Se añade después del tema. No se permiten <code>@import</code> ni <code>javascript:</code>.</p>
+    <textarea name="css" class="codigo" rows="10" maxlength="20000" placeholder=".titulo-blog { letter-spacing: 2px; }">{{ settings.custom_css }}</textarea>
+  </div>
+
+  <div class="acciones">
+    <button>Guardar y regenerar el blog</button>
+    <button class="secundario" name="restaurar" value="1">Volver a los colores del tema</button>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,129 @@
+#!/bin/bash
+# Prueba de punta a punta. Requiere el servidor de desarrollo arrancado con datos vacíos:
+#   rm -rf data && cargo run -- serve
+# y en otra terminal:  tests/e2e.sh
+cd "$(dirname "$0")/.."
+S=$(mktemp -d)
+P=http://panel.localhost:8080
+R="--resolve panel.localhost:8080:127.0.0.1 --resolve prueba.localhost:8080:127.0.0.1"
+J1=$S/c1.txt; J2=$S/c2.txt; rm -f $J1 $J2
+pass=0; fail=0
+ok(){ if eval "$2"; then echo "OK   $1"; pass=$((pass+1)); else echo "FALLO $1"; fail=$((fail+1)); fi; }
+csrf(){ curl -s $R -b $1 "$P/" | grep -o 'name="csrf" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"//'; }
+code(){ curl -s $R -o /dev/null -w "%{http_code}" "$@"; }
+
+# 1. registro (primer usuario = admin)
+c=$(code -c $J1 -b $J1 -X POST $P/registro -d usuario=roge -d nombre="Roge" -d email=roge@example.com -d password=unacontrasenalarga)
+ok "registro redirige" '[ "$c" = 303 ]'
+ok "panel pide confirmar email" 'curl -s $R -b $J1 $P/ | grep -q "Confirma tu email"'
+# 2. verificación por el enlace del log de correo
+link=$(grep -o "$P/verificar?t=[a-f0-9]*" data/correo-saliente.log | tail -1)
+ok "email de verificación generado" '[ -n "$link" ]'
+code $R -b $J1 "$link" >/dev/null
+ok "email verificado" '! curl -s $R -b $J1 $P/ | grep -q "Confirma tu email"'
+T=$(csrf $J1)
+# 3. crear blog
+ok "sin CSRF -> 400" '[ "$(code -b $J1 -X POST $P/blogs/nuevo -d csrf=malo -d nombre=prueba -d titulo=x)" = 400 ]'
+ok "Origin ajeno -> 403" '[ "$(code -b $J1 -H "Origin: http://evil.localhost:8080" -X POST $P/blogs/nuevo -d csrf=$T -d nombre=prueba -d titulo=x)" = 403 ]'
+ok "nombre reservado rechazado" 'curl -s $R -b $J1 -X POST $P/blogs/nuevo -d csrf=$T -d nombre=www -d titulo=x | grep -q "reservado"'
+c=$(code -b $J1 -X POST $P/blogs/nuevo -d csrf=$T -d nombre=prueba --data-urlencode "titulo=Blog de prueba" -d descripcion=lema)
+ok "blog creado" '[ "$c" = 303 ]'
+ok "portada estática generada" 'curl -s $R http://prueba.localhost:8080/ | grep -q "Blog de prueba"'
+# 4. post en markdown con intento de XSS
+body=$'Hola **mundo**\n\n<script>alert(1)</script><img src=x onerror=alert(2)>\n\n[malo](javascript:alert(3))'
+loc=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T --data-urlencode "titulo=¡Primera entrada, señores!" -d formato=markdown --data-urlencode "texto=$body" -d comentarios=on -d accion=publicar)
+ok "post publicado" 'echo "$loc" | grep -q "ok=publicado"'
+PID=$(echo "$loc" | grep -o 'post/[0-9]*' | cut -d/ -f2)
+url=$(curl -s $R http://prueba.localhost:8080/ | grep -o 'href="/[0-9]\{4\}/[0-9]\{2\}/[^"]*\.html"' | head -1 | sed 's/href="//;s/"//')
+ok "URL bonita /AAAA/MM/slug.html" 'echo "$url" | grep -q "/primera-entrada-senores.html"'
+page=$(curl -s $R http://prueba.localhost:8080$url)
+ok "página del post tiene el texto" 'echo "$page" | grep -q "<strong>mundo</strong>"'
+ok "sin <script>" '! echo "$page" | grep -q "<script"'
+ok "sin onerror" '! echo "$page" | grep -q "onerror"'
+ok "sin javascript:" '! echo "$page" | grep -q "javascript:"'
+ok "formulario de comentarios presente" 'echo "$page" | grep -q "form-comentario"'
+ok "feed atom" 'curl -s $R http://prueba.localhost:8080/feed.xml | grep -q "<entry>"'
+ok "archivo" 'curl -s $R http://prueba.localhost:8080/archivo/ | grep -q "Primera entrada"'
+ok "404 propio" '[ "$(code http://prueba.localhost:8080/no-existe.html)" = 404 ]'
+ok "path traversal bloqueado" '[ "$(code --path-as-is http://prueba.localhost:8080/../../Cargo.toml)" != 200 ]'
+# 5. comentario (moderado por defecto)
+c=$(curl -s $R -X POST "$P/comentar/$PID" -H "Origin: http://prueba.localhost:8080" -d nombre=Lector -d email=l@example.com --data-urlencode "texto=<b>Gran</b> post" )
+ok "comentario queda pendiente" 'echo "$c" | grep -q "cuando lo apruebe"'
+ok "comentario de bot (trampa) no se guarda" '[ "$(code -X POST "$P/comentar/$PID" -d nombre=bot -d texto=spam -d sitio=x)" = 303 ]'
+ok "comentario desde otro origen -> 403" '[ "$(code -X POST "$P/comentar/$PID" -H "Origin: http://otro.localhost:8080" -d nombre=x -d texto=y)" = 403 ]'
+ok "pendiente no se ve en el blog" '! curl -s $R http://prueba.localhost:8080$url | grep -q "Gran"'
+CID=$(curl -s $R -b $J1 $P/b/prueba/comentarios | grep -o 'comentarios/[0-9]*/aprobar' | head -1 | cut -d/ -f2)
+ok "solo 1 pendiente (el bot no entró)" '[ "$(curl -s $R -b $J1 $P/b/prueba/comentarios | grep -c "comentarios/[0-9]*/aprobar")" = 1 ]'
+code -b $J1 -X POST $P/b/prueba/comentarios/$CID/aprobar -d csrf=$T >/dev/null
+page=$(curl -s $R http://prueba.localhost:8080$url)
+ok "comentario aprobado aparece, escapado" 'echo "$page" | grep -q "&lt;b&gt;Gran&lt;/b&gt; post"'
+ok "contador de comentarios en portada" 'curl -s $R http://prueba.localhost:8080/ | grep -q "1 comentario<"'
+# 6. desactivar comentarios en el post
+code -b $J1 -X POST $P/b/prueba/post/$PID -d csrf=$T --data-urlencode "titulo=¡Primera entrada, señores!" -d formato=markdown --data-urlencode "texto=$body" -d accion=publicar >/dev/null
+page=$(curl -s $R http://prueba.localhost:8080$url)
+ok "comentarios cerrados: sin formulario" '! echo "$page" | grep -q "form-comentario" && echo "$page" | grep -q "cerrados"'
+ok "comentario antiguo sigue visible" 'echo "$page" | grep -q "Gran"'
+ok "comentar en post cerrado no se guarda" 'curl -s $R -X POST "$P/comentar/$PID" -d nombre=x -d texto=y | grep -q "cerrados"'
+ok "la URL no cambia al editar" '[ "$(curl -s $R http://prueba.localhost:8080/ | grep -o "href=\"/[0-9]\{4\}/[0-9]\{2\}/[^\"]*\.html\"" | head -1 | sed "s/href=\"//;s/\"//")" = "$url" ]'
+# 7. aspecto
+code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=nocturno -d acento=%23ff0066 -d fuente=mono -d tamano=19 -d ancho=900 -d lateral=on --data-urlencode "sobre=Soy *yo*" --data-urlencode "css=.x{color:red} </style><script>@import url(evil)" >/dev/null
+css=$(curl -s $R http://prueba.localhost:8080/estilo.css)
+ok "tema nocturno aplicado" 'echo "$css" | grep -q -- "--fondo:#16181d" && curl -s $R http://prueba.localhost:8080/ | grep -q "tema-nocturno"'
+ok "color propio aplicado" 'echo "$css" | grep -q -- "--acento:#ff0066"'
+ok "CSS propio saneado" 'echo "$css" | grep -q ".x{color:red}" && ! echo "$css" | grep -qi "@import\|<"'
+ok "lateral con 'sobre'" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<em>yo</em>"'
+# 8. segundo usuario como autor
+code -c $J2 -b $J2 -X POST $P/registro -d usuario=ana -d nombre=Ana -d email=ana@example.com -d password=otracontrasenalarga >/dev/null
+T2=$(csrf $J2)
+ok "ana no puede entrar al blog" '[ "$(code -b $J2 $P/b/prueba)" = 403 ]'
+code -b $J1 -X POST $P/b/prueba/miembros -d csrf=$T -d usuario=ana >/dev/null
+ok "ana ya ve el blog" '[ "$(code -b $J2 $P/b/prueba)" = 200 ]'
+ok "ana no toca el aspecto" '[ "$(code -b $J2 $P/b/prueba/aspecto)" = 403 ]'
+ok "ana no edita el post de roge" '[ "$(code -b $J2 $P/b/prueba/post/$PID)" = 403 ]'
+loc=$(curl -s $R -b $J2 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T2 -d titulo="Post de Ana" -d formato=html --data-urlencode "texto=<p>Hola <b>desde</b> el editor visual</p><iframe src=x></iframe>" -d accion=publicar)
+ok "ana publica (editor visual)" 'echo "$loc" | grep -q publicado'
+ok "iframe eliminado y firma de Ana" 'p=$(curl -s $R http://prueba.localhost:8080/); echo "$p" | grep -q "Hola <b>desde</b>" && ! echo "$p" | grep -q iframe && echo "$p" | grep -q "· Ana"'
+ok "CSRF de otra sesión rechazado" '[ "$(code -b $J2 -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo=x -d formato=html -d texto=x -d accion=publicar)" = 400 ]'
+# 9. borrador no se publica, borrar post
+code -b $J1 -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo="Secreto" -d formato=markdown -d texto=x -d accion=borrador >/dev/null
+ok "borrador no aparece" '! curl -s $R http://prueba.localhost:8080/ | grep -q Secreto'
+code -b $J1 -X POST $P/b/prueba/post/$PID/borrar -d csrf=$T >/dev/null
+ok "post borrado: su página da 404" '[ "$(code http://prueba.localhost:8080$url)" = 404 ]'
+# 9b. imágenes
+python3 -c "
+import zlib,struct
+def png(w,h,path):
+    raw=b''.join(b'\x00'+bytes([(x*7)%256,(y*3)%256,120])*1 for y in range(h) for x in [0])  # dummy
+    rows=b''.join(b'\x00'+b''.join(bytes([(x*5)%256,(y*9)%256,90]) for x in range(w)) for y in range(h))
+    c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+    open(path,'wb').write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+c(b'IDAT',zlib.compress(rows))+c(b'IEND',b''))
+png(2600,120,'$S/grande.png'); png(40,30,'$S/peque.png')
+"
+printf '<?php system(\$_GET[1]); ?>' > $S/falsa.jpg
+printf 'GIF89a<script>alert(1)</script>' > $S/poliglota.gif
+j=$(curl -s $R -b $J1 -F csrf=$T -F archivo=@$S/grande.png $P/b/prueba/imagenes)
+img=$(echo "$j" | python3 -c "import json,sys;print(json.load(sys.stdin)['url'])" 2>/dev/null)
+ok "subir PNG devuelve URL" 'echo "$img" | grep -q "^http://prueba.localhost:8080/imagenes/[0-9]\{4\}/[0-9]\{2\}/[a-f0-9]*\.png$"'
+ok "imagen grande reducida a 2000px" 'echo "$j" | grep -q "\"width\":2000"'
+ok "imagen servida en el blog" '[ "$(code $img)" = 200 ]'
+ok "PHP disfrazado de .jpg rechazado" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/falsa.jpg $P/b/prueba/imagenes)" = 400 ]'
+ok "GIF políglota rechazado" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/poliglota.gif $P/b/prueba/imagenes)" = 400 ]'
+ok "subir sin CSRF rechazado" '[ "$(code -b $J1 -F csrf=malo -F archivo=@$S/peque.png $P/b/prueba/imagenes)" = 400 ]'
+ok "subir sin sesión rechazado" '[ "$(code -F csrf=$T -F archivo=@$S/peque.png $P/b/prueba/imagenes)" = 303 ]'
+j2=$(curl -s $R -b $J2 -F csrf=$T2 -F archivo=@$S/peque.png $P/b/prueba/imagenes)
+ok "autora (Ana) puede subir" 'echo "$j2" | grep -q "\"url\""'
+IMGID=$(curl -s $R -b $J1 $P/b/prueba/imagenes | grep -o "imagenes/[0-9]*/borrar" | tail -1 | cut -d/ -f2)
+ok "Ana no borra imágenes de Roge" '[ "$(code -b $J2 -X POST $P/b/prueba/imagenes/$IMGID/borrar -d csrf=$T2)" = 403 ]'
+code -b $J1 -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo="Con foto" -d formato=markdown --data-urlencode "texto=![foto]($img)" -d accion=publicar >/dev/null
+ok "la imagen sobrevive a regenerar el blog" '[ "$(code $img)" = 200 ]'
+ok "la entrada muestra la imagen" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<img src=\"$img\""'
+ok "galería lista las 2 imágenes" '[ "$(curl -s $R -b $J1 $P/b/prueba/imagenes | grep -c "<figure")" = 2 ]'
+code -b $J1 -X POST $P/b/prueba/imagenes/$IMGID/borrar -d csrf=$T >/dev/null
+ok "imagen borrada deja de servirse" '[ "$(code $img)" = 404 ]'
+# 10. sesión: logout invalida la cookie
+code -b $J1 -X POST $P/salir -d csrf=$T >/dev/null
+ok "tras salir, la cookie vieja no vale" '[ "$(code -b $J1 $P/b/prueba)" = 303 ]'
+ok "login malo" 'curl -s $R -X POST $P/entrar -d usuario=roge -d password=mala | grep -q "incorrectos"'
+ok "login bueno" '[ "$(code -c $J1 -X POST $P/entrar -d usuario=roge -d password=unacontrasenalarga)" = 303 ] && [ "$(code -b $J1 $P/b/prueba)" = 200 ]'
+ok "cabeceras de seguridad en el panel" 'curl -s $R -I $P/entrar | grep -qi "content-security-policy"'
+echo; echo "RESULTADO: $pass OK, $fail fallos"

@@ -1,0 +1,18 @@
+{% extends "layout.html" %}
+{% block title %}Mi cuenta{% endblock %}
+{% block main %}
+<h1>Mi cuenta</h1>
+<form class="carta" method="post" action="/cuenta">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p>Usuario: <b>{{ user.username }}</b> · Email: <b>{{ user.email }}</b> {% if not user.email_verified %}<span class="etiqueta">sin confirmar</span>{% endif %}</p>
+  <label for="n">Nombre para mostrar</label>
+  <input id="n" type="text" name="nombre" value="{{ user.display_name }}" required maxlength="60">
+  <h2>Cambiar contraseña</h2>
+  <p class="ayuda">Déjalo vacío si no quieres cambiarla. Se cerrarán tus otras sesiones.</p>
+  <label for="a">Contraseña actual</label>
+  <input id="a" type="password" name="actual" autocomplete="current-password">
+  <label for="c">Contraseña nueva</label>
+  <input id="c" type="password" name="nueva" minlength="10" autocomplete="new-password">
+  <div class="acciones"><button>Guardar</button></div>
+</form>
+{% endblock %}

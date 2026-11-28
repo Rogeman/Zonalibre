@@ -1,0 +1,87 @@
+# zonalibre
+
+Software de blogs de zonalibre.org, en Rust.
+
+- **Panel** (`panel.zonalibre.org`): la única parte dinámica. Registro, login, blogs, entradas, aspecto, comentarios.
+- **Blogs** (`<nombre>.zonalibre.org`): HTML estático generado al publicar. Sin PHP ni nada que se ejecute.
+- **Base de datos**: MariaDB (10.5 o superior).
+- **Imágenes**: se suben desde el panel, se recodifican (sin metadatos, máx. 2000 px) y se guardan fuera de la carpeta generada.
+
+## Desarrollo
+
+Hace falta MariaDB en local (`brew install mariadb`) con una base `zonalibre` y su usuario.
+La conexión va en un fichero `.env` (no se sube a git):
+
+```
+ZL_DATABASE_URL=mysql://zonalibre:CLAVE@127.0.0.1:3306/zonalibre
+```
+
+Arrancar MariaDB (sin dejarlo como servicio) y el servidor:
+
+```bash
+/opt/homebrew/opt/mariadb/bin/mariadbd-safe --datadir=/opt/homebrew/var/mysql &
+cargo run -- serve
+```
+
+- Panel: http://panel.localhost:8080
+- Blogs: http://&lt;nombre&gt;.localhost:8080 (en desarrollo los sirve el propio binario; en producción, Apache)
+- El primer usuario que se registra es administrador.
+- No hay servidor de correo todavía: los emails (verificación, recuperar contraseña) se escriben en `data/correo-saliente.log`.
+
+Pruebas:
+
+```bash
+cargo test                       # unitarias
+# con la base vacía (DROP/CREATE DATABASE zonalibre) y rm -rf data:
+cargo run -- serve               # y en otra terminal:
+tests/e2e.sh                     # de punta a punta contra el servidor
+```
+
+Otros comandos:
+
+```bash
+cargo run -- build [blog]        # regenerar uno o todos los blogs
+cargo run -- make-admin <usuario>
+```
+
+## Configuración (variables de entorno)
+
+| Variable | Desarrollo | Producción |
+|---|---|---|
+| `ZL_DEV` | `1` | `0` |
+| `ZL_DATABASE_URL` | `mysql://zonalibre:…@127.0.0.1:3306/zonalibre` | igual, con su clave |
+| `ZL_DATA_DIR` | `data` | p. ej. `/var/lib/zonalibre` |
+| `ZL_SITES_DIR` | `data/sites` | p. ej. `/var/www/zonalibre-blogs` |
+| `ZL_UPLOADS_DIR` | `data/uploads` | p. ej. `/var/lib/zonalibre/uploads` |
+| `ZL_BASE_DOMAIN` | `localhost:8080` | `zonalibre.org` |
+| `ZL_PANEL_URL` | `http://panel.localhost:8080` | `https://panel.zonalibre.org` |
+| `ZL_BIND` | `127.0.0.1:8080` | `127.0.0.1:8080` (detrás de Apache) |
+
+## Seguridad, en resumen
+
+- Contraseñas con Argon2id; sesiones con token aleatorio (en la base solo se guarda su hash).
+- La cookie de sesión es solo de `panel.` (sin `Domain`), `HttpOnly`, `Secure` y `SameSite=Lax`.
+- Todos los formularios del panel llevan token CSRF y se comprueba `Origin`, porque los blogs son subdominios del mismo sitio.
+- El HTML de las entradas pasa por una lista blanca (ammonia): sin `<script>`, `<iframe>`, atributos `on*` ni `javascript:`.
+- Los comentarios son texto plano escapado. Trampa anti-bots, límite por IP y moderación opcional.
+- El CSS propio de cada blog va en un fichero aparte y se le quitan `@import`, `javascript:` y `<`.
+- Las rutas de los ficheros generados se validan para que nada escriba fuera de la carpeta del blog.
+- Las imágenes se decodifican y se vuelven a codificar: se rechaza lo que no sea una imagen real (p. ej. PHP con extensión .jpg) y se eliminan los metadatos. Límite contra bombas de descompresión.
+
+## Estructura
+
+```
+src/main.rs        comandos (serve, build, make-admin)
+src/config.rs      variables de entorno
+src/db.rs          conexión a MariaDB y consultas comunes
+src/auth.rs        contraseñas, sesiones, tokens de email
+src/render.rs      Markdown, saneado de HTML/CSS, slugs, validaciones
+src/themes.rs      temas y ajustes de aspecto
+src/generator.rs   genera cada blog como HTML estático
+src/mailer.rs      envío de emails (de momento, a un log)
+src/media.rs       procesado de imágenes subidas
+src/web/           servidor HTTP: panel y recepción de comentarios
+templates/blog/    plantillas de los blogs
+templates/panel/   plantillas, CSS y JS del panel
+migrations/        esquema de la base de datos
+```

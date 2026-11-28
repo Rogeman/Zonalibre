@@ -1,0 +1,71 @@
+{% extends "layout.html" %}
+{% block title %}{% if post %}Editar entrada{% else %}Nueva entrada{% endif %}{% endblock %}
+{% block main %}
+<div class="cabecera-blog">
+  <h1>{% if post %}Editar entrada{% else %}Nueva entrada{% endif %}</h1>
+  <span><a href="/b/{{ blog.name }}">← {{ blog.title }}</a>{% if post_url %} · <a href="{{ post_url }}" target="_blank" rel="noopener">Ver publicada ↗</a>{% endif %}</span>
+</div>
+{% set formato = post.format if post else "html" %}
+<form method="post" action="{% if post %}/b/{{ blog.name }}/post/{{ post.id }}{% else %}/b/{{ blog.name }}/post/nuevo{% endif %}" id="form-post" data-blog="{{ blog.name }}" data-csrf="{{ csrf }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="carta">
+    <label for="titulo">Título</label>
+    <input id="titulo" type="text" name="titulo" value="{{ post.title }}" required maxlength="200">
+
+    <div class="formatos">
+      <span>Escribir con:</span>
+      <label><input type="radio" name="formato" value="html" {% if formato == "html" %}checked{% endif %}> Editor visual</label>
+      <label><input type="radio" name="formato" value="markdown" {% if formato == "markdown" %}checked{% endif %}> Markdown</label>
+    </div>
+
+    <div id="zona-visual" {% if formato != "html" %}class="oculto"{% endif %}>
+      <div class="herramientas" role="toolbar">
+        <button type="button" data-cmd="bold" title="Negrita"><b>N</b></button>
+        <button type="button" data-cmd="italic" title="Cursiva"><i>C</i></button>
+        <button type="button" data-cmd="underline" title="Subrayado"><u>S</u></button>
+        <button type="button" data-cmd="strikeThrough" title="Tachado"><s>T</s></button>
+        <button type="button" data-block="h2" title="Título">T1</button>
+        <button type="button" data-block="h3" title="Subtítulo">T2</button>
+        <button type="button" data-block="p" title="Párrafo normal">¶</button>
+        <button type="button" data-block="blockquote" title="Cita">❝</button>
+        <button type="button" data-cmd="insertUnorderedList" title="Lista">• Lista</button>
+        <button type="button" data-cmd="insertOrderedList" title="Lista numerada">1. Lista</button>
+        <button type="button" data-accion="enlace" title="Enlace">Enlace</button>
+        <button type="button" data-accion="subir" title="Subir una imagen desde tu ordenador">Subir imagen</button>
+        <button type="button" data-accion="imagen" title="Imagen desde una URL">Imagen (URL)</button>
+        <button type="button" data-cmd="removeFormat" title="Quitar formato">Limpiar</button>
+      </div>
+      <div class="visual" id="visual" contenteditable="true">{{ (post.body_html if post else "")|safe }}</div>
+    </div>
+    <div id="zona-md" {% if formato != "markdown" %}class="oculto"{% endif %}>
+      <textarea id="texto-md" class="codigo">{% if post and post.format == "markdown" %}{{ post.body_source }}{% elif post %}{{ post.body_html }}{% endif %}</textarea>
+      <p><button type="button" class="secundario" data-accion="subir-md">Subir imagen</button></p>
+      <p class="ayuda">**negrita**, *cursiva*, [enlace](https://…), ![imagen](https://…), # título, &gt; cita, - lista</p>
+    </div>
+    <input type="file" id="archivo-editor" accept="image/jpeg,image/png,image/gif,image/webp" class="oculto">
+    <p id="estado-subida" class="ayuda"></p>
+    <textarea name="texto" id="texto" class="oculto"></textarea>
+
+    <details {% if post and post.slug %}{% else %}{% endif %}>
+      <summary>Opciones</summary>
+      <label for="slug">Dirección de la entrada</label>
+      <input id="slug" type="text" name="slug" value="{{ post.slug }}" maxlength="80" {% if post and post.published_at %}disabled{% endif %}>
+      <p class="ayuda">{% if post and post.published_at %}Ya está publicada: la dirección no cambia para no romper enlaces.{% else %}Se genera a partir del título si lo dejas vacío.{% endif %}</p>
+    </details>
+    {% if role == "owner" %}
+    <label class="check"><input type="checkbox" name="comentarios" {% if (post.comments_enabled if post else comments_default) %}checked{% endif %}> Permitir comentarios en esta entrada</label>
+    {% endif %}
+  </div>
+  <div class="acciones">
+    <button name="accion" value="publicar">{% if post and post.status == "published" %}Guardar y actualizar{% else %}Publicar{% endif %}</button>
+    <button class="secundario" name="accion" value="borrador">{% if post and post.status == "published" %}Pasar a borrador{% else %}Guardar borrador{% endif %}</button>
+  </div>
+</form>
+{% if post %}
+<form method="post" action="/b/{{ blog.name }}/post/{{ post.id }}/borrar" class="acciones" data-confirmar="¿Borrar esta entrada y sus comentarios? No se puede deshacer.">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="peligro">Borrar entrada</button>
+</form>
+{% endif %}
+<script src="/static/editor.js?v={{ asset_v }}"></script>
+{% endblock %}

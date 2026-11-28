@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+<div class="carta estrecho">
+  <h1>{{ title }}</h1>
+  <p>{{ message }}</p>
+  {% if back %}<p><a href="{{ back }}">← Volver</a></p>{% else %}<p><a href="/">Ir al panel</a></p>{% endif %}
+</div>
+{% endblock %}

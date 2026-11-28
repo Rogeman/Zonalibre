@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ post.title }} · {{ blog.title }}{% endblock %}
+{% block description %}{{ post.excerpt }}{% endblock %}
+{% block main %}
+<article class="entrada">
+  <h1 class="entrada-titulo">{{ post.title }}</h1>
+  <p class="fecha">{{ post.date }}{% if post.author %} · {{ post.author }}{% endif %}</p>
+  <div class="cuerpo">{{ post.html|safe }}</div>
+</article>
+
+{% if comments or post.comments_enabled %}
+<section class="comentarios" id="comentarios">
+  <h2>{{ comments|length }} comentario{% if comments|length != 1 %}s{% endif %}</h2>
+  {% for c in comments %}
+  <div class="comentario" id="c{{ c.id }}">
+    <p class="comentario-autor">{% if c.url %}<a href="{{ c.url }}" rel="nofollow ugc noopener">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %} <span class="fecha">{{ c.date }}</span></p>
+    <div class="comentario-cuerpo">{{ c.html|safe }}</div>
+  </div>
+  {% endfor %}
+
+  {% if post.comments_enabled %}
+  <form class="form-comentario" method="post" action="{{ comment_action }}">
+    <h3>Deja un comentario</h3>
+    <p><label>Nombre<br><input name="nombre" required maxlength="60"></label></p>
+    <p><label>Email (no se publica)<br><input name="email" type="email" maxlength="120"></label></p>
+    <p><label>Web<br><input name="web" type="url" maxlength="200"></label></p>
+    <p class="trampa" aria-hidden="true"><label>No rellenes esto<input name="sitio" tabindex="-1" autocomplete="off"></label></p>
+    <p><label>Comentario<br><textarea name="texto" rows="6" required maxlength="5000"></textarea></label></p>
+    <p><button type="submit">Enviar</button></p>
+    {% if moderated %}<p class="aviso">Los comentarios se revisan antes de publicarse.</p>{% endif %}
+  </form>
+  {% else %}
+  <p class="aviso">Los comentarios están cerrados.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

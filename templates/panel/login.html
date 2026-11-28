@@ -1,0 +1,15 @@
+{% extends "layout.html" %}
+{% block title %}Entrar{% endblock %}
+{% block main %}
+<div class="carta estrecho">
+  <h1>Entrar</h1>
+  <form method="post" action="/entrar">
+    <label for="u">Usuario o email</label>
+    <input id="u" type="text" name="usuario" value="{{ usuario }}" required autofocus autocomplete="username">
+    <label for="p">Contraseña</label>
+    <input id="p" type="password" name="password" required autocomplete="current-password">
+    <div class="acciones"><button>Entrar</button> <a href="/recuperar">¿Has olvidado la contraseña?</a></div>
+  </form>
+  <p>¿No tienes cuenta? <a href="/registro">Crea tu blog gratis</a></p>
+</div>
+{% endblock %}

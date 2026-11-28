@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block title %}Nuevo blog{% endblock %}
+{% block main %}
+<h1>Nuevo blog</h1>
+<form class="carta" method="post" action="/blogs/nuevo">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="n">Dirección</label>
+  <div style="display:flex;align-items:center;gap:6px"><input id="n" type="text" name="nombre" value="{{ form.nombre }}" required minlength="3" maxlength="30" pattern="[a-z0-9\-]+" style="max-width:260px"> <span>.{{ base_domain }}</span></div>
+  <p class="ayuda">Minúsculas sin acentos, números y guiones. No se puede cambiar después.</p>
+  <label for="t">Título</label>
+  <input id="t" type="text" name="titulo" value="{{ form.titulo }}" required maxlength="100">
+  <label for="d">Descripción o lema</label>
+  <input id="d" type="text" name="descripcion" value="{{ form.descripcion }}" maxlength="300">
+  <div class="acciones"><button>Crear blog</button></div>
+</form>
+{% endblock %}

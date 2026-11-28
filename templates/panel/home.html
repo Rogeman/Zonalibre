@@ -1,0 +1,26 @@
+{% extends "layout.html" %}
+{% block title %}Mis blogs{% endblock %}
+{% block main %}
+{% if not user.email_verified %}
+<div class="carta">
+  <p><b>Confirma tu email</b> para poder crear blogs. Te enviamos un enlace a {{ user.email }}.</p>
+  <form method="post" action="/verificar/reenviar"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secundario">Reenviar email</button></form>
+</div>
+{% endif %}
+<h1>Mis blogs</h1>
+{% if blogs %}
+<table class="lista">
+  <tr><th>Blog</th><th>Dirección</th><th>Tu papel</th></tr>
+  {% for b in blogs %}
+  <tr>
+    <td><a href="/b/{{ b.name }}"><b>{{ b.title }}</b></a></td>
+    <td><a href="{{ scheme }}://{{ b.name }}.{{ base_domain }}/" target="_blank" rel="noopener">{{ b.name }}.{{ base_domain }}</a></td>
+    <td>{% if b.role == "owner" %}Dueño{% else %}Autor{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="vacio">Todavía no tienes ningún blog.</p>
+{% endif %}
+<div class="acciones"><a class="boton" href="/blogs/nuevo">Crear un blog</a></div>
+{% endblock %}

@@ -1,0 +1,41 @@
+{% extends "layout.html" %}
+{% block title %}Imágenes · {{ blog.title }}{% endblock %}
+{% block main %}
+<h1>{{ blog.title }}</h1>
+<nav class="subnav">
+  <a href="/b/{{ blog.name }}">Entradas</a>
+  <a class="activo" href="/b/{{ blog.name }}/imagenes">Imágenes</a>
+  {% if role == "owner" %}
+  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
+  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
+  {% endif %}
+</nav>
+<div class="carta" id="subida" data-blog="{{ blog.name }}" data-csrf="{{ csrf }}">
+  <label for="archivo">Subir imágenes</label>
+  <input id="archivo" type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple>
+  <p class="ayuda">JPG, PNG, GIF o WebP de hasta 15 MB. Las más grandes de 2000 px se reducen y se les quitan los datos ocultos (como la ubicación GPS de las fotos del móvil).</p>
+  <p id="estado-subida" class="ayuda"></p>
+</div>
+{% if images %}
+<div class="galeria">
+  {% for i in images %}
+  <figure class="carta">
+    <a href="{{ i.url }}" target="_blank" rel="noopener"><img src="{{ i.url }}" alt="" loading="lazy"></a>
+    <figcaption>
+      <input type="text" value="{{ i.url }}" readonly class="copiar" title="Pulsa para copiar la dirección">
+      <span class="ayuda">{{ i.width }}×{{ i.height }} · {{ i.kb }} KB{% if i.uploader %} · {{ i.uploader }}{% endif %}</span>
+      {% if i.can_delete %}
+      <form method="post" action="/b/{{ blog.name }}/imagenes/{{ i.id }}/borrar" data-confirmar="¿Borrar esta imagen? Si alguna entrada la usa, dejará de verse.">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Borrar</button>
+      </form>
+      {% endif %}
+    </figcaption>
+  </figure>
+  {% endfor %}
+</div>
+{% else %}
+<p class="vacio">Todavía no has subido imágenes a este blog.</p>
+{% endif %}
+<script src="/static/editor.js?v={{ asset_v }}"></script>
+{% endblock %}

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Panel{% endblock %} · zonalibre</title>
+<link rel="stylesheet" href="/static/panel.css?v={{ asset_v }}">
+</head>
+<body>
+<header class="barra">
+  <a class="marca" href="/">zona<b>libre</b></a>
+  {% if user %}
+  <nav>
+    {% for b in blogs %}<a href="/b/{{ b.name }}" {% if blog and blog.name == b.name %}class="activo"{% endif %}>{{ b.title }}</a>{% endfor %}
+    <a href="/blogs/nuevo">+ Blog</a>
+  </nav>
+  <div class="cuenta">
+    <a href="/cuenta">{{ user.display_name }}</a>
+    <form method="post" action="/salir"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Salir</button></form>
+  </div>
+  {% endif %}
+</header>
+{% set mensajes = {
+  "registrado": "¡Bienvenido! Te hemos enviado un email para confirmar tu dirección.",
+  "verificado": "Email confirmado. Ya puedes crear blogs.",
+  "reenviado": "Te hemos vuelto a enviar el email de confirmación.",
+  "creado": "Blog creado.",
+  "guardado": "Guardado.",
+  "publicado": "Publicado. La página ya está generada.",
+  "despublicado": "Guardado como borrador: la entrada ya no se ve en el blog.",
+  "borrado": "Entrada borrada.",
+  "blog-borrado": "Blog borrado.",
+  "miembro": "Autor añadido.",
+  "no-existe": "No existe ningún usuario con ese nombre.",
+  "quitado": "Autor quitado.",
+  "aprobar": "Comentario publicado.",
+  "spam": "Marcado como spam.",
+  "borrar": "Comentario borrado.",
+  "pendiente": "Comentario devuelto a pendientes.",
+  "imagen-borrada": "Imagen borrada."
+} %}
+<main class="contenido">
+  {% if ok and mensajes[ok] %}<p class="flash">{{ mensajes[ok] }}</p>{% endif %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% block main %}{% endblock %}
+</main>
+</body>
+</html>

@@ -1,0 +1,80 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// Configuración leída de variables de entorno (ZL_*). En desarrollo también
+/// se lee el fichero `.env` del directorio actual (las variables reales mandan).
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// mysql://usuario:clave@host:puerto/base
+    pub database_url: String,
+    /// Carpeta para ficheros propios (log de correo saliente...).
+    pub data_dir: PathBuf,
+    /// Carpeta donde se generan los blogs estáticos: <sites_dir>/<blog>/...
+    pub sites_dir: PathBuf,
+    /// Carpeta de las imágenes subidas: <uploads_dir>/<blog>/imagenes/...
+    /// Fuera de sites_dir para que regenerar un blog no las toque.
+    pub uploads_dir: PathBuf,
+    /// Dominio base de los blogs, p. ej. "zonalibre.org" o "localhost:8080" en desarrollo.
+    pub base_domain: String,
+    /// URL pública del panel, p. ej. "https://panel.zonalibre.org".
+    pub panel_url: String,
+    /// "http" o "https" para construir las URLs de los blogs.
+    pub scheme: String,
+    /// Dirección donde escucha el servidor.
+    pub bind: String,
+    /// Modo desarrollo: el propio binario sirve también los blogs estáticos
+    /// (en producción lo hace Apache) y las cookies no llevan Secure.
+    pub dev: bool,
+    /// Si es true, se fía de X-Forwarded-For (solo detrás de Apache en 127.0.0.1).
+    pub trust_proxy: bool,
+}
+
+fn dotenv() -> HashMap<String, String> {
+    std::fs::read_to_string(".env")
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
+        .collect()
+}
+
+impl Config {
+    pub fn from_env() -> Self {
+        let file = dotenv();
+        let get = |k: &str, d: &str| {
+            std::env::var(k).ok().or_else(|| file.get(k).cloned()).unwrap_or_else(|| d.to_string())
+        };
+        let dev = get("ZL_DEV", "1") == "1";
+        let base_domain = get("ZL_BASE_DOMAIN", if dev { "localhost:8080" } else { "zonalibre.org" });
+        let scheme = get("ZL_SCHEME", if dev { "http" } else { "https" });
+        let panel_url = get("ZL_PANEL_URL", &format!("{scheme}://panel.{base_domain}"));
+        let data_dir: PathBuf = get("ZL_DATA_DIR", "data").into();
+        Config {
+            database_url: get("ZL_DATABASE_URL", "mysql://zonalibre@127.0.0.1:3306/zonalibre"),
+            sites_dir: get("ZL_SITES_DIR", &data_dir.join("sites").to_string_lossy()).into(),
+            uploads_dir: get("ZL_UPLOADS_DIR", &data_dir.join("uploads").to_string_lossy()).into(),
+            data_dir,
+            base_domain,
+            panel_url,
+            scheme,
+            bind: get("ZL_BIND", "127.0.0.1:8080"),
+            dev,
+            trust_proxy: get("ZL_TRUST_PROXY", if dev { "0" } else { "1" }) == "1",
+        }
+    }
+
+    pub fn blog_url(&self, name: &str) -> String {
+        format!("{}://{}.{}", self.scheme, name, self.base_domain)
+    }
+
+    /// Host del panel (sin esquema), para enrutar por cabecera Host.
+    pub fn panel_host(&self) -> String {
+        self.panel_url
+            .split("://")
+            .nth(1)
+            .unwrap_or(&self.panel_url)
+            .trim_end_matches('/')
+            .to_string()
+    }
+}

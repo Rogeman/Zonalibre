@@ -1,0 +1,332 @@
+//! Genera cada blog como ficheros HTML estáticos en <sites_dir>/<nombre>/.
+//!
+//! Se reconstruye el blog entero en una carpeta temporal y luego se cambia por la
+//! anterior, así nunca se sirve un blog a medio generar y lo que se borra desaparece.
+
+use crate::config::Config;
+use crate::db::{self, Blog, Post};
+use crate::render;
+use crate::themes::{self, Settings};
+use anyhow::{bail, Context, Result};
+use minijinja::{context, value::Serde, Environment};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+use tokio::sync::Mutex;
+
+/// Un solo build a la vez por proceso (suficiente con SQLite y un servidor).
+static BUILD_LOCK: Mutex<()> = Mutex::const_new(());
+
+fn env() -> &'static Environment<'static> {
+    static ENV: OnceLock<Environment<'static>> = OnceLock::new();
+    ENV.get_or_init(|| {
+        let mut e = Environment::new();
+        e.set_formatter(crate::render::template_formatter);
+        e.add_template("base.html", include_str!("../templates/blog/base.html")).unwrap();
+        e.add_template("index.html", include_str!("../templates/blog/index.html")).unwrap();
+        e.add_template("post.html", include_str!("../templates/blog/post.html")).unwrap();
+        e.add_template("archive.html", include_str!("../templates/blog/archive.html")).unwrap();
+        e.add_template("404.html", include_str!("../templates/blog/404.html")).unwrap();
+        e
+    })
+}
+
+const MESES: [&str; 12] = [
+    "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+    "octubre", "noviembre", "diciembre",
+];
+
+pub fn fecha_larga(d: &chrono::NaiveDateTime) -> String {
+    use chrono::Datelike;
+    format!("{} de {} de {}", d.day(), MESES[d.month0() as usize], d.year())
+}
+
+/// Fecha para Atom: 2024-05-01T10:00:00Z
+fn rfc3339(d: &chrono::NaiveDateTime) -> String {
+    d.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+/// URL relativa del post dentro de su blog: la antigua si se importó, si no /AAAA/MM/slug.html
+pub fn post_path(p: &Post) -> String {
+    if let Some(lp) = &p.legacy_path {
+        if !lp.is_empty() {
+            return if lp.starts_with('/') { lp.clone() } else { format!("/{lp}") };
+        }
+    }
+    let (y, m) = p
+        .published_at
+        .map(|d| (d.format("%Y").to_string(), d.format("%m").to_string()))
+        .unwrap_or_else(|| ("borrador".into(), "00".into()));
+    format!("/{y}/{m}/{}.html", p.slug)
+}
+
+/// Convierte una URL del blog en fichero dentro de `root`, rechazando "..", rutas absolutas raras, etc.
+fn safe_file(root: &Path, url_path: &str) -> Result<PathBuf> {
+    let mut rel = url_path.trim_start_matches('/').to_string();
+    if rel.is_empty() || rel.ends_with('/') {
+        rel.push_str("index.html");
+    }
+    let p = Path::new(&rel);
+    for c in p.components() {
+        if !matches!(c, Component::Normal(_)) {
+            bail!("ruta no permitida: {url_path}");
+        }
+    }
+    Ok(root.join(p))
+}
+
+fn write(root: &Path, url_path: &str, content: &str) -> Result<()> {
+    let f = safe_file(root, url_path)?;
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(&f, content).with_context(|| format!("escribiendo {}", f.display()))
+}
+
+#[derive(Serialize)]
+struct PostView {
+    id: i64,
+    title: String,
+    url: String,
+    date: String,
+    day: String,
+    author: String,
+    html: String,
+    excerpt: String,
+    comments_enabled: bool,
+    comment_count: i64,
+}
+
+#[derive(Serialize)]
+struct CommentView {
+    id: i64,
+    name: String,
+    url: String,
+    date: String,
+    html: String,
+}
+
+fn excerpt(html: &str) -> String {
+    let text = ammonia::Builder::empty().clean(html).to_string();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // ammonia devuelve entidades HTML; el título/descripción se vuelve a escapar en la plantilla
+    let text = text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"");
+    let mut out: String = text.chars().take(160).collect();
+    if text.chars().count() > 160 {
+        out.push('…');
+    }
+    out
+}
+
+/// Regenera un blog completo.
+pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
+    let _guard = BUILD_LOCK.lock().await;
+    let blog = db::blog_by_id(db, blog_id).await?.context("blog no existe")?;
+    let started = std::time::Instant::now();
+    let posts = db::published_posts(db, blog.id).await?;
+
+    let authors: HashMap<i64, String> =
+        sqlx::query_as::<_, (i64, String)>("SELECT u.id, u.display_name FROM users u JOIN blog_members m ON m.user_id = u.id WHERE m.blog_id = ?")
+            .bind(blog.id)
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .collect();
+    let counts: HashMap<i64, i64> = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT c.post_id, COUNT(*) FROM comments c JOIN posts p ON p.id = c.post_id
+         WHERE p.blog_id = ? AND c.status = 'approved' GROUP BY c.post_id",
+    )
+    .bind(blog.id)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect();
+
+    let settings = Settings::parse(&blog.settings);
+    let views: Vec<PostView> = posts
+        .iter()
+        .map(|p| {
+            let pd = p.published_at;
+            PostView {
+                id: p.id,
+                title: p.title.clone(),
+                url: post_path(p),
+                date: p.published_at.as_ref().map(fecha_larga).unwrap_or_default(),
+                day: pd.map(|d| d.format("%d").to_string()).unwrap_or_default(),
+                author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
+                html: p.body_html.clone(),
+                excerpt: excerpt(&p.body_html),
+                comments_enabled: p.comments_enabled,
+                comment_count: *counts.get(&p.id).unwrap_or(&0),
+            }
+        })
+        .collect();
+
+    let root = cfg.sites_dir.join(&blog.name);
+    let tmp = cfg.sites_dir.join(format!(".tmp-{}", blog.name));
+    if tmp.exists() {
+        std::fs::remove_dir_all(&tmp)?;
+    }
+    std::fs::create_dir_all(&tmp)?;
+
+    let css = themes::blog_css(&blog.theme, &settings);
+    let css_version = &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(css.as_bytes()))[..10];
+    write(&tmp, "/estilo.css", &css)?;
+
+    let about_html = if settings.about.trim().is_empty() {
+        String::new()
+    } else {
+        render::post_html("markdown", &settings.about)
+    };
+    let recent: Vec<&PostView> = views.iter().take(8).collect();
+    let home_url = format!("{}://www.{}", cfg.scheme, cfg.base_domain);
+    let base_ctx = context! {
+        blog => Serde(&blog),
+        settings => Serde(&settings),
+        css_version => css_version,
+        about_html => about_html,
+        recent => Serde(recent),
+        home_url => home_url,
+    };
+
+    // Portada y paginación
+    let per_page = settings.per_page();
+    let pages: Vec<&[PostView]> = if views.is_empty() { vec![&[]] } else { views.chunks(per_page).collect() };
+    let n = pages.len();
+    let page_url = |i: usize| if i == 0 { "/".to_string() } else { format!("/pagina/{}/", i + 1) };
+    for (i, chunk) in pages.iter().enumerate() {
+        let html = env().get_template("index.html")?.render(context! {
+            ..base_ctx.clone(),
+            ..context! {
+                posts => Serde(chunk),
+                prev_url => if i > 0 { Some(page_url(i - 1)) } else { None },
+                next_url => if i + 1 < n { Some(page_url(i + 1)) } else { None },
+            }
+        })?;
+        write(&tmp, &page_url(i), &html)?;
+    }
+
+    // Una página por entrada
+    let post_tpl = env().get_template("post.html")?;
+    for (p, v) in posts.iter().zip(views.iter()) {
+        let comments: Vec<CommentView> = db::approved_comments(db, p.id)
+            .await?
+            .into_iter()
+            .map(|c| CommentView {
+                id: c.id,
+                name: c.author_name,
+                url: if c.author_url.starts_with("http://") || c.author_url.starts_with("https://") { c.author_url } else { String::new() },
+                date: fecha_larga(&c.created_at),
+                html: render::comment_html(&c.body),
+            })
+            .collect();
+        let html = post_tpl.render(context! {
+            ..base_ctx.clone(),
+            ..context! {
+                post => Serde(v),
+                comments => Serde(comments),
+                moderated => blog.moderate_comments,
+                comment_action => format!("{}/comentar/{}", cfg.panel_url, p.id),
+            }
+        })?;
+        write(&tmp, &v.url, &html)?;
+    }
+
+    // Archivo por meses
+    #[derive(Serialize)]
+    struct Month<'a> {
+        label: String,
+        posts: Vec<&'a PostView>,
+    }
+    let mut months: Vec<Month> = Vec::new();
+    for (p, v) in posts.iter().zip(views.iter()) {
+        use chrono::Datelike;
+        let label = p
+            .published_at
+            .map(|d| format!("{} de {}", MESES[d.month0() as usize], d.year()))
+            .unwrap_or_default();
+        match months.last_mut() {
+            Some(m) if m.label == label => m.posts.push(v),
+            _ => months.push(Month { label, posts: vec![v] }),
+        }
+    }
+    let html = env().get_template("archive.html")?.render(context! { ..base_ctx.clone(), ..context! { months => Serde(months) } })?;
+    write(&tmp, "/archivo/", &html)?;
+    let html = env().get_template("404.html")?.render(base_ctx.clone())?;
+    write(&tmp, "/404.html", &html)?;
+
+    // Feed Atom
+    write(&tmp, "/feed.xml", &atom_feed(cfg, &blog, &posts, &views))?;
+
+    // Imágenes subidas (viven aparte; aquí solo se enlazan)
+    crate::media::link_tree(&cfg.uploads_dir.join(&blog.name), &tmp)?;
+
+    // Cambiar la carpeta vieja por la nueva
+    let old = cfg.sites_dir.join(format!(".old-{}", blog.name));
+    if old.exists() {
+        std::fs::remove_dir_all(&old)?;
+    }
+    if root.exists() {
+        std::fs::rename(&root, &old)?;
+    }
+    std::fs::rename(&tmp, &root)?;
+    if old.exists() {
+        std::fs::remove_dir_all(&old)?;
+    }
+    tracing::info!("blog {} generado: {} entradas en {:?}", blog.name, posts.len(), started.elapsed());
+    Ok(())
+}
+
+fn atom_feed(cfg: &Config, blog: &Blog, posts: &[Post], views: &[PostView]) -> String {
+    let base = cfg.blog_url(&blog.name);
+    let e = render::escape;
+    let updated = rfc3339(&posts.first().map(|p| p.updated_at).unwrap_or_else(db::now));
+    let mut x = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n<title>{}</title>\n<link href=\"{base}/\"/>\n<link rel=\"self\" href=\"{base}/feed.xml\"/>\n<id>{base}/</id>\n<updated>{updated}</updated>\n",
+        e(&blog.title)
+    );
+    for (p, v) in posts.iter().zip(views.iter()).take(20) {
+        x.push_str(&format!(
+            "<entry>\n<title>{}</title>\n<link href=\"{base}{}\"/>\n<id>{base}{}</id>\n<published>{}</published>\n<updated>{}</updated>\n<content type=\"html\">{}</content>\n</entry>\n",
+            e(&p.title),
+            v.url,
+            v.url,
+            p.published_at.as_ref().map(rfc3339).unwrap_or_default(),
+            rfc3339(&p.updated_at),
+            e(&p.body_html)
+        ));
+    }
+    x.push_str("</feed>\n");
+    x
+}
+
+/// Borra la carpeta generada de un blog (al eliminar el blog).
+pub fn remove_blog_dir(cfg: &Config, name: &str) -> Result<()> {
+    render::valid_blog_name(name).map_err(|e| anyhow::anyhow!(e))?;
+    for root in [cfg.sites_dir.join(name), cfg.uploads_dir.join(name)] {
+        if root.exists() {
+            std::fs::remove_dir_all(root)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rutas_seguras() {
+        let r = Path::new("/x");
+        assert!(safe_file(r, "/2024/01/a.html").is_ok());
+        assert_eq!(safe_file(r, "/").unwrap(), Path::new("/x/index.html"));
+        assert!(safe_file(r, "/../etc/passwd").is_err());
+        assert!(safe_file(r, "/a/../../b").is_err());
+    }
+    #[test]
+    fn fechas() {
+        let d = chrono::NaiveDate::from_ymd_opt(2009, 4, 7).unwrap().and_hms_opt(10, 0, 0).unwrap();
+        assert_eq!(fecha_larga(&d), "7 de abril de 2009");
+        assert_eq!(rfc3339(&d), "2009-04-07T10:00:00Z");
+    }
+}

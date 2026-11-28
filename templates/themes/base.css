@@ -1,0 +1,36 @@
+/* Base común a todos los temas. Los colores y la tipografía vienen de las variables
+   que genera zonalibre con los ajustes de cada blog. */
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--fondo);color:var(--texto);font-family:var(--fuente);font-size:var(--tamano);line-height:1.65}
+a{color:var(--acento)}
+img{max-width:100%;height:auto}
+.ancho{max-width:var(--ancho);margin:0 auto;padding:0 16px}
+.cabecera{padding:40px 0 28px}
+.titulo-blog{font-size:2.2em;font-weight:700;text-decoration:none;color:var(--titulo)}
+.lema{margin:.3em 0 0;opacity:.75}
+.contenedor{display:block;padding-bottom:40px}
+.con-lateral{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:40px}
+@media (max-width:760px){.con-lateral{grid-template-columns:1fr}}
+.entrada{margin:0 0 48px}
+.entrada-titulo{margin:0 0 .2em;line-height:1.25}
+.entrada-titulo a{color:var(--titulo);text-decoration:none}
+.entrada-titulo a:hover{text-decoration:underline}
+.fecha{font-size:.85em;opacity:.65;margin:0 0 1em}
+.cuerpo blockquote{margin:1em 0;padding:.2em 1em;border-left:3px solid var(--acento);opacity:.9}
+.cuerpo pre{overflow:auto;padding:12px;background:rgba(127,127,127,.12);border-radius:4px}
+.cuerpo table{border-collapse:collapse}.cuerpo td,.cuerpo th{border:1px solid rgba(127,127,127,.4);padding:4px 8px}
+.pie-entrada{font-size:.85em;opacity:.8}
+.paginas{display:flex;justify-content:space-between;gap:16px;margin:24px 0}
+.lateral .caja{margin:0 0 28px;font-size:.92em}
+.lateral h3{font-size:1em;text-transform:uppercase;letter-spacing:.05em;margin:0 0 .5em}
+.lateral ul{padding-left:1.1em;margin:0}
+.comentarios{border-top:1px solid rgba(127,127,127,.3);padding-top:16px}
+.comentario{margin:0 0 20px}
+.comentario-autor{font-weight:700;margin:0}
+.comentario-autor .fecha{font-weight:400;margin-left:6px}
+.form-comentario input,.form-comentario textarea{width:100%;max-width:520px;padding:8px;font:inherit;border:1px solid rgba(127,127,127,.5);border-radius:4px;background:transparent;color:inherit}
+.form-comentario button{font:inherit;padding:8px 18px;border:0;border-radius:4px;background:var(--acento);color:var(--fondo);cursor:pointer}
+.trampa{position:absolute;left:-9999px;height:0;overflow:hidden}
+.aviso,.vacio{opacity:.75;font-style:italic}
+.pie{padding:24px 0;font-size:.85em;opacity:.7;border-top:1px solid rgba(127,127,127,.25)}
+.mes ul{padding-left:1.1em}

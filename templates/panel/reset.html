@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block title %}Contraseña nueva{% endblock %}
+{% block main %}
+<div class="carta estrecho">
+  <h1>Elige una contraseña nueva</h1>
+  <form method="post" action="/restablecer">
+    <input type="hidden" name="t" value="{{ t }}">
+    <label for="p">Contraseña nueva</label>
+    <input id="p" type="password" name="password" required minlength="10" autocomplete="new-password" autofocus>
+    <div class="acciones"><button>Guardar</button></div>
+  </form>
+</div>
+{% endblock %}

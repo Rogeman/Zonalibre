@@ -1,0 +1,295 @@
+//! Servidor HTTP: el panel (dinámico) y, en desarrollo, también los blogs estáticos.
+
+mod comments;
+mod images;
+mod panel;
+
+use crate::auth::{self, Session, SESSION_COOKIE};
+use crate::config::Config;
+use anyhow::Result;
+use axum::extract::{FromRequestParts, Request, State};
+use axum::http::{header, request::Parts, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use axum_extra::extract::cookie::CookieJar;
+use minijinja::Environment;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub cfg: Arc<Config>,
+    pub db: crate::db::Db,
+    pub limiter: Arc<RateLimiter>,
+}
+
+pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
+    let state = AppState { cfg: Arc::new(cfg.clone()), db, limiter: Arc::new(RateLimiter::default()) };
+    let panel = Router::new()
+        .route("/", get(panel::home))
+        .route("/entrar", get(panel::login_form).post(panel::login))
+        .route("/salir", post(panel::logout))
+        .route("/registro", get(panel::register_form).post(panel::register))
+        .route("/verificar", get(panel::verify_email))
+        .route("/verificar/reenviar", post(panel::resend_verification))
+        .route("/recuperar", get(panel::forgot_form).post(panel::forgot))
+        .route("/restablecer", get(panel::reset_form).post(panel::reset))
+        .route("/cuenta", get(panel::account_form).post(panel::account))
+        .route("/blogs/nuevo", get(panel::new_blog_form).post(panel::new_blog))
+        .route("/b/{blog}", get(panel::blog_home))
+        .route("/b/{blog}/post/nuevo", get(panel::new_post_form).post(panel::save_new_post))
+        .route("/b/{blog}/post/{id}", get(panel::edit_post_form).post(panel::save_post))
+        .route("/b/{blog}/post/{id}/borrar", post(panel::delete_post))
+        .route("/b/{blog}/aspecto", get(panel::appearance_form).post(panel::appearance))
+        .route("/b/{blog}/ajustes", get(panel::settings_form).post(panel::settings))
+        .route("/b/{blog}/miembros", post(panel::add_member))
+        .route("/b/{blog}/miembros/{uid}/quitar", post(panel::remove_member))
+        .route("/b/{blog}/borrar", post(panel::delete_blog))
+        .route("/b/{blog}/comentarios", get(panel::comments_list))
+        .route("/b/{blog}/comentarios/{id}/{accion}", post(panel::moderate_comment))
+        .route("/b/{blog}/imagenes", get(images::list).post(images::upload).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD + 64 * 1024)))
+        .route("/b/{blog}/imagenes/{id}/borrar", post(images::delete))
+        .route("/comentar/{post_id}", post(comments::submit))
+        .route("/static/panel.css", get(|| async { static_file("text/css", include_str!("../../templates/panel/panel.css")) }))
+        .route("/static/editor.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/editor.js")) }))
+        .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
+
+    let app = Router::new()
+        .merge(panel)
+        .layer(axum::middleware::from_fn_with_state(state.clone(), host_router))
+        .with_state(state.clone());
+
+    let listener = tokio::net::TcpListener::bind(&cfg.bind).await?;
+    tracing::info!("panel en {} (escuchando en {})", cfg.panel_url, cfg.bind);
+    if cfg.dev {
+        tracing::info!("modo desarrollo: los blogs se sirven en {}://<nombre>.{}", cfg.scheme, cfg.base_domain);
+    }
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
+    Ok(())
+}
+
+fn static_file(ct: &'static str, body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "public, max-age=3600")], body).into_response()
+}
+
+/// Enruta por cabecera Host: el panel va a las rutas de arriba; en desarrollo,
+/// <blog>.<dominio> sirve los ficheros generados. En producción eso lo hace Apache.
+async fn host_router(State(st): State<AppState>, req: Request, next: axum::middleware::Next) -> Response {
+    let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("").to_lowercase();
+    if host == st.cfg.panel_host() || !st.cfg.dev {
+        let mut res = next.run(req).await;
+        let h = res.headers_mut();
+        h.insert("x-frame-options", "DENY".parse().unwrap());
+        h.insert("x-content-type-options", "nosniff".parse().unwrap());
+        h.insert("referrer-policy", "same-origin".parse().unwrap());
+        // las imágenes de los blogs se ven en el editor del panel
+        let csp = format!(
+            "default-src 'self'; img-src 'self' https: data: {}://*.{}; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+            st.cfg.scheme, st.cfg.base_domain
+        );
+        h.insert("content-security-policy", csp.parse().unwrap());
+        return res;
+    }
+    let suffix = format!(".{}", st.cfg.base_domain);
+    match host.strip_suffix(&suffix) {
+        Some(name) if !name.is_empty() => serve_blog_file(&st.cfg, name, req.uri().path()).await,
+        _ => (StatusCode::NOT_FOUND, "host desconocido").into_response(),
+    }
+}
+
+/// Solo desarrollo: sirve <sites_dir>/<blog>/<ruta>.
+async fn serve_blog_file(cfg: &Config, blog: &str, path: &str) -> Response {
+    use std::path::Component;
+    let root = cfg.sites_dir.join(blog);
+    let mut rel = path.trim_start_matches('/').to_string();
+    if rel.is_empty() || rel.ends_with('/') {
+        rel.push_str("index.html");
+    }
+    let rel_path = std::path::Path::new(&rel);
+    if blog.contains('/') || blog.contains("..") || rel_path.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let mut file = root.join(rel_path);
+    if file.is_dir() {
+        file = file.join("index.html");
+    }
+    let ct = match file.extension().and_then(|e| e.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("css") => "text/css",
+        Some("xml") => "application/atom+xml",
+        Some("js") => "application/javascript",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        _ => "application/octet-stream",
+    };
+    match tokio::fs::read(&file).await {
+        Ok(b) => ([(header::CONTENT_TYPE, ct)], b).into_response(),
+        Err(_) => match tokio::fs::read(root.join("404.html")).await {
+            Ok(b) => (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], b).into_response(),
+            Err(_) => (StatusCode::NOT_FOUND, "no encontrado").into_response(),
+        },
+    }
+}
+
+// ---------- plantillas del panel ----------
+
+pub fn panel_env() -> &'static Environment<'static> {
+    static ENV: OnceLock<Environment<'static>> = OnceLock::new();
+    ENV.get_or_init(|| {
+        let mut e = Environment::new();
+        e.set_formatter(crate::render::template_formatter);
+        // en formularios vacíos `form.x` no debe romper la página
+        e.set_undefined_behavior(minijinja::UndefinedBehavior::Chainable);
+        // versión de los ficheros estáticos: cambia cuando cambia su contenido (evita cachés viejas)
+        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js")));
+        e.add_global("asset_v", v[..10].to_string());
+        macro_rules! t {
+            ($($n:literal),*) => { $( e.add_template($n, include_str!(concat!("../../templates/panel/", $n))).unwrap(); )* };
+        }
+        t!(
+            "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
+            "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
+            "appearance.html", "settings.html", "comments.html", "images.html"
+        );
+        e
+    })
+}
+
+pub fn page(name: &str, ctx: minijinja::Value) -> Result<Response, AppError> {
+    let html = panel_env().get_template(name)?.render(ctx)?;
+    Ok(Html(html).into_response())
+}
+
+// ---------- errores ----------
+
+pub enum AppError {
+    Internal(anyhow::Error),
+    NotFound,
+    Forbidden,
+    BadRequest(String),
+    TooMany,
+}
+
+impl<E: Into<anyhow::Error>> From<E> for AppError {
+    fn from(e: E) -> Self {
+        AppError::Internal(e.into())
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let (code, msg) = match self {
+            AppError::Internal(e) => {
+                tracing::error!("error interno: {e:#}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Algo ha fallado. Vuelve a intentarlo.".to_string())
+            }
+            AppError::NotFound => (StatusCode::NOT_FOUND, "No encontrado.".into()),
+            AppError::Forbidden => (StatusCode::FORBIDDEN, "No tienes permiso para hacer esto.".into()),
+            AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
+            AppError::TooMany => (StatusCode::TOO_MANY_REQUESTS, "Demasiados intentos. Espera unos minutos.".into()),
+        };
+        let body = panel_env()
+            .get_template("message.html")
+            .and_then(|t| t.render(minijinja::context! { title => "Ups", message => msg }))
+            .unwrap_or_else(|_| "Error".into());
+        (code, Html(body)).into_response()
+    }
+}
+
+// ---------- sesión ----------
+
+/// Extractor: usuario con sesión iniciada (si no, redirige a /entrar).
+pub struct Auth(pub Session);
+
+impl FromRequestParts<AppState> for Auth {
+    type Rejection = Response;
+    async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, Self::Rejection> {
+        match MaybeAuth::from_request_parts(parts, st).await? {
+            MaybeAuth(Some(s)) => Ok(Auth(s)),
+            MaybeAuth(None) => Err(Redirect::to("/entrar").into_response()),
+        }
+    }
+}
+
+pub struct MaybeAuth(pub Option<Session>);
+
+impl FromRequestParts<AppState> for MaybeAuth {
+    type Rejection = Response;
+    async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, Self::Rejection> {
+        let jar = CookieJar::from_headers(&parts.headers);
+        let Some(tok) = jar.get(SESSION_COOKIE).map(|c| c.value().to_string()) else { return Ok(MaybeAuth(None)) };
+        match auth::load_session(&st.db, &tok).await {
+            Ok(s) => Ok(MaybeAuth(s)),
+            Err(e) => Err(AppError::from(e).into_response()),
+        }
+    }
+}
+
+/// Comprueba el token CSRF del formulario y, si viene, que Origin sea el panel.
+/// Imprescindible: los blogs son subdominios del mismo sitio, así que el navegador
+/// enviaría la cookie del panel en un POST que saliera de una página de blog.
+pub fn check_csrf(st: &AppState, s: &Session, headers: &HeaderMap, token: &str) -> Result<(), AppError> {
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) {
+        if origin.trim_end_matches('/') != st.cfg.panel_url.trim_end_matches('/') {
+            return Err(AppError::Forbidden);
+        }
+    }
+    if !auth::ct_eq(token, &s.csrf) {
+        return Err(AppError::BadRequest("El formulario ha caducado. Recarga la página y vuelve a intentarlo.".into()));
+    }
+    Ok(())
+}
+
+/// Para formularios sin sesión (login, registro): basta con que Origin, si viene, sea el panel.
+pub fn check_origin(st: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) {
+        if origin.trim_end_matches('/') != st.cfg.panel_url.trim_end_matches('/') {
+            return Err(AppError::Forbidden);
+        }
+    }
+    Ok(())
+}
+
+pub fn client_ip(st: &AppState, headers: &HeaderMap, addr: SocketAddr) -> IpAddr {
+    if st.cfg.trust_proxy && addr.ip().is_loopback() {
+        if let Some(ip) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next_back())
+            .and_then(|v| v.trim().parse().ok())
+        {
+            return ip;
+        }
+    }
+    addr.ip()
+}
+
+// ---------- límite de intentos ----------
+
+#[derive(Default)]
+pub struct RateLimiter {
+    hits: Mutex<HashMap<(String, IpAddr), Vec<Instant>>>,
+}
+
+impl RateLimiter {
+    /// true si se permite; como mucho `max` intentos de `kind` por IP en `window`.
+    pub fn allow(&self, kind: &str, ip: IpAddr, max: usize, window: Duration) -> bool {
+        let mut m = self.hits.lock().unwrap();
+        let now = Instant::now();
+        if m.len() > 50_000 {
+            m.retain(|_, v| v.last().is_some_and(|t| now.duration_since(*t) < Duration::from_secs(3600)));
+        }
+        let v = m.entry((kind.to_string(), ip)).or_default();
+        v.retain(|t| now.duration_since(*t) < window);
+        if v.len() >= max {
+            return false;
+        }
+        v.push(now);
+        true
+    }
+}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ blog.title }}{% endblock %}</title>
+<meta name="description" content="{% block description %}{{ blog.description }}{% endblock %}">
+<meta name="generator" content="zonalibre">
+<link rel="stylesheet" href="/estilo.css?v={{ css_version }}">
+<link rel="alternate" type="application/atom+xml" title="{{ blog.title }}" href="/feed.xml">
+</head>
+<body class="tema-{{ blog.theme }}">
+<header class="cabecera">
+  <div class="ancho">
+    <a class="titulo-blog" href="/">{{ blog.title }}</a>
+    {% if blog.description %}<p class="lema">{{ blog.description }}</p>{% endif %}
+  </div>
+</header>
+<div class="ancho contenedor{% if settings.sidebar %} con-lateral{% endif %}">
+  <main class="principal">
+  {% block main %}{% endblock %}
+  </main>
+  {% if settings.sidebar %}
+  <aside class="lateral">
+    {% if about_html %}<section class="caja"><h3>Sobre este blog</h3>{{ about_html|safe }}</section>{% endif %}
+    <section class="caja">
+      <h3>Últimas entradas</h3>
+      <ul>{% for p in recent %}<li><a href="{{ p.url }}">{{ p.title }}</a></li>{% endfor %}</ul>
+    </section>
+    <section class="caja"><a href="/archivo/">Archivo completo</a> · <a href="/feed.xml">RSS</a></section>
+  </aside>
+  {% endif %}
+</div>
+<footer class="pie"><div class="ancho">{{ blog.title }} · un blog de <a href="{{ home_url }}">zonalibre</a></div></footer>
+</body>
+</html>
