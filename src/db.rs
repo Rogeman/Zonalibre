@@ -57,9 +57,17 @@ pub struct Blog {
     pub comment_days: i32,
 }
 
-/// ¿Admite comentarios ahora una entrada? (activados y, si el blog lo limita, no demasiado antigua)
+/// Interruptor general de comentarios (ZL_COMENTARIOS=0 los detiene en todos los blogs)
+static COMENTARIOS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn configurar_comentarios(activos: bool) {
+    COMENTARIOS.store(activos, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// ¿Admite comentarios ahora una entrada? (comentarios activos en zonalibre, activados en la
+/// entrada y, si el blog lo limita, no demasiado antigua)
 pub fn comentarios_abiertos(blog: &Blog, activados: bool, publicada: Option<NaiveDateTime>) -> bool {
-    activados && (blog.comment_days <= 0 || publicada.is_none_or(|p| p > now() - chrono::Duration::days(blog.comment_days as i64)))
+    COMENTARIOS.load(std::sync::atomic::Ordering::Relaxed) && activados && (blog.comment_days <= 0 || publicada.is_none_or(|p| p > now() - chrono::Duration::days(blog.comment_days as i64)))
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]

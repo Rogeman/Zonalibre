@@ -94,6 +94,7 @@ async fn main() -> Result<()> {
     let cfg = config::Config::from_env();
     anyhow::ensure!(!cfg.ip_key.is_empty(), "falta ZL_IP_KEY (clave para las huellas de IP)");
     geo::configurar(&cfg.ip_key, &cfg.geoip_path);
+    db::configurar_comentarios(cfg.comentarios);
     let db = db::connect(&cfg.database_url).await.context("conectando a MariaDB (ZL_DATABASE_URL)")?;
     std::fs::create_dir_all(&cfg.sites_dir)?;
     match cli.cmd {
