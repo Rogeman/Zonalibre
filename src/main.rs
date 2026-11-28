@@ -45,6 +45,11 @@ enum Cmd {
         #[arg(long)]
         build: bool,
     },
+    /// Vuelve a sanear el HTML de todas las entradas con las reglas actuales (y regenera los blogs).
+    Resanitize {
+        #[arg(long)]
+        build: bool,
+    },
     /// Marca a un usuario como administrador.
     MakeAdmin { usuario: String },
     /// Importa los blogs de Movable Type (base antigua).
@@ -116,6 +121,28 @@ async fn main() -> Result<()> {
                     }
                 }
                 println!("generados");
+            }
+        }
+        Cmd::Resanitize { build } => {
+            let filas: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, format, body_source FROM posts").fetch_all(&db).await?;
+            let mut cambiadas = 0;
+            for (id, format, src) in &filas {
+                let html = render::post_html(format, src);
+                let r = sqlx::query("UPDATE posts SET body_html = ? WHERE id = ? AND body_html <> ?").bind(&html).bind(id).bind(&html).execute(&db).await?;
+                cambiadas += r.rows_affected();
+            }
+            println!("{} entradas revisadas, {cambiadas} con HTML nuevo", filas.len());
+            if build {
+                let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM blogs ORDER BY id").fetch_all(&db).await?;
+                for (i, id) in ids.iter().enumerate() {
+                    if let Err(e) = generator::build_blog(&cfg, &db, *id).await {
+                        eprintln!("error generando blog {id}: {e:#}");
+                    }
+                    if (i + 1) % 200 == 0 {
+                        println!("generados {}/{}", i + 1, ids.len());
+                    }
+                }
+                println!("generados {} blogs", ids.len());
             }
         }
         Cmd::MakeAdmin { usuario } => {

@@ -25,22 +25,43 @@ fn markdown_to_html(src: &str) -> String {
 
 /// Lista blanca de etiquetas: nada de <script>, <style>, <iframe>, formularios
 /// ni atributos on*. Los enlaces salen con rel="noopener nofollow ugc".
+/// Incluye el formato habitual de los blogs de 2003-2010 (<center>, <font>, <big>, align,
+/// tablas con bgcolor...) y `style` solo con propiedades inofensivas.
 pub fn sanitize_html(html: &str) -> String {
     let tags: HashSet<&str> = [
-        "a", "abbr", "b", "blockquote", "br", "code", "del", "div", "em", "figcaption", "figure",
-        "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li", "ol", "p", "pre", "s", "small",
-        "span", "strong", "sub", "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
+        "a", "abbr", "address", "b", "big", "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd",
+        "del", "div", "dl", "dt", "em", "figcaption", "figure", "font", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img",
+        "ins", "kbd", "li", "mark", "ol", "p", "pre", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup",
+        "table", "tbody", "td", "tfoot", "th", "thead", "tr", "tt", "u", "ul",
     ]
     .into_iter()
     .collect();
     let mut attrs: HashMap<&str, HashSet<&str>> = HashMap::new();
-    attrs.insert("a", ["href", "title"].into_iter().collect());
-    attrs.insert("img", ["src", "alt", "title", "width", "height"].into_iter().collect());
-    attrs.insert("td", ["colspan", "rowspan"].into_iter().collect());
-    attrs.insert("th", ["colspan", "rowspan"].into_iter().collect());
+    attrs.insert("a", ["href", "title", "name", "target"].into_iter().collect());
+    attrs.insert("img", ["src", "alt", "title", "width", "height", "align", "border", "hspace", "vspace"].into_iter().collect());
+    attrs.insert("font", ["color", "size", "face"].into_iter().collect());
+    attrs.insert("table", ["width", "border", "cellpadding", "cellspacing", "align", "bgcolor", "summary"].into_iter().collect());
+    attrs.insert("td", ["colspan", "rowspan", "width", "height", "align", "valign", "bgcolor", "nowrap"].into_iter().collect());
+    attrs.insert("th", ["colspan", "rowspan", "width", "height", "align", "valign", "bgcolor", "nowrap"].into_iter().collect());
+    attrs.insert("tr", ["align", "valign", "bgcolor"].into_iter().collect());
+    attrs.insert("col", ["width", "span", "align"].into_iter().collect());
+    attrs.insert("hr", ["width", "size", "align", "noshade"].into_iter().collect());
+    attrs.insert("ol", ["start", "type"].into_iter().collect());
+    attrs.insert("ul", ["type"].into_iter().collect());
+    let styles: HashSet<&str> = [
+        "text-align", "color", "background-color", "font-size", "font-weight", "font-style", "font-family", "font-variant",
+        "text-decoration", "text-transform", "text-indent", "letter-spacing", "line-height", "vertical-align", "white-space",
+        "margin", "margin-top", "margin-right", "margin-bottom", "margin-left", "padding", "padding-top", "padding-right",
+        "padding-bottom", "padding-left", "border", "border-top", "border-right", "border-bottom", "border-left", "border-color",
+        "border-style", "border-width", "border-collapse", "width", "height", "max-width", "float", "clear", "list-style-type",
+    ]
+    .into_iter()
+    .collect();
     ammonia::Builder::default()
         .tags(tags)
         .tag_attributes(attrs)
+        .generic_attributes(["align", "style", "title", "lang", "dir"].into_iter().collect())
+        .filter_style_properties(styles)
         .url_schemes(["http", "https", "mailto"].into_iter().collect())
         .link_rel(Some("noopener nofollow ugc"))
         .clean(html)
@@ -165,6 +186,14 @@ mod tests {
         assert!(!h.contains("onerror"));
         assert!(!h.contains("javascript"));
         assert!(h.contains("<p>hola</p>"));
+    }
+
+    #[test]
+    fn formato_antiguo_y_estilos() {
+        let h = sanitize_html(r##"<center><big><font color="red" size="4">Hola</font></big></center><div style="text-align: center; position: fixed; background-image: url(x)">a</div><td bgcolor="#fff">"##);
+        assert!(h.contains("<center>") && h.contains("<big>") && h.contains(r#"color="red""#));
+        assert!(h.contains("text-align"));
+        assert!(!h.contains("position") && !h.contains("background-image") && !h.contains("url("));
     }
 
     #[test]
