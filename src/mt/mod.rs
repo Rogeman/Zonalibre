@@ -214,7 +214,9 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for t in d.templates.iter().filter(|t| t.kind == "index") {
         let Some(of) = t.outfile.as_deref().map(str::trim).filter(|o| !o.is_empty()) else { continue };
-        let vars: &[&str] = if t.name.eq_ignore_ascii_case("Main Index") { &["main_index"] } else { &["archive_index"] };
+        // la portada puede llamarse "Main Index", "Principal", "Index"...: lo que cuenta es que genere index.*
+        let portada = t.name.eq_ignore_ascii_case("Main Index") || of.trim_start_matches('/').to_ascii_lowercase().starts_with("index.");
+        let vars: &[&str] = if portada { &["main_index"] } else { &["archive_index"] };
         let page = render_page_vars(d, &parse::parse(&t.text), Page::Index, vars);
         out.push((format!("/{}", of.trim_start_matches('/')), finish(of, page)));
     }
