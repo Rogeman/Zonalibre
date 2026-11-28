@@ -25,7 +25,7 @@ cargo run -- serve
 
 - Panel: http://panel.localhost:8080
 - Blogs: http://&lt;nombre&gt;.localhost:8080 (en desarrollo los sirve el propio binario; en producción, Apache)
-- El primer usuario que se registra es administrador.
+- En desarrollo, el primer usuario que se registra es administrador. En producción nunca: se nombra con `zonalibre make-admin <usuario>`.
 - No hay servidor de correo todavía: los emails (verificación, recuperar contraseña) se escriben en `data/correo-saliente.log`.
 
 Pruebas:

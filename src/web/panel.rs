@@ -213,7 +213,9 @@ pub async fn register(
     .bind(&email)
     .bind(auth::hash_password(&f.password)?)
     .bind(&nombre)
-    .bind(first == 0) // el primer usuario es administrador
+    // En desarrollo el primer usuario es administrador; en producción nunca
+    // (se nombra con `zonalibre make-admin <usuario>` en el servidor).
+    .bind(first == 0 && st.cfg.dev)
     .fetch_one(&st.db)
     .await?;
     send_verification(&st, uid, &email).await?;

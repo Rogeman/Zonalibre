@@ -37,10 +37,11 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()))
         .init();
+    let cli = Cli::parse(); // primero, para que --help y --version no necesiten la base
     let cfg = config::Config::from_env();
     let db = db::connect(&cfg.database_url).await.context("conectando a MariaDB (ZL_DATABASE_URL)")?;
     std::fs::create_dir_all(&cfg.sites_dir)?;
-    match Cli::parse().cmd {
+    match cli.cmd {
         Cmd::Serve => web::serve(cfg, db).await?,
         Cmd::Build { blog } => {
             let ids: Vec<i64> = match blog {
