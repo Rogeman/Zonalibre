@@ -120,7 +120,11 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
             };
             let propia = freq.get(&md5).copied().unwrap_or(0) < GENERICA;
             let texto = crate::import_mt::https_zonalibre(&texto);
-            let outfile = r.template_outfile.clone().filter(|o| !o.trim().is_empty());
+            let mut outfile = r.template_outfile.clone().filter(|o| !o.trim().is_empty());
+            // blogs con publicación dinámica de MT: su Main Index no tenía fichero; aquí es index.html
+            if outfile.is_none() && kind == "index" && r.template_name.eq_ignore_ascii_case("Main Index") {
+                outfile = Some("index.html".into());
+            }
             elegidas.push((kind, r.template_name.clone(), outfile, texto, propia));
         }
         let main_propia = elegidas.iter().find(|e| e.0 == "index" && e.1.eq_ignore_ascii_case("Main Index")).map(|e| e.4).unwrap_or(false);
