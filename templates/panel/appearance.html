@@ -10,8 +10,19 @@
   <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
   <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
   <a class="activo" href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
   <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
 </nav>
+{% if tiene_plantillas %}
+<form class="carta" method="post" action="/b/{{ blog.name }}/diseno">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2 style="margin-top:0">Diseño</h2>
+  <label class="check"><input type="radio" name="diseno" value="mt" {% if blog.design == "mt" %}checked{% endif %}> <b>Plantilla propia</b> — el diseño de siempre de este blog, hecho con sus plantillas de Movable Type (se editan en <a href="/b/{{ blog.name }}/plantillas">Plantillas</a>)</label>
+  <label class="check"><input type="radio" name="diseno" value="zl" {% if blog.design != "mt" %}checked{% endif %}> <b>Tema de zonalibre</b> — los temas y ajustes de esta página</label>
+  <div class="acciones"><button>Cambiar diseño y regenerar</button></div>
+</form>
+{% endif %}
+{% if blog.design == "mt" %}<p class="ayuda">El blog usa su plantilla propia: lo de abajo solo se aplica si cambias a un tema de zonalibre.</p>{% endif %}
 <form method="post" action="/b/{{ blog.name }}/aspecto">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="carta">

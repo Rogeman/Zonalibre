@@ -51,6 +51,8 @@ pub struct Blog {
     pub settings: String,
     pub comments_default: bool,
     pub moderate_comments: bool,
+    /// 'zl' (temas de zonalibre) o 'mt' (plantillas propias de Movable Type)
+    pub design: String,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -92,7 +94,7 @@ pub struct Comment {
 pub const USER_COLS: &str =
     "id, username, email, password_hash, display_name, is_admin, email_verified, disabled";
 pub const BLOG_COLS: &str =
-    "id, name, title, description, theme, settings, comments_default, moderate_comments";
+    "id, name, title, description, theme, settings, comments_default, moderate_comments, design";
 pub const POST_COLS: &str = "id, blog_id, author_id, title, slug, format, body_source, body_html, status, comments_enabled, published_at, legacy_path, updated_at";
 
 pub async fn blog_by_name(db: &Db, name: &str) -> Result<Option<Blog>> {

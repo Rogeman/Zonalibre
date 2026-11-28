@@ -10,6 +10,12 @@
     });
   });
 
+  document.querySelectorAll("button[data-confirmar]").forEach(function (b) {
+    b.addEventListener("click", function (e) {
+      if (!confirm(b.getAttribute("data-confirmar"))) e.preventDefault();
+    });
+  });
+
   // Sube una imagen al blog y devuelve (por callback) su URL pública.
   function subir(file, blog, csrf, estado, ok) {
     var fd = new FormData();

@@ -136,7 +136,7 @@ fn unescape(s: &str) -> String {
 }
 
 /// Los enlaces a zonalibre pasan a https (el certificado cubre todos los subdominios).
-fn https_zonalibre(html: &str) -> String {
+pub fn https_zonalibre(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(i) = rest.find("http://") {

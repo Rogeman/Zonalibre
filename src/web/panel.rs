@@ -589,8 +589,9 @@ pub async fn appearance_form(State(st): State<AppState>, Auth(s): Auth, Path(nam
         .map(|t| context! { id => t.id, name => t.name, description => t.description, fondo => t.fondo, texto => t.texto, titulo => t.titulo, acento => t.acento, fuente => t.fuente })
         .collect();
     let fonts: Vec<Value> = themes::FONTS.iter().map(|f| context! { id => f.0, name => f.1 }).collect();
+    let tiene_plantillas = super::plantillas::tiene_plantillas(&st, blog.id).await?;
     page("appearance.html", context! {
-        blog => Serde(&blog), settings => Serde(settings), themes => themes, fonts => fonts, ok => f.ok,
+        blog => Serde(&blog), settings => Serde(settings), themes => themes, fonts => fonts, ok => f.ok, tiene_plantillas => tiene_plantillas,
         blog_url => st.cfg.blog_url(&blog.name),
         ..base(&st, &s).await?
     })

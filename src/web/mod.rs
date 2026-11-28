@@ -4,6 +4,7 @@ mod admin;
 mod comments;
 mod images;
 mod panel;
+mod plantillas;
 
 use crate::auth::{self, Session, SESSION_COOKIE};
 use crate::config::Config;
@@ -45,6 +46,9 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/post/{id}", get(panel::edit_post_form).post(panel::save_post))
         .route("/b/{blog}/post/{id}/borrar", post(panel::delete_post))
         .route("/b/{blog}/aspecto", get(panel::appearance_form).post(panel::appearance))
+        .route("/b/{blog}/diseno", post(plantillas::diseno))
+        .route("/b/{blog}/plantillas", get(plantillas::lista))
+        .route("/b/{blog}/plantillas/{id}", post(plantillas::guardar).layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024)))
         .route("/b/{blog}/ajustes", get(panel::settings_form).post(panel::settings))
         .route("/b/{blog}/miembros", post(panel::add_member))
         .route("/b/{blog}/miembros/{uid}/quitar", post(panel::remove_member))
@@ -57,6 +61,9 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/admin/usuarios", get(admin::usuarios))
         .route("/admin/usuarios/{id}/enlace", post(admin::enlace_clave))
         .route("/comentar/{post_id}", post(comments::submit))
+        // compatibilidad con los formularios de las plantillas de Movable Type
+        .route("/mt-comments.cgi", get(comments::mt_comments_get).post(comments::mt_submit))
+        .route("/mt-search.cgi", get(comments::mt_search))
         .route("/static/panel.css", get(|| async { static_file("text/css", include_str!("../../templates/panel/panel.css")) }))
         .route("/static/editor.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/editor.js")) }))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
@@ -163,7 +170,7 @@ pub fn panel_env() -> &'static Environment<'static> {
             "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html",
-            "admin_blogs.html", "admin_users.html"
+            "admin_blogs.html", "admin_users.html", "plantillas.html"
         );
         e
     })

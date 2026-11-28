@@ -3,8 +3,10 @@ mod config;
 mod db;
 mod generator;
 mod import_mt;
+mod import_mt_templates;
 mod mailer;
 mod media;
+mod mt;
 mod render;
 mod themes;
 mod web;
@@ -28,6 +30,20 @@ enum Cmd {
     Build {
         /// Nombre del blog; si se omite, todos.
         blog: Option<String>,
+    },
+    /// Importa las plantillas propias de Movable Type y pasa esos blogs al modo "plantilla propia".
+    ImportMtTemplates {
+        #[arg(long)]
+        source: String,
+        /// Solo estos blogs (separados por comas)
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
+        /// También los blogs con plantillas genéricas
+        #[arg(long)]
+        all: bool,
+        /// Regenerar los blogs al terminar
+        #[arg(long)]
+        build: bool,
     },
     /// Marca a un usuario como administrador.
     MakeAdmin { usuario: String },
@@ -87,6 +103,19 @@ async fn main() -> Result<()> {
                     }
                 }
                 println!("Generados {} blogs en {:?}", ids.len(), t.elapsed());
+            }
+        }
+        Cmd::ImportMtTemplates { source, only, all, build } => {
+            let hechos = import_mt_templates::run(&db, &import_mt_templates::Opts { source, only, all }).await?;
+            println!("{} blogs con plantilla propia", hechos.len());
+            if build {
+                for name in &hechos {
+                    let id = db::blog_by_name(&db, name).await?.context("blog")?.id;
+                    if let Err(e) = generator::build_blog(&cfg, &db, id).await {
+                        eprintln!("error generando {name}: {e:#}");
+                    }
+                }
+                println!("generados");
             }
         }
         Cmd::MakeAdmin { usuario } => {

@@ -53,6 +53,12 @@ table.lista{width:100%;border-collapse:collapse;background:var(--carta);border:1
 .visual img{max-width:100%}
 .visual blockquote{border-left:3px solid var(--acento);margin:1em 0;padding-left:1em}
 #texto-md{min-height:360px}
+.plantillas{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:760px){.plantillas{grid-template-columns:1fr}}
+.lista-plantillas h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--suave);margin:14px 0 4px}
+.lista-plantillas h3:first-child{margin-top:0}
+.lista-plantillas a{display:block;padding:3px 0;text-decoration:none;font-size:14px}
+.lista-plantillas a.activo{font-weight:700;color:var(--texto)}
 .oculto{display:none!important}
 .galeria{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
 .galeria figure{margin:0;padding:10px}

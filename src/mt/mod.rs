@@ -1,0 +1,992 @@
+//! Modo de diseño "plantilla propia": genera un blog con sus plantillas originales de
+//! Movable Type, interpretando sus etiquetas con los datos del sistema nuevo.
+//!
+//! Se genera lo mismo que generaba MT: los ficheros de salida de las plantillas índice
+//! (index.html, styles-site.css, index.xml...), una página por entrada y los archivos
+//! mensuales. Lo que el autor hizo a mano en su carpeta sigue sirviéndose de la copia antigua.
+
+pub mod parse;
+
+use crate::config::Config;
+use crate::db::{self, Blog, Db};
+use crate::generator;
+use crate::render;
+use anyhow::Result;
+use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
+use parse::{short, Attrs, Node};
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
+
+/// Opciones de Movable Type del blog (blogs.mt_config, JSON)
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MtConfig {
+    pub days_on_index: i64,
+    pub entries_on_index: i64,
+    pub language: String,
+    /// Ruta de los archivos respecto al blog, p. ej. "archives/"
+    pub archive_path: String,
+    pub file_ext: String,
+    /// Plantillas de ruta por tipo de archivo ("Monthly" -> "%y_%m%x")
+    pub maps: HashMap<String, String>,
+    pub monthly_template: Option<String>,
+    pub individual_template: Option<String>,
+    pub sort_posts: String,
+    pub sort_comments: String,
+}
+
+impl MtConfig {
+    pub fn parse(s: Option<&str>) -> Self {
+        s.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
+    }
+    fn es(&self) -> bool {
+        !self.language.to_ascii_lowercase().starts_with("en")
+    }
+    fn ext(&self) -> String {
+        if self.file_ext.is_empty() { "html".into() } else { self.file_ext.clone() }
+    }
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Tpl {
+    pub kind: String,
+    pub name: String,
+    #[sqlx(rename = "out_file")]
+    pub outfile: Option<String>,
+    pub text: String,
+}
+
+struct Entry {
+    id: i64,
+    out_id: i64,
+    title: String,
+    html: String,
+    date: NaiveDateTime,
+    author: String,
+    url: String,
+    path: String,
+    comments_enabled: bool,
+    slug: String,
+}
+
+struct Cmt {
+    id: i64,
+    author: String,
+    url: String,
+    html: String,
+    date: NaiveDateTime,
+}
+
+pub struct Data {
+    cfg: Config,
+    blog: Blog,
+    mt: MtConfig,
+    blog_url: String,
+    entries: Vec<Entry>, // de la más nueva a la más antigua
+    comments: HashMap<i64, Vec<Cmt>>,
+    months: Vec<(i32, u32)>, // meses con entradas, del más nuevo al más antiguo
+    by_month: BTreeMap<(i32, u32), Vec<usize>>,
+    by_day: BTreeMap<NaiveDate, Vec<usize>>,
+    templates: Vec<Tpl>,
+    modules: HashMap<String, Rc<Vec<Node>>>,
+    pub unknown: RefCell<BTreeSet<String>>,
+}
+
+/// Identificador que ven las plantillas (MTEntryID): el de MT si se importó; si no, 10.000.000 + id.
+pub const NEW_ID_OFFSET: i64 = 10_000_000;
+
+pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
+    let mt_json: Option<String> = sqlx::query_scalar("SELECT mt_config FROM blogs WHERE id = ?").bind(blog.id).fetch_one(db).await?;
+    let mt = MtConfig::parse(mt_json.as_deref());
+    let templates = sqlx::query_as::<_, Tpl>("SELECT kind, name, out_file, text FROM mt_templates WHERE blog_id = ? ORDER BY id")
+        .bind(blog.id)
+        .fetch_all(db)
+        .await?;
+    let posts = db::published_posts(db, blog.id).await?;
+    let authors: HashMap<i64, String> =
+        sqlx::query_as::<_, (i64, String)>("SELECT u.id, u.display_name FROM users u JOIN posts p ON p.author_id = u.id WHERE p.blog_id = ? GROUP BY u.id, u.display_name")
+            .bind(blog.id)
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .collect();
+    let legacy: HashMap<i64, i64> = sqlx::query_as::<_, (i64, i64)>("SELECT id, legacy_mt_id FROM posts WHERE blog_id = ? AND legacy_mt_id IS NOT NULL")
+        .bind(blog.id)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect();
+    let blog_url = cfg.blog_url(&blog.name);
+    let mut entries: Vec<Entry> = posts
+        .iter()
+        .map(|p| {
+            let path = generator::post_path(p);
+            Entry {
+                id: p.id,
+                out_id: legacy.get(&p.id).copied().unwrap_or(NEW_ID_OFFSET + p.id),
+                title: p.title.clone(),
+                html: p.body_html.clone(),
+                date: p.published_at.unwrap_or(p.updated_at),
+                author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
+                url: format!("{blog_url}{path}"),
+                path,
+                comments_enabled: p.comments_enabled,
+                slug: p.slug.clone(),
+            }
+        })
+        .collect();
+    entries.sort_by(|a, b| b.date.cmp(&a.date).then(b.id.cmp(&a.id)));
+    let mut comments: HashMap<i64, Vec<Cmt>> = HashMap::new();
+    for c in sqlx::query_as::<_, (i64, i64, String, String, String, NaiveDateTime)>(
+        "SELECT c.id, c.post_id, c.author_name, c.author_url, c.body, c.created_at FROM comments c JOIN posts p ON p.id = c.post_id
+         WHERE p.blog_id = ? AND c.status = 'approved' ORDER BY c.created_at, c.id",
+    )
+    .bind(blog.id)
+    .fetch_all(db)
+    .await?
+    {
+        comments.entry(c.1).or_default().push(Cmt {
+            id: c.0,
+            author: c.2,
+            url: if c.3.starts_with("http://") || c.3.starts_with("https://") { c.3 } else { String::new() },
+            html: render::comment_html(&c.4),
+            date: c.5,
+        });
+    }
+    let mut by_month: BTreeMap<(i32, u32), Vec<usize>> = BTreeMap::new();
+    let mut by_day: BTreeMap<NaiveDate, Vec<usize>> = BTreeMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        by_month.entry((e.date.year(), e.date.month())).or_default().push(i);
+        by_day.entry(e.date.date()).or_default().push(i);
+    }
+    let months: Vec<(i32, u32)> = by_month.keys().rev().copied().collect();
+    let modules = templates
+        .iter()
+        .filter(|t| t.kind == "module" || t.kind == "widget")
+        .map(|t| (t.name.to_lowercase(), Rc::new(parse::parse(&t.text))))
+        .collect();
+    Ok(Data {
+        cfg: cfg.clone(),
+        blog: blog.clone(),
+        mt,
+        blog_url,
+        entries,
+        comments,
+        months,
+        by_month,
+        by_day,
+        templates,
+        modules,
+        unknown: RefCell::new(BTreeSet::new()),
+    })
+}
+
+/// Todos los ficheros del blog: (ruta relativa, contenido)
+pub fn render_all(d: &Data) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for t in d.templates.iter().filter(|t| t.kind == "index") {
+        let Some(of) = t.outfile.as_deref().map(str::trim).filter(|o| !o.is_empty()) else { continue };
+        let page = render_page(d, &parse::parse(&t.text), Page::Index);
+        out.push((format!("/{}", of.trim_start_matches('/')), finish(of, page)));
+    }
+    if let Some(t) = find_tpl(d, "individual", d.mt.individual_template.as_deref()) {
+        let nodes = parse::parse(&t.text);
+        for (i, e) in d.entries.iter().enumerate() {
+            out.push((e.path.clone(), finish(&e.path, render_page(d, &nodes, Page::Individual(i)))));
+        }
+    }
+    if let Some(t) = find_tpl(d, "archive", d.mt.monthly_template.as_deref()) {
+        let nodes = parse::parse(&t.text);
+        for &(y, m) in &d.months {
+            let path = monthly_path(d, y, m);
+            out.push((path.clone(), finish(&path, render_page(d, &nodes, Page::Monthly(y, m)))));
+        }
+    }
+    out
+}
+
+/// Para el editor del panel: qué etiquetas de una plantilla no se reconocen.
+pub fn unknown_tags(d: &Data, text: &str) -> Vec<String> {
+    d.unknown.borrow_mut().clear();
+    let nodes = parse::parse(text);
+    let page = if d.entries.is_empty() { Page::Index } else { Page::Individual(0) };
+    let _ = render_page(d, &nodes, page);
+    d.unknown.borrow().iter().cloned().collect()
+}
+
+fn find_tpl<'a>(d: &'a Data, kind: &str, name: Option<&str>) -> Option<&'a Tpl> {
+    name.and_then(|n| d.templates.iter().find(|t| t.kind == kind && t.name.eq_ignore_ascii_case(n)))
+        .or_else(|| d.templates.iter().find(|t| t.kind == kind))
+}
+
+fn finish(path: &str, body: String) -> String {
+    let p = path.to_ascii_lowercase();
+    if p.ends_with(".css") {
+        sanitize_css_output(&body)
+    } else if p.ends_with(".xml") || p.ends_with(".rdf") || p.ends_with(".js") {
+        body
+    } else {
+        sanitize_html_output(&body)
+    }
+}
+
+// ------------------------------------------------------------ rutas
+
+fn file_tpl(fmt: &str, date: NaiveDateTime, id: i64, base: &str, ext: &str) -> String {
+    let mut o = String::new();
+    let mut it = fmt.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '%' {
+            o.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('y') | Some('Y') => o.push_str(&format!("{:04}", date.year())),
+            Some('m') => o.push_str(&format!("{:02}", date.month())),
+            Some('d') => o.push_str(&format!("{:02}", date.day())),
+            Some('e') => o.push_str(&format!("{id:06}")),
+            Some('x') => o.push_str(&format!(".{ext}")),
+            Some('i') => o.push_str(&format!("index.{ext}")),
+            Some('b') => o.push_str(base),
+            Some('f') => o.push_str(&format!("{base}.{ext}")),
+            Some('h') => o.push_str(&format!("{:02}", date.hour())),
+            Some('n') => o.push_str(&format!("{:02}", date.minute())),
+            Some('s') => o.push_str(&format!("{:02}", date.second())),
+            Some('j') => o.push_str(&format!("{:03}", date.ordinal())),
+            Some(x) => {
+                o.push('%');
+                o.push(x);
+            }
+            None => o.push('%'),
+        }
+    }
+    // las categorías en la ruta (<MTCategoryLabel ...>) aún no existen
+    static RE: std::sync::OnceLock<regex_lite::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| regex_lite::Regex::new(r"(?i)<\$?mt[^>]*>").unwrap());
+    if o.contains('<') { re.replace_all(&o, "").to_string() } else { o }
+}
+
+fn monthly_path(d: &Data, y: i32, m: u32) -> String {
+    let fmt = d.mt.maps.get("Monthly").cloned().unwrap_or_else(|| "%y/%m/%i".into());
+    let date = NaiveDate::from_ymd_opt(y, m, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
+    format!("/{}{}", d.mt.archive_path.trim_start_matches('/'), file_tpl(&fmt, date, 0, "", &d.mt.ext()))
+}
+
+// ------------------------------------------------------------ fechas
+
+const MESES_ES: [&str; 12] = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+const MESES_EN: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DIAS_ES: [&str; 7] = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+const DIAS_EN: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+pub fn fmt_date(d: NaiveDateTime, fmt: &str, es: bool) -> String {
+    let fmt = fmt.replace("%x", if es { "%e de %B %Y" } else { "%B %e, %Y" }).replace("%X", if es { "%H:%M" } else { "%I:%M %p" });
+    let meses = if es { MESES_ES } else { MESES_EN };
+    let dias = if es { DIAS_ES } else { DIAS_EN };
+    let wd = d.weekday().num_days_from_sunday() as usize;
+    let mut o = String::new();
+    let mut it = fmt.chars();
+    while let Some(c) = it.next() {
+        if c != '%' {
+            o.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('Y') => o.push_str(&d.year().to_string()),
+            Some('y') => o.push_str(&format!("{:02}", d.year() % 100)),
+            Some('m') => o.push_str(&format!("{:02}", d.month())),
+            Some('d') => o.push_str(&format!("{:02}", d.day())),
+            Some('e') => o.push_str(&format!("{}", d.day())),
+            Some('B') => o.push_str(meses[d.month0() as usize]),
+            Some('b') => o.push_str(&meses[d.month0() as usize].chars().take(3).collect::<String>()),
+            Some('A') => o.push_str(dias[wd]),
+            Some('a') => o.push_str(&dias[wd].chars().take(3).collect::<String>()),
+            Some('H') => o.push_str(&format!("{:02}", d.hour())),
+            Some('k') => o.push_str(&format!("{}", d.hour())),
+            Some('I') => o.push_str(&format!("{:02}", if d.hour12().1 == 0 { 12 } else { d.hour12().1 })),
+            Some('l') => o.push_str(&format!("{}", d.hour12().1)),
+            Some('M') => o.push_str(&format!("{:02}", d.minute())),
+            Some('S') => o.push_str(&format!("{:02}", d.second())),
+            Some('p') => o.push_str(if d.hour12().0 { "PM" } else { "AM" }),
+            Some('j') => o.push_str(&format!("{:03}", d.ordinal())),
+            Some('Z') => o.push_str("UTC"),
+            Some('%') => o.push('%'),
+            Some(x) => {
+                o.push('%');
+                o.push(x);
+            }
+            None => o.push('%'),
+        }
+    }
+    o
+}
+
+// ------------------------------------------------------------ contexto
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Index,
+    Individual(usize),
+    Monthly(i32, u32),
+}
+
+#[derive(Clone)]
+struct Ctx {
+    page: Page,
+    entry: Option<usize>,
+    list: Option<Rc<Vec<usize>>>,
+    pos: usize,
+    comment: Option<(usize, usize)>, // (entrada, índice del comentario)
+    cpos: (usize, usize),            // (posición, total) en la lista de comentarios
+    month: Option<(i32, u32)>,
+    arch_entry: Option<usize>,
+    day: Option<NaiveDate>,
+    cal_cell: usize,
+    vars: Rc<RefCell<HashMap<String, String>>>,
+    depth: usize,
+}
+
+fn render_page(d: &Data, nodes: &[Node], page: Page) -> String {
+    let ctx = Ctx {
+        page,
+        entry: match page { Page::Individual(i) => Some(i), _ => None },
+        list: None,
+        pos: 0,
+        comment: None,
+        cpos: (0, 0),
+        month: match page { Page::Monthly(y, m) => Some((y, m)), _ => None },
+        arch_entry: match page { Page::Individual(i) => Some(i), _ => None },
+        day: None,
+        cal_cell: 0,
+        vars: Rc::new(RefCell::new(HashMap::new())),
+        depth: 0,
+    };
+    let mut out = String::new();
+    render(d, nodes, &ctx, &mut out);
+    out
+}
+
+fn render(d: &Data, nodes: &[Node], ctx: &Ctx, out: &mut String) {
+    for n in nodes {
+        match n {
+            Node::Text(t) => out.push_str(t),
+            Node::Func { name, attrs } => {
+                if let Some(v) = func(d, short(name), attrs, ctx) {
+                    out.push_str(&modifiers(v, attrs));
+                }
+            }
+            Node::Block { name, attrs, body, else_body } => block(d, short(name), attrs, body, else_body, ctx, out),
+        }
+    }
+}
+
+fn render_str(d: &Data, nodes: &[Node], ctx: &Ctx) -> String {
+    let mut s = String::new();
+    render(d, nodes, ctx, &mut s);
+    s
+}
+
+fn unknown(d: &Data, name: &str) {
+    d.unknown.borrow_mut().insert(format!("MT{name}"));
+}
+
+fn ref_date(d: &Data, ctx: &Ctx) -> NaiveDateTime {
+    if let Some(i) = ctx.entry {
+        return d.entries[i].date;
+    }
+    if let Some((y, m)) = ctx.month {
+        return NaiveDate::from_ymd_opt(y, m, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
+    }
+    d.entries.first().map(|e| e.date).unwrap_or_else(db::now)
+}
+
+fn attr<'a>(a: &'a Attrs, k: &str) -> Option<&'a str> {
+    a.get(k).map(|s| s.as_str())
+}
+
+fn truthy(a: &Attrs, k: &str) -> bool {
+    matches!(attr(a, k), Some(v) if !v.is_empty() && v != "0")
+}
+
+// ------------------------------------------------------------ funciones
+
+fn escape_title(s: &str) -> String {
+    s.replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn cur_entry(ctx: &Ctx) -> Option<usize> {
+    ctx.entry.or(match ctx.page { Page::Individual(i) => Some(i), _ => None })
+}
+
+fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
+    let es = d.mt.es();
+    let e = cur_entry(ctx).map(|i| &d.entries[i]);
+    let date_fmt = |dt: NaiveDateTime| fmt_date(dt, attr(a, "format").unwrap_or(if es { "%x %X" } else { "%B %e, %Y %I:%M %p" }), es);
+    Some(match name {
+        // blog
+        "blogname" => escape_title(&d.blog.title),
+        "blogdescription" => render::escape(&d.blog.description),
+        "blogurl" => format!("{}/", d.blog_url),
+        "blogarchiveurl" => format!("{}/{}", d.blog_url, d.mt.archive_path.trim_start_matches('/')),
+        "blogid" => d.blog.id.to_string(),
+        "bloghost" => d.blog_url.split("://").nth(1).unwrap_or("").to_string(),
+        "bloglanguage" => if es { "es".into() } else { "en".into() },
+        "blogsitepath" | "blogrelativeurl" => "/".into(),
+        "blogtemplatesetid" => "mt-blog".into(),
+        "blogentrycount" => d.entries.len().to_string(),
+        "blogcommentcount" => d.comments.values().map(|v| v.len()).sum::<usize>().to_string(),
+        "publishcharset" => "UTF-8".into(),
+        "defaultlanguage" => "es".into(),
+        "version" | "productversion" => "4.23".into(),
+        "productname" => "Movable Type".into(),
+        "cgipath" | "admincgipath" => format!("{}/", d.cfg.panel_url),
+        "commentscript" => "mt-comments.cgi".into(),
+        "trackbackscript" => "mt-tb.cgi".into(),
+        "searchscript" => "mt-search.cgi".into(),
+        "staticwebpath" | "publishurl" => "/MT/".into(),
+        "searchstring" | "cclicenserdf" | "blogcclicenseurl" | "blogcclicenseimage" | "usersessionstate"
+        | "entrytrackbackdata" | "entrytrackbacklink" | "commentemail" | "commentauthoridentity" | "commentparentid"
+        | "entrycategory" | "entrykeywords" | "entrymore" | "signinlink" | "signoutlink" | "remotesigninlink"
+        | "commenternamethunk" | "commenterusernamethunk" | "entrytags" | "categorylabel" | "categorydescription"
+        | "categoryarchivelink" | "trackbackscripturl" | "blogtimezone" | "pagetitle" => String::new(),
+        "searchmaxresults" => "20".into(),
+        "searchincludeblogs" => d.blog.id.to_string(),
+        "entrytrackbackcount" | "entrytrackbackcounts" => "0".into(),
+        "date" => date_fmt(ref_date(d, ctx)),
+        "link" => {
+            let t = attr(a, "template").unwrap_or("").to_ascii_lowercase();
+            let want: &[&str] = match t.as_str() {
+                "archive_index" | "archives" => &["master archive index", "archive index"],
+                "rsd" => &["rsd"],
+                "feed_recent" | "feed" | "atom" => &["feed - recent entries", "atom index", "atom"],
+                "styles" | "stylesheet" => &["stylesheet", "styles"],
+                "main_index" | "main index" => &["main index"],
+                _ => &[],
+            };
+            let tpl = d.templates.iter().find(|x| x.kind == "index" && (x.name.eq_ignore_ascii_case(&t) || want.iter().any(|w| x.name.eq_ignore_ascii_case(w))));
+            match tpl.and_then(|x| x.outfile.clone()) {
+                Some(of) => format!("{}/{}", d.blog_url, of.trim_start_matches('/')),
+                None => format!("{}/", d.blog_url),
+            }
+        }
+        // variables
+        "var" | "getvar" => {
+            let n = attr(a, "name").unwrap_or("").to_string();
+            let v = ctx.vars.borrow().get(&n).cloned();
+            v.unwrap_or_else(|| if n == "page_layout" { "layout-wtt".into() } else { String::new() })
+        }
+        "setvar" => {
+            if let Some(n) = attr(a, "name") {
+                ctx.vars.borrow_mut().insert(n.to_string(), attr(a, "value").unwrap_or("").to_string());
+            }
+            String::new()
+        }
+        "include" => {
+            if ctx.depth > 8 {
+                return Some(String::new());
+            }
+            let n = attr(a, "module").or(attr(a, "widget")).unwrap_or("").to_lowercase();
+            match d.modules.get(&n) {
+                Some(nodes) => {
+                    let mut c = ctx.clone();
+                    c.depth += 1;
+                    render_str(d, nodes, &c)
+                }
+                None => String::new(),
+            }
+        }
+        // entrada
+        "entrytitle" => escape_title(&e?.title),
+        "entrybody" | "entrycontent" => e?.html.clone(),
+        "entryexcerpt" => {
+            let words: usize = attr(a, "words").and_then(|w| w.parse().ok()).unwrap_or(40);
+            let txt = ammonia::Builder::empty().clean(&e?.html).to_string();
+            let w: Vec<&str> = txt.split_whitespace().collect();
+            let mut s = w.iter().take(words).copied().collect::<Vec<_>>().join(" ");
+            if w.len() > words {
+                s.push_str("...");
+            }
+            s
+        }
+        "entrydate" | "entrycreateddate" | "entrymodifieddate" => date_fmt(e?.date),
+        "entryid" => {
+            let id = e?.out_id;
+            if truthy(a, "pad") { format!("{id:06}") } else { id.to_string() }
+        }
+        "entrypermalink" | "entrylink" => e?.url.clone(),
+        "entrybasename" => e?.slug.clone(),
+        "entryauthor" | "entryauthordisplayname" | "entryauthornickname" | "entryauthorusername" | "entryauthorlink" | "authordisplayname" | "authorname" => render::escape(&e.map(|x| x.author.clone()).unwrap_or_default()),
+        "entrycommentcount" => d.comments.get(&e?.id).map(|v| v.len()).unwrap_or(0).to_string(),
+        "entryblogname" => escape_title(&d.blog.title),
+        "entryblogurl" => format!("{}/", d.blog_url),
+        // comentario
+        "commentbody" => cmt(d, ctx)?.html.clone(),
+        "commentauthor" => render::escape(&cmt(d, ctx)?.author),
+        "commentauthorlink" => {
+            let c = cmt(d, ctx)?;
+            if c.url.is_empty() {
+                render::escape(&c.author)
+            } else {
+                format!("<a href=\"{}\" rel=\"nofollow ugc noopener\">{}</a>", render::escape(&c.url), render::escape(&c.author))
+            }
+        }
+        "commentdate" => date_fmt(cmt(d, ctx)?.date),
+        "commentid" => cmt(d, ctx)?.id.to_string(),
+        "commenturl" => render::escape(&cmt(d, ctx)?.url),
+        "commententryid" => ctx.comment.map(|(i, _)| d.entries[i].out_id.to_string())?,
+        "commentordernumber" => (ctx.cpos.0 + 1).to_string(),
+        // archivo
+        "archivetitle" => {
+            if let Some(i) = ctx.arch_entry {
+                escape_title(&d.entries[i].title)
+            } else if let Some((y, m)) = ctx.month {
+                fmt_date(NaiveDate::from_ymd_opt(y, m, 1)?.and_hms_opt(0, 0, 0)?, "%B %Y", es)
+            } else {
+                escape_title(&d.blog.title)
+            }
+        }
+        "archivelink" | "archiveurl" => {
+            if let Some(i) = ctx.arch_entry {
+                d.entries[i].url.clone()
+            } else if let Some((y, m)) = ctx.month {
+                format!("{}{}", d.blog_url, monthly_path(d, y, m))
+            } else {
+                format!("{}/", d.blog_url)
+            }
+        }
+        "archivecount" => ctx.month.and_then(|k| d.by_month.get(&k)).map(|v| v.len()).unwrap_or(0).to_string(),
+        "archivedate" => date_fmt(ref_date(d, ctx)),
+        "archivetype" | "archivetypelabel" => match ctx.page {
+            Page::Monthly(..) => "Monthly".into(),
+            Page::Individual(_) => "Individual".into(),
+            Page::Index => "Index".into(),
+        },
+        // calendario
+        "calendarday" => ctx.day.map(|x| x.day().to_string())?,
+        "calendarcellnumber" => (ctx.cal_cell + 1).to_string(),
+        "calendardate" => date_fmt(ctx.day?.and_hms_opt(0, 0, 0)?),
+        _ => {
+            unknown(d, name);
+            String::new()
+        }
+    })
+}
+
+fn cmt<'a>(d: &'a Data, ctx: &Ctx) -> Option<&'a Cmt> {
+    let (i, j) = ctx.comment?;
+    d.comments.get(&d.entries[i].id)?.get(j)
+}
+
+fn modifiers(mut v: String, a: &Attrs) -> String {
+    if a.is_empty() {
+        return v;
+    }
+    if v.is_empty() {
+        if let Some(def) = attr(a, "default") {
+            v = def.to_string();
+        }
+    }
+    if truthy(a, "remove_html") {
+        v = ammonia::Builder::empty().clean(&v).to_string().replace("&amp;", "&").replace("&nbsp;", " ");
+    }
+    if truthy(a, "decode_html") {
+        v = v.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+    }
+    if let Some(n) = attr(a, "words").and_then(|x| x.parse::<usize>().ok()) {
+        v = v.split_whitespace().take(n).collect::<Vec<_>>().join(" ");
+    }
+    if let Some(n) = attr(a, "trim_to").and_then(|x| x.parse::<usize>().ok()) {
+        v = v.chars().take(n).collect();
+    }
+    if truthy(a, "lower_case") {
+        v = v.to_lowercase();
+    }
+    if truthy(a, "upper_case") {
+        v = v.to_uppercase();
+    }
+    if truthy(a, "dirify") {
+        v = render::slugify(&v).replace('-', "_");
+    }
+    if truthy(a, "strip_linefeeds") {
+        v = v.replace(['\n', '\r'], "");
+    }
+    if truthy(a, "encode_html") || truthy(a, "encode_xml") {
+        v = render::escape(&v.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\""));
+    }
+    if truthy(a, "encode_js") {
+        v = v.replace('\\', "\\\\").replace('\'', "\\'").replace('"', "\\\"").replace('\n', "\\n");
+    }
+    if truthy(a, "encode_url") {
+        v = v.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    }
+    v
+}
+
+// ------------------------------------------------------------ bloques
+
+fn entries_for(d: &Data, a: &Attrs, ctx: &Ctx) -> Vec<usize> {
+    if attr(a, "category").is_some() || attr(a, "categories").is_some() || attr(a, "tag").is_some() || attr(a, "tags").is_some() {
+        return Vec::new(); // aún no hay categorías ni etiquetas
+    }
+    let mut v: Vec<usize> = if let Some(day) = ctx.day {
+        d.by_day.get(&day).cloned().unwrap_or_default()
+    } else if let (Page::Monthly(y, m), None) = (ctx.page, attr(a, "lastn")) {
+        d.by_month.get(&(y, m)).cloned().unwrap_or_default()
+    } else if let Some(n) = attr(a, "lastn").and_then(|x| x.parse::<usize>().ok()) {
+        let off: usize = attr(a, "offset").and_then(|x| x.parse().ok()).unwrap_or(0);
+        (0..d.entries.len()).skip(off).take(n).collect()
+    } else {
+        let days: i64 = attr(a, "days").and_then(|x| x.parse().ok()).unwrap_or(d.mt.days_on_index);
+        if days > 0 {
+            // días contados desde la última entrada (no desde hoy): un blog parado no se queda vacío
+            let last = d.entries.first().map(|e| e.date).unwrap_or_else(db::now);
+            let from = last - chrono::Duration::days(days);
+            (0..d.entries.len()).filter(|&i| d.entries[i].date >= from).collect()
+        } else {
+            let n = if d.mt.entries_on_index > 0 { d.mt.entries_on_index as usize } else { 10 };
+            (0..d.entries.len().min(n)).collect()
+        }
+    };
+    let asc = attr(a, "sort_order").map(|s| s.eq_ignore_ascii_case("ascend")).unwrap_or(d.mt.sort_posts.eq_ignore_ascii_case("ascend") && ctx.day.is_none());
+    v.sort();
+    if asc {
+        v.reverse();
+    }
+    v
+}
+
+fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx: &Ctx, out: &mut String) {
+    let cond = |b: bool, out: &mut String| render(d, if b { body } else { else_body }, ctx, out);
+    match name {
+        "entries" => {
+            let list = Rc::new(entries_for(d, a, ctx));
+            if list.is_empty() {
+                render(d, else_body, ctx, out);
+            }
+            for (pos, &i) in list.iter().enumerate() {
+                let mut c = ctx.clone();
+                c.entry = Some(i);
+                c.arch_entry = None;
+                c.list = Some(list.clone());
+                c.pos = pos;
+                render(d, body, &c, out);
+            }
+        }
+        "dateheader" | "datefooter" => {
+            let (Some(list), Some(i)) = (&ctx.list, ctx.entry) else { return };
+            let day = d.entries[i].date.date();
+            let show = if name == "dateheader" {
+                ctx.pos == 0 || d.entries[list[ctx.pos - 1]].date.date() != day
+            } else {
+                ctx.pos + 1 == list.len() || d.entries[list[ctx.pos + 1]].date.date() != day
+            };
+            if show {
+                render(d, body, ctx, out);
+            }
+        }
+        "entryprevious" | "entrynext" => {
+            let Some(i) = cur_entry(ctx) else { return };
+            let j = if name == "entryprevious" { i.checked_add(1).filter(|&j| j < d.entries.len()) } else { i.checked_sub(1) };
+            if let Some(j) = j {
+                let mut c = ctx.clone();
+                c.entry = Some(j);
+                render(d, body, &c, out);
+            }
+        }
+        "entryifextended" | "entryifallowpings" | "ifpingsactive" | "ifpingsallowed" | "blogifcclicense" | "ifregistrationallowed"
+        | "ifallowcommenthtml" | "entryiftagged" | "iftagsearch" | "ifcommentparent" | "ifregistrationrequired" | "ifexternaluserregistrationallowed"
+        | "ifcommenterregistrationallowed" | "ifnonempty_tags" | "entryifcategory" | "ifcategory" | "ifisancestor" | "ifstraightsearch"
+        | "ifdynamic" | "ifloggedin" | "ifcommentsmoderated" | "ifneedemail" | "blogifcommentsmoderated" | "iftypekeytoken" | "pageifnotvisible" => cond(false, out),
+        "blogifcommentsopen" | "ifcommentsactive" | "ifcommentsallowed" | "ifcommentsaccepted" => cond(true, out),
+        "entryifallowcomments" => {
+            let i = cur_entry(ctx);
+            cond(i.map(|i| d.entries[i].comments_enabled || d.comments.contains_key(&d.entries[i].id)).unwrap_or(false), out)
+        }
+        "entryifcommentsopen" => cond(cur_entry(ctx).map(|i| d.entries[i].comments_enabled).unwrap_or(false), out),
+        "ifarchivetypeenabled" => {
+            let t = attr(a, "archive_type").or(attr(a, "type")).unwrap_or("");
+            cond(t.eq_ignore_ascii_case("Individual") || t.eq_ignore_ascii_case("Monthly"), out)
+        }
+        "ifarchivetype" => {
+            let t = attr(a, "archive_type").or(attr(a, "type")).unwrap_or("").to_ascii_lowercase();
+            let ok = match ctx.page {
+                Page::Monthly(..) => t == "monthly",
+                Page::Individual(_) => t == "individual",
+                Page::Index => false,
+            };
+            cond(ok, out)
+        }
+        "ifnonempty" | "ifnonzero" => {
+            let t = attr(a, "tag").unwrap_or("").to_ascii_lowercase().replace(':', "");
+            let t = t.strip_prefix("mt").unwrap_or(&t).to_string();
+            let v = func(d, &t, &Attrs::new(), ctx).unwrap_or_default();
+            let ok = if name == "ifnonzero" { !v.trim().is_empty() && v.trim() != "0" } else { !v.trim().is_empty() };
+            cond(ok, out)
+        }
+        "if" | "unless" => {
+            let v = if let Some(n) = attr(a, "name").or(attr(a, "var")) {
+                ctx.vars.borrow().get(n).cloned().unwrap_or_default()
+            } else if let Some(t) = attr(a, "tag") {
+                let t = t.to_ascii_lowercase().replace(':', "");
+                func(d, t.strip_prefix("mt").unwrap_or(&t), &Attrs::new(), ctx).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let mut ok = if let Some(x) = attr(a, "eq") {
+                v == x
+            } else if let Some(x) = attr(a, "ne") {
+                v != x
+            } else {
+                !v.is_empty() && v != "0"
+            };
+            if name == "unless" {
+                ok = !ok;
+            }
+            cond(ok, out)
+        }
+        "else" | "ignore" | "widgetset" | "widgetmanager" | "categories" | "toplevelcategories" | "subcategories" | "subcatsrecurse"
+        | "entrycategories" | "pages" | "folders" | "toplevelfolders" | "tags" | "entrytags" | "assets" | "entryassets" | "pings"
+        | "pingsentry" | "commentreplies" | "authors" | "entryauthorlinkif" | "blogs" | "otherblog" | "multiblog" => {}
+        "setvarblock" => {
+            if let Some(n) = attr(a, "name").or(attr(a, "var")) {
+                let v = render_str(d, body, ctx);
+                ctx.vars.borrow_mut().insert(n.to_string(), v);
+            }
+        }
+        "comments" => {
+            let Some(i) = cur_entry(ctx) else { return };
+            let list = d.comments.get(&d.entries[i].id).map(|v| v.len()).unwrap_or(0);
+            let mut idx: Vec<usize> = (0..list).collect();
+            let desc = attr(a, "sort_order").map(|s| s.eq_ignore_ascii_case("descend")).unwrap_or(d.mt.sort_comments.eq_ignore_ascii_case("descend"));
+            if desc {
+                idx.reverse();
+            }
+            if let Some(n) = attr(a, "lastn").and_then(|x| x.parse::<usize>().ok()) {
+                idx.truncate(n);
+            }
+            if idx.is_empty() {
+                render(d, else_body, ctx, out);
+            }
+            let total = idx.len();
+            for (pos, j) in idx.into_iter().enumerate() {
+                let mut c = ctx.clone();
+                c.comment = Some((i, j));
+                c.cpos = (pos, total);
+                render(d, body, &c, out);
+            }
+        }
+        "commentsheader" => {
+            if ctx.comment.is_some() && ctx.cpos.0 == 0 {
+                render(d, body, ctx, out)
+            }
+        }
+        "commentsfooter" => {
+            if ctx.comment.is_some() && ctx.cpos.0 + 1 == ctx.cpos.1 {
+                render(d, body, ctx, out)
+            }
+        }
+        "archivelist" => {
+            let t = attr(a, "archive_type").or(attr(a, "type")).unwrap_or("Monthly").to_ascii_lowercase();
+            let n: usize = attr(a, "lastn").and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
+            let asc = attr(a, "sort_order").map(|s| s.eq_ignore_ascii_case("ascend")).unwrap_or(false);
+            match t.as_str() {
+                "monthly" => {
+                    let mut ms: Vec<(i32, u32)> = d.months.iter().copied().take(n).collect();
+                    if asc {
+                        ms.reverse();
+                    }
+                    let total = ms.len();
+                    for (pos, m) in ms.into_iter().enumerate() {
+                        let mut c = ctx.clone();
+                        c.month = Some(m);
+                        c.arch_entry = None;
+                        c.entry = None;
+                        c.cpos = (pos, total);
+                        render(d, body, &c, out);
+                    }
+                }
+                "individual" => {
+                    let mut es: Vec<usize> = (0..d.entries.len()).take(n).collect();
+                    if asc {
+                        es.reverse();
+                    }
+                    let total = es.len();
+                    for (pos, i) in es.into_iter().enumerate() {
+                        let mut c = ctx.clone();
+                        c.arch_entry = Some(i);
+                        c.entry = Some(i);
+                        c.month = None;
+                        c.cpos = (pos, total);
+                        render(d, body, &c, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        "archivelistheader" => {
+            if ctx.cpos.0 == 0 {
+                render(d, body, ctx, out)
+            }
+        }
+        "archivelistfooter" => {
+            if ctx.cpos.0 + 1 == ctx.cpos.1 {
+                render(d, body, ctx, out)
+            }
+        }
+        "archiveprevious" | "archivenext" => {
+            let cur = match ctx.page {
+                Page::Monthly(y, m) => Some((y, m)),
+                Page::Individual(i) => Some((d.entries[i].date.year(), d.entries[i].date.month())),
+                Page::Index => None,
+            };
+            let Some(cur) = cur else { return };
+            let Some(p) = d.months.iter().position(|&m| m == cur) else { return };
+            let target = if name == "archiveprevious" { d.months.get(p + 1) } else { p.checked_sub(1).and_then(|q| d.months.get(q)) };
+            if let Some(&m) = target {
+                let mut c = ctx.clone();
+                c.month = Some(m);
+                c.arch_entry = None;
+                render(d, body, &c, out);
+            }
+        }
+        "calendar" => {
+            let rd = ref_date(d, ctx);
+            let (y, m) = match attr(a, "month") {
+                Some(s) if s.len() == 6 && s.chars().all(|c| c.is_ascii_digit()) => (s[..4].parse().unwrap_or(rd.year()), s[4..].parse().unwrap_or(rd.month())),
+                Some("last") => {
+                    let p = NaiveDate::from_ymd_opt(rd.year(), rd.month(), 1).unwrap() - chrono::Duration::days(1);
+                    (p.year(), p.month())
+                }
+                _ => (rd.year(), rd.month()),
+            };
+            let Some(first) = NaiveDate::from_ymd_opt(y, m, 1) else { return };
+            let lead = first.weekday().num_days_from_sunday() as usize;
+            let days = (1..=31).take_while(|&dd| NaiveDate::from_ymd_opt(y, m, dd).is_some()).count();
+            let cells = (lead + days).div_ceil(7) * 7;
+            for cell in 0..cells {
+                let mut c = ctx.clone();
+                c.cal_cell = cell;
+                c.day = if cell >= lead && cell < lead + days { NaiveDate::from_ymd_opt(y, m, (cell - lead + 1) as u32) } else { None };
+                c.month = Some((y, m));
+                c.entry = None;
+                c.list = None;
+                render(d, body, &c, out);
+            }
+        }
+        "calendarweekheader" => {
+            if ctx.cal_cell % 7 == 0 {
+                render(d, body, ctx, out)
+            }
+        }
+        "calendarweekfooter" => {
+            if ctx.cal_cell % 7 == 6 {
+                render(d, body, ctx, out)
+            }
+        }
+        "calendarifblank" => cond(ctx.day.is_none(), out),
+        "calendarifentries" => cond(ctx.day.map(|x| d.by_day.contains_key(&x)).unwrap_or(false), out),
+        "calendarifnoentries" => cond(ctx.day.map(|x| !d.by_day.contains_key(&x)).unwrap_or(false), out),
+        "calendariftoday" => cond(false, out),
+        _ => {
+            unknown(d, name);
+        }
+    }
+}
+
+// ------------------------------------------------------------ seguridad del resultado
+
+/// Quita lo ejecutable de una página generada con plantilla del autor: <script>, iframes de
+/// fuera, objetos (flash), atributos on* y enlaces javascript:. Los iframes del propio blog
+/// (p. ej. la portada de Penteo carga contenido.html) se conservan.
+pub fn sanitize_html_output(html: &str) -> String {
+    use std::sync::OnceLock;
+    static RES: OnceLock<Vec<(regex_lite::Regex, &'static str)>> = OnceLock::new();
+    let res = RES.get_or_init(|| {
+        vec![
+            (regex_lite::Regex::new(r"(?is)<script\b.*?</script\s*>").unwrap(), ""),
+            (regex_lite::Regex::new(r"(?is)<script\b[^>]*/?>").unwrap(), ""),
+            (regex_lite::Regex::new(r"(?is)<noscript\b.*?</noscript\s*>").unwrap(), ""),
+            (regex_lite::Regex::new(r"(?is)<(object|applet)\b.*?</(object|applet)\s*>").unwrap(), ""),
+            (regex_lite::Regex::new(r"(?is)<(embed|param|base)\b[^>]*>").unwrap(), ""),
+            (regex_lite::Regex::new(r#"(?is)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#).unwrap(), ""),
+            (regex_lite::Regex::new(r#"(?i)(href|src|action)\s*=\s*(["']?)\s*(javascript|vbscript|data):[^"'>\s]*"#).unwrap(), "$1=$2#"),
+        ]
+    });
+    let mut s = html.to_string();
+    for (re, rep) in res {
+        s = re.replace_all(&s, *rep).to_string();
+    }
+    // iframes: solo los que apuntan al propio blog (rutas relativas o *.zonalibre.org)
+    static IFR: OnceLock<(regex_lite::Regex, regex_lite::Regex)> = OnceLock::new();
+    let (ifr, src) = IFR.get_or_init(|| {
+        (
+            regex_lite::Regex::new(r#"(?is)<iframe\b[^>]*>.*?</iframe\s*>|<iframe\b[^>]*/?>"#).unwrap(),
+            regex_lite::Regex::new(r#"(?is)\bsrc\s*=\s*["']?([^"'\s>]+)"#).unwrap(),
+        )
+    });
+    if !s.to_ascii_lowercase().contains("<iframe") {
+        return s;
+    }
+    ifr.replace_all(&s, |c: &regex_lite::Captures| {
+        let tag = c.get(0).unwrap().as_str();
+        let ok = src.captures(tag).map(|m| {
+            let u = m.get(1).unwrap().as_str().to_ascii_lowercase();
+            !u.contains("://") && !u.starts_with("//") || u.starts_with("https://") && host_is_zonalibre(&u) || u.starts_with("http://") && host_is_zonalibre(&u)
+        });
+        if ok == Some(true) { tag.to_string() } else { String::new() }
+    })
+    .to_string()
+}
+
+fn host_is_zonalibre(url: &str) -> bool {
+    let rest = url.split("://").nth(1).unwrap_or("");
+    let host = rest.split(['/', '?', '#', ':']).next().unwrap_or("");
+    host == "zonalibre.org" || host.ends_with(".zonalibre.org")
+}
+
+fn sanitize_css_output(css: &str) -> String {
+    let mut s = css.to_string();
+    for bad in ["expression(", "javascript:", "behavior:", "-moz-binding", "vbscript:"] {
+        while let Some(i) = s.to_ascii_lowercase().find(bad) {
+            s.replace_range(i..i + bad.len(), "");
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fechas_mt() {
+        let d = NaiveDate::from_ymd_opt(2011, 11, 21).unwrap().and_hms_opt(23, 45, 0).unwrap();
+        assert_eq!(fmt_date(d, "%x", true), "21 de Noviembre 2011");
+        assert_eq!(fmt_date(d, "%B %Y", true), "Noviembre 2011");
+        assert_eq!(fmt_date(d, "%x", false), "November 21, 2011");
+        assert_eq!(fmt_date(d, "%X", false), "11:45 PM");
+        assert_eq!(fmt_date(d, "%A %d/%m/%y", true), "Lunes 21/11/11");
+    }
+
+    #[test]
+    fn rutas_de_archivo() {
+        let d = NaiveDate::from_ymd_opt(2005, 8, 14).unwrap().and_hms_opt(0, 0, 0).unwrap();
+        assert_eq!(file_tpl("%y_%m%x", d, 0, "", "html"), "2005_08.html");
+        assert_eq!(file_tpl("%e%x", d, 123, "", "php"), "000123.php");
+        assert_eq!(file_tpl("%y/%m/%i", d, 0, "", "html"), "2005/08/index.html");
+        assert_eq!(file_tpl("cat_<MTCategoryLabel dirify=\"1\">%x", d, 0, "", "html"), "cat_.html");
+    }
+
+    #[test]
+    fn limpia_lo_ejecutable() {
+        let h = sanitize_html_output(r#"<p onclick="x()">a</p><script>alert(1)</script><script src="https://evil/x.js"></script><a href="javascript:alert(1)">b</a><iframe src="contenido.html"></iframe><iframe src="https://evil.com/x"></iframe><embed src="x.swf"><object data="x"><param name="a"></object>"#);
+        assert!(!h.contains("script"));
+        assert!(!h.contains("onclick"));
+        assert!(!h.contains("javascript"));
+        assert!(h.contains(r#"<iframe src="contenido.html">"#));
+        assert!(!h.contains("evil.com"));
+        assert!(!h.contains("embed") && !h.contains("object"));
+    }
+}

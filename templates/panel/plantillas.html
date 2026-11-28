@@ -1,0 +1,51 @@
+{% extends "layout.html" %}
+{% block title %}Plantillas · {{ blog.title }}{% endblock %}
+{% block main %}
+<div class="cabecera-blog">
+  <h1>{{ blog.title }}</h1>
+  <a href="{{ blog_url }}/" target="_blank" rel="noopener">Ver el blog ↗</a>
+</div>
+<nav class="subnav">
+  <a href="/b/{{ blog.name }}">Entradas</a>
+  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
+  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
+  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  <a class="activo" href="/b/{{ blog.name }}/plantillas">Plantillas</a>
+  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
+</nav>
+{% if blog.design != "mt" %}
+<p class="error">Ahora mismo el blog usa un tema de zonalibre: estas plantillas no se están usando. Puedes activarlas en <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>.</p>
+{% endif %}
+<div class="plantillas">
+  <aside class="carta lista-plantillas">
+    {% set grupos = {"index": "Páginas índice", "individual": "Entrada", "archive": "Archivo", "module": "Módulos", "widget": "Widgets", "category": "Categoría", "page": "Página"} %}
+    {% for t in plantillas %}
+      {% if loop.first or t.kind != loop.previtem.kind %}<h3>{{ grupos[t.kind] or t.kind }}</h3>{% endif %}
+      <a href="?id={{ t.id }}" {% if actual and actual.id == t.id %}class="activo"{% endif %}>{{ t.name }}{% if t.out_file %} <span class="ayuda">→ {{ t.out_file }}</span>{% endif %}{% if t.cambiada %} <span class="etiqueta">cambiada</span>{% endif %}</a>
+    {% else %}
+      <p class="vacio">Este blog no tiene plantillas propias.</p>
+    {% endfor %}
+  </aside>
+  <section>
+  {% if actual %}
+    <form class="carta" method="post" action="/b/{{ blog.name }}/plantillas/{{ actual.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <h2 style="margin-top:0">{{ actual.name }}{% if actual.out_file %} <span class="ayuda">→ {{ actual.out_file }}</span>{% endif %}</h2>
+      {% if desconocidas %}
+      <p class="ayuda"><b>Estas etiquetas no se reconocen</b> y salen vacías: {{ desconocidas|join(", ") }}</p>
+      {% endif %}
+      <textarea name="texto" class="codigo" rows="30" spellcheck="false" style="min-height:520px">{{ actual.text }}</textarea>
+      <p class="ayuda">Etiquetas de Movable Type: &lt;$MTEntryTitle$&gt;, &lt;MTEntries lastn="5"&gt;…&lt;/MTEntries&gt;, &lt;$MTEntryDate format="%x"$&gt;… Por seguridad, al publicar se quitan los &lt;script&gt;, los iframes de otras webs y los atributos on*.</p>
+      <div class="acciones">
+        <button>Guardar y regenerar el blog</button>
+        <button class="secundario" name="restaurar" value="1" data-confirmar="¿Volver a la plantilla original importada? Se perderán los cambios.">Volver a la original</button>
+      </div>
+    </form>
+  {% else %}
+    <div class="carta"><p>Elige una plantilla de la lista para verla o editarla.</p>
+    <p class="ayuda">Son las plantillas de Movable Type con las que se hacía este blog. zonalibre las sigue usando para generar sus páginas con el mismo aspecto de siempre.</p></div>
+  {% endif %}
+  </section>
+</div>
+<script src="/static/editor.js?v={{ asset_v }}"></script>
+{% endblock %}

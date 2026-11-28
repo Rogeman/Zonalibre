@@ -39,6 +39,7 @@ struct BlogFila {
     name: String,
     title: String,
     importado: bool,
+    design: String,
     entradas: i64,
     ultima: Option<chrono::NaiveDateTime>,
     duenos: Option<String>,
@@ -61,7 +62,7 @@ pub async fn blogs(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<Li
         .fetch_one(&st.db)
         .await?;
     let filas = sqlx::query_as::<_, BlogFila>(sqlx::AssertSqlSafe(format!(
-        "SELECT b.name, b.title, (b.legacy_mt_id IS NOT NULL) AS importado,
+        "SELECT b.name, b.title, (b.legacy_mt_id IS NOT NULL) AS importado, b.design,
                 (SELECT COUNT(*) FROM posts p WHERE p.blog_id = b.id AND p.status = 'published') AS entradas,
                 (SELECT MAX(p.published_at) FROM posts p WHERE p.blog_id = b.id AND p.status = 'published') AS ultima,
                 (SELECT GROUP_CONCAT(u.username ORDER BY u.username SEPARATOR ', ') FROM blog_members m JOIN users u ON u.id = m.user_id

@@ -8,6 +8,7 @@
   {% if role == "owner" %}
   <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
   <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
   <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
   {% endif %}
 </nav>

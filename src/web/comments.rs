@@ -3,7 +3,7 @@
 use super::{client_ip, page, AppError, AppState};
 use crate::db;
 use crate::generator;
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
@@ -34,6 +34,78 @@ pub async fn submit(
     Path(post_id): Path<i64>,
     Form(f): Form<CommentForm>,
 ) -> Result<Response, AppError> {
+    procesar(st, addr, headers, post_id, f).await
+}
+
+/// Formulario de las plantillas de Movable Type (POST <CGIPath>mt-comments.cgi):
+/// entry_id, author, email, url, text.
+#[derive(Deserialize)]
+pub struct MtCommentForm {
+    #[serde(default)]
+    entry_id: String,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    email: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    text: String,
+}
+
+/// entry_id de las plantillas (MTEntryID) -> id de la entrada
+async fn post_de_mt(st: &AppState, entry_id: &str) -> Result<i64, AppError> {
+    let n: i64 = entry_id.trim().parse().map_err(|_| AppError::NotFound)?;
+    if n >= crate::mt::NEW_ID_OFFSET {
+        return Ok(n - crate::mt::NEW_ID_OFFSET);
+    }
+    sqlx::query_scalar("SELECT id FROM posts WHERE legacy_mt_id = ?").bind(n).fetch_optional(&st.db).await?.ok_or(AppError::NotFound)
+}
+
+pub async fn mt_submit(
+    State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(f): Form<MtCommentForm>,
+) -> Result<Response, AppError> {
+    let post_id = post_de_mt(&st, &f.entry_id).await?;
+    let cf = CommentForm { nombre: f.author, email: f.email, web: f.url, texto: f.text, sitio: String::new() };
+    procesar(st, addr, headers, post_id, cf).await
+}
+
+#[derive(Deserialize)]
+pub struct MtQuery {
+    #[serde(default)]
+    entry_id: String,
+    #[serde(default)]
+    search: String,
+    #[serde(default, rename = "IncludeBlogs")]
+    include_blogs: String,
+}
+
+/// GET mt-comments.cgi?entry_id=N (los antiguos enlaces "Comentarios" en ventana): a la entrada
+pub async fn mt_comments_get(State(st): State<AppState>, Query(q): Query<MtQuery>) -> Result<Response, AppError> {
+    let post_id = post_de_mt(&st, &q.entry_id).await?;
+    let post = db::post_by_id(&st.db, post_id).await?.filter(|p| p.status == "published").ok_or(AppError::NotFound)?;
+    let blog = db::blog_by_id(&st.db, post.blog_id).await?.ok_or(AppError::NotFound)?;
+    Ok(Redirect::to(&format!("{}{}#comments", st.cfg.blog_url(&blog.name), generator::post_path(&post))).into_response())
+}
+
+/// GET mt-search.cgi?search=...&IncludeBlogs=ID: los blogs son estáticos; se busca en DuckDuckGo dentro del blog
+pub async fn mt_search(State(st): State<AppState>, Query(q): Query<MtQuery>) -> Result<Response, AppError> {
+    let host = match q.include_blogs.split(',').next().and_then(|x| x.trim().parse::<i64>().ok()) {
+        Some(id) => match db::blog_by_id(&st.db, id).await? {
+            Some(b) => format!("{}.{}", b.name, st.cfg.base_domain),
+            None => st.cfg.base_domain.clone(),
+        },
+        None => st.cfg.base_domain.clone(),
+    };
+    let consulta = format!("site:{host} {}", q.search.trim());
+    let enc: String = consulta.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    Ok(Redirect::to(&format!("https://duckduckgo.com/?q={enc}")).into_response())
+}
+
+async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i64, f: CommentForm) -> Result<Response, AppError> {
     let post = db::post_by_id(&st.db, post_id).await?.filter(|p| p.status == "published").ok_or(AppError::NotFound)?;
     let blog = db::blog_by_id(&st.db, post.blog_id).await?.ok_or(AppError::NotFound)?;
     let post_url = format!("{}{}", st.cfg.blog_url(&blog.name), generator::post_path(&post));

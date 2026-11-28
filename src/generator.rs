@@ -170,6 +170,23 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     }
     std::fs::create_dir_all(&tmp)?;
 
+    if blog.design == "mt" {
+        // Plantilla propia de Movable Type (los datos del intérprete no cruzan ningún await)
+        let (files, unknown) = {
+            let data = crate::mt::load(cfg, db, &blog).await?;
+            let files = crate::mt::render_all(&data);
+            let unknown: Vec<String> = data.unknown.borrow().iter().cloned().collect();
+            (files, unknown)
+        };
+        for (path, content) in &files {
+            if let Err(e) = write(&tmp, path, content) {
+                tracing::warn!("blog {}: no se escribe {path}: {e:#}", blog.name);
+            }
+        }
+        if !unknown.is_empty() {
+            tracing::debug!("blog {}: etiquetas MT sin soporte: {}", blog.name, unknown.join(", "));
+        }
+    } else {
     let css = themes::blog_css(&blog.theme, &settings);
     let css_version = &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(css.as_bytes()))[..10];
     write(&tmp, "/estilo.css", &css)?;
@@ -259,6 +276,8 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     // Feed Atom
     write(&tmp, "/feed.xml", &atom_feed(cfg, &blog, &posts, &views))?;
 
+    } // fin del modo de temas de zonalibre
+
     // Lápidas: URLs antiguas de entradas importadas que ya no se publican.
     // Apache responde 410 si existe .borrados/<ruta>, en vez de servir la copia vieja.
     let mut gone: Vec<String> = sqlx::query_scalar("SELECT path FROM tombstones WHERE blog_id = ?").bind(blog.id).fetch_all(db).await?;
@@ -292,7 +311,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     if old.exists() {
         std::fs::remove_dir_all(&old)?;
     }
-    tracing::info!("blog {} generado: {} entradas en {:?}", blog.name, posts.len(), started.elapsed());
+    tracing::info!("blog {} generado ({}): {} entradas en {:?}", blog.name, blog.design, posts.len(), started.elapsed());
     Ok(())
 }
 

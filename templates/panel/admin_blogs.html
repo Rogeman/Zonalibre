@@ -22,7 +22,7 @@
   <tr><th>Blog</th><th>Entradas</th><th>Última</th><th>Dueño</th><th></th></tr>
   {% for b in filas %}
   <tr>
-    <td><a href="/b/{{ b.name }}"><b>{{ b.title }}</b></a><br><span class="ayuda">{{ b.name }}{% if b.importado %} · <span class="etiqueta">antiguo</span>{% endif %}</span></td>
+    <td><a href="/b/{{ b.name }}"><b>{{ b.title }}</b></a><br><span class="ayuda">{{ b.name }}{% if b.importado %} · <span class="etiqueta">antiguo</span>{% endif %}{% if b.design == "mt" %} <span class="etiqueta pub">plantilla propia</span>{% endif %}</span></td>
     <td>{{ b.entradas }}</td>
     <td>{{ b.fecha or "—" }}</td>
     <td>{{ b.duenos or "—" }}</td>
