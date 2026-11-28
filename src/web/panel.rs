@@ -707,6 +707,8 @@ pub struct SettingsForm {
     moderar: Option<String>,
     #[serde(default)]
     aplicar_todos: Option<String>,
+    #[serde(default)]
+    dias: Option<String>,
 }
 
 pub async fn settings(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<SettingsForm>) -> R {
@@ -717,11 +719,17 @@ pub async fn settings(State(st): State<AppState>, Auth(s): Auth, Path(name): Pat
         return Err(AppError::BadRequest("Pon un título (máximo 100 caracteres).".into()));
     }
     let comments = f.comentarios.is_some();
-    sqlx::query("UPDATE blogs SET title = ?, description = ?, comments_default = ?, moderate_comments = ? WHERE id = ?")
+    let dias: i32 = match f.dias.as_deref().map(str::trim) {
+        None => blog.comment_days,
+        Some("") => 0,
+        Some(d) => d.parse::<i32>().ok().filter(|d| (0..=36500).contains(d)).ok_or_else(|| AppError::BadRequest("Los días deben ser un número entre 0 y 36500.".into()))?,
+    };
+    sqlx::query("UPDATE blogs SET title = ?, description = ?, comments_default = ?, moderate_comments = ?, comment_days = ? WHERE id = ?")
         .bind(titulo)
         .bind(f.descripcion.trim().chars().take(300).collect::<String>())
         .bind(comments)
         .bind(f.moderar.is_some())
+        .bind(dias)
         .bind(blog.id)
         .execute(&st.db)
         .await?;

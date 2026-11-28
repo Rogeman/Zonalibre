@@ -157,7 +157,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
                 author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
                 html: p.body_html.clone(),
                 excerpt: excerpt(&p.body_html),
-                comments_enabled: p.comments_enabled,
+                comments_enabled: db::comentarios_abiertos(&blog, p.comments_enabled, p.published_at),
                 comment_count: *counts.get(&p.id).unwrap_or(&0),
             }
         })

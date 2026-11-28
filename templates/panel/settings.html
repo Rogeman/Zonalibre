@@ -20,7 +20,9 @@
   <label class="check"><input type="checkbox" name="comentarios" {% if blog.comments_default %}checked{% endif %}> Las entradas nuevas admiten comentarios</label>
   <label class="check"><input type="checkbox" name="aplicar_todos"> Aplicarlo también a todas las entradas que ya existen</label>
   <label class="check"><input type="checkbox" name="moderar" {% if blog.moderate_comments %}checked{% endif %}> Revisar los comentarios antes de publicarlos</label>
-  <p class="ayuda">Sin revisión, los comentarios aparecen al momento. Los que traen muchos enlaces van siempre a spam.</p>
+  <label for="dias">Cerrar los comentarios de cada entrada a los</label>
+  <input id="dias" type="number" name="dias" value="{{ blog.comment_days }}" min="0" max="36500" style="width:7em"> días de publicarla <span class="ayuda">(0 = no cerrarlos nunca)</span>
+  <p class="ayuda">Sin revisión, los comentarios aparecen al momento, salvo los que traen enlaces de alguien que no ha comentado antes: esos esperan a que los revises. Los que parecen spam (muchos enlaces, texto en cirílico…) van directos a spam. Casi todo el spam llega a entradas antiguas: cerrarlas lo corta de raíz.</p>
   <div class="acciones"><button>Guardar</button></div>
 </form>
 

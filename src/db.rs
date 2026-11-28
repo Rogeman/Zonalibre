@@ -53,6 +53,13 @@ pub struct Blog {
     pub moderate_comments: bool,
     /// 'zl' (temas de zonalibre) o 'mt' (plantillas propias de Movable Type)
     pub design: String,
+    /// Días tras publicar en que una entrada admite comentarios (0 = siempre)
+    pub comment_days: i32,
+}
+
+/// ¿Admite comentarios ahora una entrada? (activados y, si el blog lo limita, no demasiado antigua)
+pub fn comentarios_abiertos(blog: &Blog, activados: bool, publicada: Option<NaiveDateTime>) -> bool {
+    activados && (blog.comment_days <= 0 || publicada.is_none_or(|p| p > now() - chrono::Duration::days(blog.comment_days as i64)))
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -94,7 +101,7 @@ pub struct Comment {
 pub const USER_COLS: &str =
     "id, username, email, password_hash, display_name, is_admin, email_verified, disabled";
 pub const BLOG_COLS: &str =
-    "id, name, title, description, theme, settings, comments_default, moderate_comments, design";
+    "id, name, title, description, theme, settings, comments_default, moderate_comments, design, comment_days";
 pub const POST_COLS: &str = "id, blog_id, author_id, title, slug, format, body_source, body_html, status, comments_enabled, published_at, legacy_path, updated_at";
 
 pub async fn blog_by_name(db: &Db, name: &str) -> Result<Option<Blog>> {

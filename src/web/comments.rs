@@ -116,7 +116,7 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
             return Err(AppError::Forbidden);
         }
     }
-    if !post.comments_enabled {
+    if !db::comentarios_abiertos(&blog, post.comments_enabled, post.published_at) {
         return page("message.html", context! { title => "Comentarios cerrados", message => "Esta entrada ya no admite comentarios.", back => post_url });
     }
     let ip = client_ip(&st, &headers, addr);
@@ -134,15 +134,17 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
         return Err(AppError::BadRequest("Hacen falta un nombre (máx. 60 caracteres) y un comentario (máx. 5000).".into()));
     }
     let web = if (web.starts_with("http://") || web.starts_with("https://")) && web.len() <= 200 { web } else { "" };
-    let links = texto.matches("http").count();
-    let status = if links > 3 {
-        "spam"
-    } else if blog.moderate_comments {
-        "pending"
-    } else {
-        "approved"
-    };
     let huella = crate::geo::huella(&ip.to_string());
+    let email = f.email.trim();
+    // ¿Ha publicado ya algún comentario aprobado (mismo email o misma huella)?
+    let conocido: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM comments WHERE status = 'approved' AND ((author_email <> '' AND author_email = ?) OR (ip <> '' AND ip = ?)))",
+    )
+    .bind(email)
+    .bind(&huella.hash)
+    .fetch_one(&st.db)
+    .await?;
+    let status = clasificar(nombre, texto, conocido, blog.moderate_comments);
     sqlx::query("INSERT INTO comments (post_id, author_name, author_email, author_url, body, status, ip, country, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(post.id)
         .bind(nombre)
@@ -165,4 +167,49 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
         message => "Tu comentario se publicará cuando lo apruebe el autor del blog.",
         back => post_url,
     })
+}
+
+fn cirilico(c: char) -> bool {
+    ('\u{0400}'..='\u{04FF}').contains(&c)
+}
+
+/// Estado de un comentario nuevo: "spam", "pending" (a revisar) o "approved".
+/// - spam: muchos enlaces, BBCode de enlaces ([url=...]) o escrito sobre todo en cirílico
+///   (los blogs son en español; es casi todo el spam que llega).
+/// - a revisar: el blog modera, o trae enlaces y quien escribe no ha comentado antes.
+pub fn clasificar(nombre: &str, texto: &str, conocido: bool, moderar: bool) -> &'static str {
+    let t = texto.to_lowercase();
+    let enlaces = t.matches("http").count() + t.matches("www.").count();
+    let letras = texto.chars().filter(|c| c.is_alphabetic()).count();
+    let cir = texto.chars().filter(|c| cirilico(*c)).count();
+    if enlaces > 3 || t.contains("[url") || t.contains("[link=") || (letras > 0 && cir * 100 / letras > 30) || nombre.chars().any(cirilico) {
+        "spam"
+    } else if moderar || (enlaces > 0 && !conocido) {
+        "pending"
+    } else {
+        "approved"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clasificar;
+
+    #[test]
+    fn spam() {
+        assert_eq!(clasificar("Justincet", "Стоимость эвакуатора межгород https://x.ru", true, false), "spam");
+        assert_eq!(clasificar("Pepe", "Great work! [URL=http://x]cheap[/URL]", true, false), "spam");
+        assert_eq!(clasificar("Pepe", "a http://1 http://2 http://3 http://4", true, false), "spam");
+        assert_eq!(clasificar("Иван", "hola", true, false), "spam");
+    }
+
+    #[test]
+    fn legitimos() {
+        assert_eq!(clasificar("Ana", "¡Qué buena entrada! Me ha encantado.", false, false), "approved");
+        assert_eq!(clasificar("Ana", "Mira esto: https://elpais.com/x", false, false), "pending");
+        assert_eq!(clasificar("Ana", "Mira esto: https://elpais.com/x", true, false), "approved");
+        assert_eq!(clasificar("Ana", "Hola", true, true), "pending");
+        // una palabra rusa suelta en un texto en español no lo hace spam
+        assert_eq!(clasificar("Ana", "En Moscú dicen спасибо por todo, qué viaje tan bonito hicimos este verano", false, false), "approved");
+    }
 }

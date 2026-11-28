@@ -53,7 +53,8 @@ impl Config {
         let get = |k: &str, d: &str| {
             std::env::var(k).ok().or_else(|| file.get(k).cloned()).unwrap_or_else(|| d.to_string())
         };
-        let dev = get("ZL_DEV", "1") == "1";
+        // Sin ZL_DEV=1 explícito, producción (nunca al revés: el modo desarrollo hace admin al primer usuario)
+        let dev = get("ZL_DEV", "0") == "1";
         let base_domain = get("ZL_BASE_DOMAIN", if dev { "localhost:8080" } else { "zonalibre.org" });
         let scheme = get("ZL_SCHEME", if dev { "http" } else { "https" });
         let panel_url = get("ZL_PANEL_URL", &format!("{scheme}://panel.{base_domain}"));

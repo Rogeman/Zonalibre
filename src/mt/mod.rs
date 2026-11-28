@@ -141,7 +141,7 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
                 author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
                 url: format!("{blog_url}{path}"),
                 path,
-                comments_enabled: p.comments_enabled,
+                comments_enabled: crate::db::comentarios_abiertos(blog, p.comments_enabled, p.published_at),
                 slug: p.slug.clone(),
             }
         })
