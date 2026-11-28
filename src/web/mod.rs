@@ -124,7 +124,7 @@ async fn serve_blog_file(cfg: &Config, blog: &str, path: &str) -> Response {
         return StatusCode::BAD_REQUEST.into_response();
     }
     // mismas reglas que Apache: blog borrado o entrada borrada -> 410
-    if root.join(".borrado").exists() || root.join(".borrados").join(rel_path).is_file() || rel.starts_with('.') {
+    if root.join(".borrado").exists() || root.join(".borrados").join(rel_path).is_file() || rel.starts_with('.') || rel.contains("/.") {
         return (StatusCode::GONE, "Esta página ya no existe.").into_response();
     }
     let mut file = root.join(rel_path);

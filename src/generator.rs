@@ -296,6 +296,13 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         }
     }
 
+    // Blogs creados en el sistema nuevo: marca .nuevo para que Apache no sirva nunca páginas
+    // de la copia antigua (aunque el nombre perteneciera antes a otro blog de Movable Type).
+    let legacy: Option<i64> = sqlx::query_scalar("SELECT legacy_mt_id FROM blogs WHERE id = ?").bind(blog.id).fetch_one(db).await?;
+    if legacy.is_none() {
+        std::fs::write(tmp.join(".nuevo"), "")?;
+    }
+
     // Imágenes subidas (viven aparte; aquí solo se enlazan)
     crate::media::link_tree(&cfg.uploads_dir.join(&blog.name), &tmp)?;
 
