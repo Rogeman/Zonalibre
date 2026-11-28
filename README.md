@@ -85,3 +85,11 @@ templates/blog/    plantillas de los blogs
 templates/panel/   plantillas, CSS y JS del panel
 migrations/        esquema de la base de datos
 ```
+
+## Producción
+
+- Servicio `zonalibre` (systemd, usuario `zonalibre`), binario en `/usr/local/bin/zonalibre`, configuración en `/etc/zonalibre/zonalibre.env`.
+- Blogs generados en `/var/www/zonalibre-blogs/<nombre>/`, servidos por Apache; imágenes en `/var/lib/zonalibre/uploads/`.
+- Apache: `panel.zonalibre.org` hace de proxy al servicio; en `*.zonalibre.org`, si existe la carpeta del blog nuevo se sirve esa y si no, la del blog antiguo. Copias de estos ficheros en `deploy/`.
+- Los nombres de los blogs antiguos están en `reserved_names` para que nadie los registre.
+- Desplegar una versión nueva: `deploy/deploy.sh` (compila en claudiobox un binario estático, lo instala y vuelve al anterior si no arranca).

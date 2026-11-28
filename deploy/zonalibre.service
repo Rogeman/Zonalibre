@@ -1,0 +1,34 @@
+[Unit]
+Description=zonalibre (panel de blogs)
+After=network.target mariadb.service
+Requires=mariadb.service
+
+[Service]
+User=zonalibre
+Group=zonalibre
+EnvironmentFile=/etc/zonalibre/zonalibre.env
+WorkingDirectory=/var/lib/zonalibre
+ExecStart=/usr/local/bin/zonalibre serve
+Restart=on-failure
+RestartSec=3
+UMask=0022
+# Endurecimiento: solo puede escribir en sus carpetas
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/zonalibre /var/www/zonalibre-blogs
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target
