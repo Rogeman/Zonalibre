@@ -1,7 +1,9 @@
+mod actividad;
 mod auth;
 mod config;
 mod db;
 mod generator;
+mod geo;
 mod import_mt;
 mod import_mt_templates;
 mod mailer;
@@ -9,6 +11,7 @@ mod media;
 mod mt;
 mod render;
 mod themes;
+mod visitas;
 mod web;
 
 use anyhow::{Context, Result};
@@ -53,6 +56,13 @@ enum Cmd {
         #[arg(long)]
         build: bool,
     },
+    /// Lee lo nuevo del log de Apache y actualiza las visitas.
+    IngestLog {
+        #[arg(long, default_value = "/var/log/apache2/zonalibre-blogs.log")]
+        file: std::path::PathBuf,
+    },
+    /// Sustituye las IPs guardadas en los comentarios por su huella y su localización.
+    AnonimizarIps,
     /// Marca a un usuario como administrador.
     MakeAdmin { usuario: String },
     /// Importa los blogs de Movable Type (base antigua).
@@ -82,6 +92,8 @@ async fn main() -> Result<()> {
         .init();
     let cli = Cli::parse(); // primero, para que --help y --version no necesiten la base
     let cfg = config::Config::from_env();
+    anyhow::ensure!(!cfg.ip_key.is_empty(), "falta ZL_IP_KEY (clave para las huellas de IP)");
+    geo::configurar(&cfg.ip_key, &cfg.geoip_path);
     let db = db::connect(&cfg.database_url).await.context("conectando a MariaDB (ZL_DATABASE_URL)")?;
     std::fs::create_dir_all(&cfg.sites_dir)?;
     match cli.cmd {
@@ -147,6 +159,36 @@ async fn main() -> Result<()> {
                 }
                 println!("generados {} blogs", ids.len());
             }
+        }
+        Cmd::IngestLog { file } => {
+            let n = visitas::ingest(&db, &file).await?;
+            println!("{n} líneas nuevas procesadas");
+        }
+        Cmd::AnonimizarIps => {
+            let mut total = 0u64;
+            loop {
+                // una IP tiene "." o ":"; una huella son 16 caracteres hexadecimales
+                let filas: Vec<(i64, String)> =
+                    sqlx::query_as("SELECT id, ip FROM comments WHERE ip LIKE '%.%' OR ip LIKE '%:%' LIMIT 5000").fetch_all(&db).await?;
+                if filas.is_empty() {
+                    break;
+                }
+                let mut tx = db.begin().await?;
+                for (id, ip) in &filas {
+                    let h = geo::huella(ip);
+                    sqlx::query("UPDATE comments SET ip = ?, country = ?, city = ? WHERE id = ?")
+                        .bind(&h.hash)
+                        .bind(&h.pais)
+                        .bind(&h.ciudad)
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                tx.commit().await?;
+                total += filas.len() as u64;
+                println!("{total} comentarios convertidos");
+            }
+            println!("hecho: {total} IPs sustituidas por su huella");
         }
         Cmd::MakeAdmin { usuario } => {
             let r = sqlx::query("UPDATE users SET is_admin = 1, email_verified = 1 WHERE username = ?")

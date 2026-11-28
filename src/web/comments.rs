@@ -142,16 +142,20 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
     } else {
         "approved"
     };
-    sqlx::query("INSERT INTO comments (post_id, author_name, author_email, author_url, body, status, ip) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    let huella = crate::geo::huella(&ip.to_string());
+    sqlx::query("INSERT INTO comments (post_id, author_name, author_email, author_url, body, status, ip, country, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(post.id)
         .bind(nombre)
         .bind(f.email.trim().chars().take(120).collect::<String>())
         .bind(web)
         .bind(texto)
         .bind(status)
-        .bind(ip.to_string())
+        .bind(&huella.hash)
+        .bind(&huella.pais)
+        .bind(&huella.ciudad)
         .execute(&st.db)
         .await?;
+    crate::actividad::registrar_ip(&st.db, &format!("comentario_{status}"), None, Some(blog.id), &format!("{nombre} en «{}»", post.title), Some(&ip.to_string())).await;
     if status == "approved" {
         generator::build_blog(&st.cfg, &st.db, blog.id).await?;
         return Ok(Redirect::to(&format!("{post_url}#comentarios")).into_response());

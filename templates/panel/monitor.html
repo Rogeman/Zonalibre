@@ -1,0 +1,115 @@
+{% extends "layout.html" %}
+{% block title %}Monitor{% endblock %}
+{% block main %}
+<h1>Administración</h1>
+<nav class="subnav">
+  <a href="/admin">Blogs</a>
+  <a href="/admin/usuarios">Usuarios</a>
+  <a class="activo" href="/admin/monitor">Monitor</a>
+</nav>
+{% set tipos = {
+  "login": "Entra en el panel", "login_fallido": "Intento de entrada fallido", "registro": "Nueva cuenta",
+  "email_confirmado": "Confirma su email", "reseteo_pedido": "Pide cambiar la contraseña", "clave_cambiada": "Cambia la contraseña",
+  "blog_creado": "Crea un blog", "blog_borrado": "Borra un blog", "entrada_publicada": "Publica una entrada",
+  "entrada_actualizada": "Actualiza una entrada", "entrada_despublicada": "Despublica una entrada", "borrador_guardado": "Guarda un borrador",
+  "entrada_borrada": "Borra una entrada", "aspecto_cambiado": "Cambia el aspecto", "ajustes_cambiados": "Cambia los ajustes",
+  "autor_anadido": "Añade un autor", "imagen_subida": "Sube una imagen", "plantilla-guardada": "Edita una plantilla",
+  "plantilla-restaurada": "Restaura una plantilla", "diseno_cambiado": "Cambia el diseño",
+  "comentario_approved": "Comentario publicado", "comentario_pending": "Comentario pendiente", "comentario_spam": "Comentario a spam",
+  "comentario_aprobar": "Aprueba un comentario", "comentario_spam_": "Marca spam", "comentario_borrar": "Borra un comentario",
+  "comentario_pendiente": "Devuelve a pendientes", "admin_enlace_clave": "Admin: enlace de contraseña"
+} %}
+
+<div class="cifras">
+  <div class="carta"><span class="ayuda">Páginas vistas hoy</span><b>{{ vistas_hoy }}</b><span class="ayuda">{{ vistas_7 }} en 7 días</span></div>
+  <div class="carta"><span class="ayuda">Visitantes hoy</span><b>{{ visitantes_hoy }}</b><span class="ayuda">{{ visitantes_7 }} en 7 días</span></div>
+  <div class="carta"><span class="ayuda">Peticiones de robots hoy</span><b>{{ bots_hoy }}</b></div>
+  <div class="carta"><span class="ayuda">Comentarios (24 h)</span><b>{{ comentarios_24 }}</b><span class="ayuda">{{ spam_24 }} spam · {{ pendientes }} pendientes</span></div>
+  <div class="carta"><span class="ayuda">Entradas publicadas (24 h)</span><b>{{ publicadas_24 }}</b><span class="ayuda">{{ editores_7 }} editores activos en 7 días</span></div>
+  <div class="carta"><span class="ayuda">Accesos al panel (24 h)</span><b>{{ logins_24 }}</b><span class="ayuda">{{ fallidos_24 }} fallidos · {{ registros_24 }} cuentas nuevas</span></div>
+</div>
+
+<div class="carta">
+  <h2 style="margin-top:0">Visitas por hora <span class="ayuda">últimas 48 h (UTC) · <span class="leyenda-p"></span> personas · <span class="leyenda-b"></span> robots</span></h2>
+  <svg class="grafico" viewBox="0 0 960 135" preserveAspectRatio="none" role="img" aria-label="Visitas por hora">
+    {% for b in horas %}
+      <rect class="g-bots" x="{{ b.x }}" y="{{ b.yb }}" width="{{ b.w }}" height="{{ b.hb }}"><title>{{ b.etiqueta }}: {{ b.bots }} robots</title></rect>
+      <rect class="g-vistas" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.etiqueta }}: {{ b.valor }} páginas vistas</title></rect>
+      {% if b.marca %}<line class="g-linea" x1="{{ b.x }}" x2="{{ b.x }}" y1="0" y2="120"/><text x="{{ b.x + 2 }}" y="132" class="g-texto">{{ b.etiqueta[:2] }}</text>{% endif %}
+    {% endfor %}
+  </svg>
+  <h2>Visitas por día <span class="ayuda">últimos 30 días · <span class="leyenda-p"></span> páginas vistas · <span class="leyenda-b"></span> visitantes</span></h2>
+  <svg class="grafico" viewBox="0 0 960 135" preserveAspectRatio="none" role="img" aria-label="Visitas por día">
+    {% for b in dias %}
+      <rect class="g-vistas" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.etiqueta }}: {{ b.valor }} páginas vistas</title></rect>
+      <rect class="g-bots" x="{{ b.x + b.w / 4 }}" y="{{ b.yb }}" width="{{ b.w / 2 }}" height="{{ b.hb }}"><title>{{ b.etiqueta }}: {{ b.bots }} visitantes</title></rect>
+      {% if b.marca or loop.first %}<text x="{{ b.x }}" y="132" class="g-texto">{{ b.etiqueta }}</text>{% endif %}
+    {% endfor %}
+  </svg>
+  <p class="ayuda">Datos del log de Apache{% if ultima_lectura %}, leído por última vez el {{ ultima_lectura }} UTC{% else %}; todavía no se ha leído{% endif %}.</p>
+</div>
+
+<div class="tres">
+  <div class="carta">
+    <h2 style="margin-top:0">Blogs más vistos hoy</h2>
+    <table class="mini">{% for b in top_blogs %}<tr><td><a href="https://{{ b[0] }}.{{ base_domain }}/" target="_blank" rel="noopener">{{ b[0] }}</a></td><td class="n">{{ b[1] }}</td><td class="n ayuda">{{ b[2] }} pers.</td></tr>{% else %}<tr><td class="vacio">Sin datos todavía</td></tr>{% endfor %}</table>
+  </div>
+  <div class="carta">
+    <h2 style="margin-top:0">Páginas más vistas hoy</h2>
+    <table class="mini">{% for p in top_paginas %}<tr><td class="corta"><a href="https://{{ p[0] }}.{{ base_domain }}{{ p[1] }}" target="_blank" rel="noopener">{{ p[0] }}{{ p[1] }}</a></td><td class="n">{{ p[2] }}</td></tr>{% else %}<tr><td class="vacio">Sin datos todavía</td></tr>{% endfor %}</table>
+  </div>
+  <div class="carta">
+    <h2 style="margin-top:0">De dónde llegan <span class="ayuda">7 días</span></h2>
+    <table class="mini">{% for r in top_refs %}<tr><td class="corta">{{ r[0] }}</td><td class="n">{{ r[1] }}</td></tr>{% else %}<tr><td class="vacio">Sin datos todavía</td></tr>{% endfor %}</table>
+  </div>
+</div>
+
+<div class="tres">
+  <div class="carta">
+    <h2 style="margin-top:0">Países hoy</h2>
+    <table class="mini">{% for p in paises %}<tr><td>{{ p[0] or "?" }}</td><td class="n">{{ p[1] }} pers.</td><td class="n ayuda">{{ p[2] }} pág.</td></tr>{% else %}<tr><td class="vacio">Sin datos todavía</td></tr>{% endfor %}</table>
+  </div>
+  <div class="carta" style="grid-column: span 2">
+    <h2 style="margin-top:0">Visitantes más activos hoy</h2>
+    <table class="mini">
+      <tr><th>Visitante</th><th>Lugar</th><th class="n">Págs.</th><th class="n">Robot</th><th>Blogs</th></tr>
+      {% for v in top_ips %}<tr title="{{ v[3] }}"><td><code>{{ v[0] }}</code></td><td>{{ v[6] or "" }}{% if v[5] %} ({{ v[5] }}){% endif %}</td><td class="n">{{ v[1] }}</td><td class="n">{{ v[2] }}</td><td class="corta ayuda">{{ v[4] }}</td></tr>
+      {% else %}<tr><td class="vacio">Sin datos todavía</td></tr>{% endfor %}
+    </table>
+  </div>
+</div>
+
+{% if fallidos %}
+<div class="carta">
+  <h2 style="margin-top:0">Intentos de entrada fallidos (24 h)</h2>
+  <table class="mini">
+    <tr><th>Visitante</th><th>Lugar</th><th class="n">Intentos</th><th>Usuarios probados</th></tr>
+    {% for f in fallidos %}<tr><td><code>{{ f[0] or "?" }}</code></td><td>{{ f[4] or "" }}{% if f[3] %} ({{ f[3] }}){% endif %}</td><td class="n">{{ f[1] }}</td><td class="corta">{{ f[2] }}</td></tr>{% endfor %}
+  </table>
+</div>
+{% endif %}
+
+<div class="carta">
+  <h2 style="margin-top:0">Actividad</h2>
+  <nav class="subnav">
+    <a {% if not tipo %}class="activo"{% endif %} href="?">Todo</a>
+    <a {% if tipo == "editores" %}class="activo"{% endif %} href="?tipo=editores">Editores</a>
+    <a {% if tipo == "comentarios" %}class="activo"{% endif %} href="?tipo=comentarios">Comentarios</a>
+    <a {% if tipo == "accesos" %}class="activo"{% endif %} href="?tipo=accesos">Accesos y cuentas</a>
+  </nav>
+  <table class="mini actividad">
+    {% for e in eventos %}
+    <tr>
+      <td class="ayuda">{{ e.cuando }}</td>
+      <td>{{ tipos[e.kind] or e.kind }}</td>
+      <td>{% if e.username %}<b>{{ e.username }}</b>{% endif %}{% if e.blog %} · <a href="/b/{{ e.blog }}">{{ e.blog }}</a>{% endif %}</td>
+      <td class="corta">{{ e.detail }}</td>
+      <td class="ayuda">{% if e.city or e.country %}{{ e.city }}{% if e.country %} ({{ e.country }}){% endif %} · {% endif %}{% if e.ip_hash %}<code>{{ e.ip_hash }}</code>{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td class="vacio">Todavía no hay actividad registrada.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+<p class="ayuda">No se guardan IPs: cada visitante se identifica por una huella (HMAC de la IP con una clave del servidor) y su localización aproximada. IP Geolocation by <a href="https://db-ip.com" target="_blank" rel="noopener">DB-IP</a>.</p>
+{% endblock %}

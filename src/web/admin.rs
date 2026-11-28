@@ -178,6 +178,7 @@ pub async fn enlace_clave(State(st): State<AppState>, Auth(s): Auth, Path(id): P
     }
     let t = auth::create_email_token(&st.db, id, "reset", 72).await?;
     tracing::info!("admin {} genera enlace de contraseña para {username}", s.user.username);
+    crate::actividad::registrar(&st.db, "admin_enlace_clave", Some(s.user.id), None, &username).await;
     let enlace = format!("{}/restablecer?t={t}", st.cfg.panel_url);
     let q = UsuariosQ { q: username.clone(), pagina: 1 };
     usuarios_pagina(&st, &s, &q, Some((username, enlace))).await

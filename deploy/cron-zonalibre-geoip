@@ -1,0 +1,3 @@
+# Copia diaria de la base GeoIP de ciudades (la descarga mensualmente el cron de lledias) para zonalibre.
+# Si ha cambiado, se reinicia el panel para que la cargue.
+40 7 * * * root cmp -s /var/lib/lledias-analiticas/ciudad.mmdb /var/lib/zonalibre/geo/ciudad.mmdb || { install -D -m 644 /var/lib/lledias-analiticas/ciudad.mmdb /var/lib/zonalibre/geo/ciudad.mmdb && systemctl restart zonalibre; }

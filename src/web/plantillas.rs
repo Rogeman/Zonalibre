@@ -107,6 +107,7 @@ pub async fn guardar(State(st): State<AppState>, Auth(s): Auth, Path((name, id))
         generator::build_blog(&st.cfg, &st.db, blog.id).await?;
     }
     let ok = if f.restaurar.is_some() { "plantilla-restaurada" } else { "plantilla-guardada" };
+    crate::actividad::registrar(&st.db, ok, Some(s.user.id), Some(blog.id), "").await;
     Ok(Redirect::to(&format!("/b/{}/plantillas?id={id}&ok={ok}", blog.name)).into_response())
 }
 
@@ -129,6 +130,7 @@ pub async fn diseno(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
     }
     sqlx::query("UPDATE blogs SET design = ? WHERE id = ?").bind(d).bind(blog.id).execute(&st.db).await?;
     generator::build_blog(&st.cfg, &st.db, blog.id).await?;
+    crate::actividad::registrar(&st.db, "diseno_cambiado", Some(s.user.id), Some(blog.id), d).await;
     Ok(Redirect::to(&format!("/b/{}/aspecto?ok=diseno", blog.name)).into_response())
 }
 

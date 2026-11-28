@@ -135,9 +135,12 @@ pub async fn login(
         }
     };
     if !ok {
+        crate::actividad::registrar_ip(&st.db, "login_fallido", None, None, &f.usuario, Some(&ip.to_string())).await;
         return page("login.html", context! { error => "Usuario o contraseña incorrectos.", usuario => f.usuario });
     }
-    let token = auth::create_session(&st.db, user.unwrap().id).await?;
+    let user = user.unwrap();
+    crate::actividad::registrar_ip(&st.db, "login", Some(user.id), None, "", Some(&ip.to_string())).await;
+    let token = auth::create_session(&st.db, user.id).await?;
     Ok((jar.add(session_cookie(&st, token)), Redirect::to("/")).into_response())
 }
 
@@ -219,6 +222,7 @@ pub async fn register(
     .fetch_one(&st.db)
     .await?;
     send_verification(&st, uid, &email).await?;
+    crate::actividad::registrar_ip(&st.db, "registro", Some(uid), None, &usuario, Some(&ip.to_string())).await;
     let token = auth::create_session(&st.db, uid).await?;
     Ok((jar.add(session_cookie(&st, token)), Redirect::to("/?ok=registrado")).into_response())
 }
@@ -240,6 +244,7 @@ pub async fn verify_email(State(st): State<AppState>, Query(q): Query<TokenQ>) -
     match auth::take_email_token(&st.db, &q.t, "verify").await? {
         Some(uid) => {
             sqlx::query("UPDATE users SET email_verified = 1 WHERE id = ?").bind(uid).execute(&st.db).await?;
+            crate::actividad::registrar(&st.db, "email_confirmado", Some(uid), None, "").await;
             Ok(Redirect::to("/?ok=verificado").into_response())
         }
         None => page("message.html", context! { title => "Enlace no válido", message => "El enlace ha caducado o ya se usó. Entra en tu cuenta y pide otro." }),
@@ -280,6 +285,7 @@ pub async fn forgot(
         .fetch_optional(&st.db)
         .await?;
     if let Some(uid) = uid {
+        crate::actividad::registrar_ip(&st.db, "reseteo_pedido", Some(uid), None, "", Some(&ip.to_string())).await;
         let t = auth::create_email_token(&st.db, uid, "reset", 2).await?;
         let link = format!("{}/restablecer?t={t}", st.cfg.panel_url);
         mailer::send(&st.cfg, &email, "Cambiar tu contraseña de zonalibre", &format!("Hola,\n\nPara elegir una contraseña nueva abre este enlace:\n{link}\n\nCaduca en 2 horas. Si no lo has pedido tú, ignora este email.")).await;
@@ -313,6 +319,7 @@ pub async fn reset(State(st): State<AppState>, headers: HeaderMap, Form(f): Form
         .await?;
     // cerrar todas las sesiones abiertas
     sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(uid).execute(&st.db).await?;
+    crate::actividad::registrar(&st.db, "clave_cambiada", Some(uid), None, "con enlace").await;
     Ok(Redirect::to("/entrar").into_response())
 }
 
@@ -399,6 +406,7 @@ pub async fn new_blog(State(st): State<AppState>, Auth(s): Auth, headers: Header
         .await?;
     tx.commit().await?;
     rebuild(&st, bid).await?;
+    crate::actividad::registrar(&st.db, "blog_creado", Some(s.user.id), Some(bid), &name).await;
     Ok(Redirect::to(&format!("/b/{name}?ok=creado")).into_response())
 }
 
@@ -564,6 +572,8 @@ async fn store_post(st: &AppState, s: &Session, blog: &Blog, role: &str, existin
         rebuild(st, blog.id).await?;
     }
     let ok = if publish { "publicado" } else if was_published { "despublicado" } else { "guardado" };
+    let kind = match ok { "publicado" if existing.is_some() => "entrada_actualizada", "publicado" => "entrada_publicada", "despublicado" => "entrada_despublicada", _ => "borrador_guardado" };
+    crate::actividad::registrar(&st.db, kind, Some(s.user.id), Some(blog.id), &titulo).await;
     Ok(Redirect::to(&format!("/b/{}/post/{id}?ok={ok}", blog.name)).into_response())
 }
 
@@ -576,6 +586,7 @@ pub async fn delete_post(State(st): State<AppState>, Auth(s): Auth, Path((name, 
     }
     sqlx::query("DELETE FROM posts WHERE id = ?").bind(post.id).execute(&st.db).await?;
     rebuild(&st, blog.id).await?;
+    crate::actividad::registrar(&st.db, "entrada_borrada", Some(s.user.id), Some(blog.id), &post.title).await;
     Ok(Redirect::to(&format!("/b/{}?ok=borrado", blog.name)).into_response())
 }
 
@@ -658,6 +669,7 @@ pub async fn appearance(State(st): State<AppState>, Auth(s): Auth, Path(name): P
         .execute(&st.db)
         .await?;
     rebuild(&st, blog.id).await?;
+    crate::actividad::registrar(&st.db, "aspecto_cambiado", Some(s.user.id), Some(blog.id), tema).await;
     Ok(Redirect::to(&format!("/b/{}/aspecto?ok=guardado", blog.name)).into_response())
 }
 
@@ -717,6 +729,7 @@ pub async fn settings(State(st): State<AppState>, Auth(s): Auth, Path(name): Pat
         sqlx::query("UPDATE posts SET comments_enabled = ? WHERE blog_id = ?").bind(comments).bind(blog.id).execute(&st.db).await?;
     }
     rebuild(&st, blog.id).await?;
+    crate::actividad::registrar(&st.db, "ajustes_cambiados", Some(s.user.id), Some(blog.id), "").await;
     Ok(Redirect::to(&format!("/b/{}/ajustes?ok=guardado", blog.name)).into_response())
 }
 
@@ -739,6 +752,7 @@ pub async fn add_member(State(st): State<AppState>, Auth(s): Auth, Path(name): P
         .bind(uid)
         .execute(&st.db)
         .await?;
+    crate::actividad::registrar(&st.db, "autor_anadido", Some(s.user.id), Some(blog.id), f.usuario.trim()).await;
     Ok(Redirect::to(&format!("/b/{}/ajustes?ok=miembro", blog.name)).into_response())
 }
 
@@ -769,6 +783,7 @@ pub async fn delete_blog(State(st): State<AppState>, Auth(s): Auth, Path(name): 
     let legacy: Option<i64> = sqlx::query_scalar("SELECT legacy_mt_id FROM blogs WHERE id = ?").bind(blog.id).fetch_one(&st.db).await?;
     sqlx::query("DELETE FROM blogs WHERE id = ?").bind(blog.id).execute(&st.db).await?;
     generator::remove_blog_dir(&st.cfg, &blog.name, legacy.is_some())?;
+    crate::actividad::registrar(&st.db, "blog_borrado", Some(s.user.id), None, &blog.name).await;
     Ok(Redirect::to("/?ok=blog-borrado").into_response())
 }
 
@@ -784,6 +799,8 @@ struct CommentRow {
     status: String,
     created_at: chrono::NaiveDateTime,
     ip: String,
+    country: String,
+    city: String,
     post_id: i64,
     post_title: String,
 }
@@ -803,7 +820,7 @@ pub async fn comments_list(State(st): State<AppState>, Auth(s): Auth, Path(name)
         _ => "pending".to_string(),
     };
     let rows = sqlx::query_as::<_, CommentRow>(
-        "SELECT c.id, c.author_name, c.author_email, c.author_url, c.body, c.status, c.created_at, c.ip, p.id AS post_id, p.title AS post_title
+        "SELECT c.id, c.author_name, c.author_email, c.author_url, c.body, c.status, c.created_at, c.ip, c.country, c.city, p.id AS post_id, p.title AS post_title
          FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.blog_id = ? AND c.status = ?
          ORDER BY c.created_at DESC LIMIT 200",
     )
@@ -846,6 +863,7 @@ pub async fn moderate_comment(
     if before == "approved" || accion == "aprobar" {
         rebuild(&st, blog.id).await?;
     }
+    crate::actividad::registrar(&st.db, &format!("comentario_{accion}"), Some(s.user.id), Some(blog.id), "").await;
     Ok(Redirect::to(&format!("/b/{}/comentarios?estado={before}&ok={accion}", blog.name)).into_response())
 }
 

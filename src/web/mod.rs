@@ -3,6 +3,7 @@
 mod admin;
 mod comments;
 mod images;
+mod monitor;
 mod panel;
 mod plantillas;
 
@@ -59,6 +60,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/imagenes/{id}/borrar", post(images::delete))
         .route("/admin", get(admin::blogs))
         .route("/admin/usuarios", get(admin::usuarios))
+        .route("/admin/monitor", get(monitor::monitor))
         .route("/admin/usuarios/{id}/enlace", post(admin::enlace_clave))
         .route("/comentar/{post_id}", post(comments::submit))
         // compatibilidad con los formularios de las plantillas de Movable Type
@@ -170,7 +172,7 @@ pub fn panel_env() -> &'static Environment<'static> {
             "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html",
-            "admin_blogs.html", "admin_users.html", "plantillas.html"
+            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html"
         );
         e
     })

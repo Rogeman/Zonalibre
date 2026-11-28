@@ -31,6 +31,10 @@ pub struct Config {
     pub smtp_url: Option<String>,
     /// Remitente de los emails.
     pub mail_from: String,
+    /// Clave secreta para las huellas de IP (HMAC). Nunca cambiarla: cambiaría todas las huellas.
+    pub ip_key: String,
+    /// Base GeoIP (mmdb de ciudades)
+    pub geoip_path: PathBuf,
 }
 
 fn dotenv() -> HashMap<String, String> {
@@ -67,6 +71,8 @@ impl Config {
             trust_proxy: get("ZL_TRUST_PROXY", if dev { "0" } else { "1" }) == "1",
             smtp_url: Some(get("ZL_SMTP_URL", "")).filter(|s| !s.is_empty()),
             mail_from: get("ZL_MAIL_FROM", "zonalibre <no-responder@zonalibre.org>"),
+            ip_key: get("ZL_IP_KEY", if dev { "clave-de-desarrollo" } else { "" }),
+            geoip_path: get("ZL_GEOIP", "/var/lib/zonalibre/geo/ciudad.mmdb").into(),
         }
     }
 

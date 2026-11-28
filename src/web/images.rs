@@ -61,6 +61,7 @@ pub async fn upload(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
         .bind(processed.bytes.len() as i64)
         .execute(&st.db)
         .await?;
+    crate::actividad::registrar(&st.db, "imagen_subida", Some(s.user.id), Some(blog.id), &rel).await;
     let url = format!("{}/{rel}", st.cfg.blog_url(&blog.name));
     Ok(Json(serde_json::json!({ "url": url, "width": processed.width, "height": processed.height })).into_response())
 }
