@@ -120,6 +120,18 @@ ok "la entrada muestra la imagen" 'curl -s $R http://prueba.localhost:8080/ | gr
 ok "galería lista las 2 imágenes" '[ "$(curl -s $R -b $J1 $P/b/prueba/imagenes | grep -c "<figure")" = 2 ]'
 code -b $J1 -X POST $P/b/prueba/imagenes/$IMGID/borrar -d csrf=$T >/dev/null
 ok "imagen borrada deja de servirse" '[ "$(code $img)" = 404 ]'
+# 9c. administración
+ok "admin: lista de blogs" 'curl -s $R -b $J1 $P/admin | grep -q "/b/prueba"'
+ok "admin: buscador sin resultados" 'curl -s $R -b $J1 "$P/admin?q=noexisteblogxyz" | grep -q "No hay blogs"'
+ok "admin: el comodín % no rompe la búsqueda" '[ "$(code -b $J1 "$P/admin?q=%25")" = 200 ]'
+ok "admin: ana (no admin) no entra" '[ "$(code -b $J2 $P/admin)" = 403 ] && [ "$(code -b $J2 $P/admin/usuarios)" = 403 ]'
+ok "admin: usuarios, busca a ana" 'curl -s $R -b $J1 "$P/admin/usuarios?q=ana@example" | grep -q "ana@example.com"'
+ANAID=$(curl -s $R -b $J1 "$P/admin/usuarios?q=ana@example" | grep -o "/admin/usuarios/[0-9]*/enlace" | head -1 | cut -d/ -f4)
+ok "admin: ana no puede generar enlaces" '[ "$(code -b $J2 -X POST $P/admin/usuarios/$ANAID/enlace -d csrf=$T2)" = 403 ]'
+ENL=$(curl -s $R -b $J1 -X POST $P/admin/usuarios/$ANAID/enlace -d csrf=$T | grep -o "$P/restablecer?t=[a-f0-9]*" | head -1)
+ok "admin: genera enlace de contraseña" '[ -n "$ENL" ]'
+ok "el enlace cambia la contraseña de ana" '[ "$(code -X POST $P/restablecer -d t=${ENL#*t=} -d password=claveponeradmin123)" = 303 ] && [ "$(code -X POST $P/entrar -d usuario=ana -d password=claveponeradmin123)" = 303 ]'
+ok "el enlace solo vale una vez" 'curl -s $R -X POST $P/restablecer -d t=${ENL#*t=} -d password=otraclavedistinta1 | grep -q "caducado"'
 # 10. sesión: logout invalida la cookie
 code -b $J1 -X POST $P/salir -d csrf=$T >/dev/null
 ok "tras salir, la cookie vieja no vale" '[ "$(code -b $J1 $P/b/prueba)" = 303 ]'

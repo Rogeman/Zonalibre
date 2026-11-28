@@ -1,5 +1,6 @@
 //! Servidor HTTP: el panel (dinámico) y, en desarrollo, también los blogs estáticos.
 
+mod admin;
 mod comments;
 mod images;
 mod panel;
@@ -52,6 +53,9 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/comentarios/{id}/{accion}", post(panel::moderate_comment))
         .route("/b/{blog}/imagenes", get(images::list).post(images::upload).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD + 64 * 1024)))
         .route("/b/{blog}/imagenes/{id}/borrar", post(images::delete))
+        .route("/admin", get(admin::blogs))
+        .route("/admin/usuarios", get(admin::usuarios))
+        .route("/admin/usuarios/{id}/enlace", post(admin::enlace_clave))
         .route("/comentar/{post_id}", post(comments::submit))
         .route("/static/panel.css", get(|| async { static_file("text/css", include_str!("../../templates/panel/panel.css")) }))
         .route("/static/editor.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/editor.js")) }))
@@ -158,7 +162,8 @@ pub fn panel_env() -> &'static Environment<'static> {
         t!(
             "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
-            "appearance.html", "settings.html", "comments.html", "images.html"
+            "appearance.html", "settings.html", "comments.html", "images.html",
+            "admin_blogs.html", "admin_users.html"
         );
         e
     })

@@ -1,0 +1,43 @@
+{% extends "layout.html" %}
+{% block title %}Administración · blogs{% endblock %}
+{% block main %}
+<h1>Administración</h1>
+<nav class="subnav">
+  <a class="activo" href="/admin">Blogs</a>
+  <a href="/admin/usuarios">Usuarios</a>
+</nav>
+<form method="get" action="/admin" class="acciones" style="margin:0 0 16px">
+  <input type="text" name="q" value="{{ q }}" placeholder="Buscar por nombre o título" style="max-width:320px" autofocus>
+  <select name="orden" style="max-width:220px">
+    <option value="" {% if not orden %}selected{% endif %}>Última entrada</option>
+    <option value="entradas" {% if orden == "entradas" %}selected{% endif %}>Más entradas</option>
+    <option value="nombre" {% if orden == "nombre" %}selected{% endif %}>Nombre</option>
+    <option value="nuevos" {% if orden == "nuevos" %}selected{% endif %}>Creados hace poco</option>
+  </select>
+  <button>Buscar</button>
+  <span class="ayuda">{{ total }} blog{% if total != 1 %}s{% endif %}</span>
+</form>
+{% if filas %}
+<table class="lista">
+  <tr><th>Blog</th><th>Entradas</th><th>Última</th><th>Dueño</th><th></th></tr>
+  {% for b in filas %}
+  <tr>
+    <td><a href="/b/{{ b.name }}"><b>{{ b.title }}</b></a><br><span class="ayuda">{{ b.name }}{% if b.importado %} · <span class="etiqueta">antiguo</span>{% endif %}</span></td>
+    <td>{{ b.entradas }}</td>
+    <td>{{ b.fecha or "—" }}</td>
+    <td>{{ b.duenos or "—" }}</td>
+    <td><a href="{{ b.url }}/" target="_blank" rel="noopener">Ver ↗</a></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="vacio">No hay blogs que coincidan.</p>
+{% endif %}
+{% if paginas > 1 %}
+<nav class="acciones">
+  {% if pagina > 1 %}<a class="boton secundario" href="?q={{ q|urlencode }}&orden={{ orden }}&pagina={{ pagina - 1 }}">← Anterior</a>{% endif %}
+  <span class="ayuda">Página {{ pagina }} de {{ paginas }}</span>
+  {% if pagina < paginas %}<a class="boton secundario" href="?q={{ q|urlencode }}&orden={{ orden }}&pagina={{ pagina + 1 }}">Siguiente →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

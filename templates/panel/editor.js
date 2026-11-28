@@ -42,13 +42,13 @@
         });
       });
     });
-    document.querySelectorAll(".copiar").forEach(function (i) {
-      i.addEventListener("click", function () {
-        i.select();
-        if (navigator.clipboard) navigator.clipboard.writeText(i.value);
-      });
-    });
   }
+  document.querySelectorAll(".copiar").forEach(function (i) {
+    i.addEventListener("click", function () {
+      i.select();
+      if (navigator.clipboard) navigator.clipboard.writeText(i.value);
+    });
+  });
 
   var form = document.getElementById("form-post");
   if (!form) return;

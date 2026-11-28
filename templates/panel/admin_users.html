@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+{% block title %}Administración · usuarios{% endblock %}
+{% block main %}
+<h1>Administración</h1>
+<nav class="subnav">
+  <a href="/admin">Blogs</a>
+  <a class="activo" href="/admin/usuarios">Usuarios</a>
+</nav>
+{% if enlace %}
+<div class="carta">
+  <p><b>Enlace para que {{ enlace_para }} elija contraseña</b> (sirve una vez y caduca en 72 horas). Cópialo y mándaselo tú:</p>
+  <input type="text" value="{{ enlace }}" readonly class="copiar" style="font-family:ui-monospace,Menlo,monospace">
+  <p class="ayuda">No se puede volver a ver: si se pierde, genera otro (el anterior deja de valer).</p>
+</div>
+{% endif %}
+<form method="get" action="/admin/usuarios" class="acciones" style="margin:0 0 16px">
+  <input type="text" name="q" value="{{ q }}" placeholder="Usuario, nombre o email" style="max-width:320px" autofocus>
+  <button>Buscar</button>
+  <span class="ayuda">{{ total }} usuario{% if total != 1 %}s{% endif %}</span>
+</form>
+{% if filas %}
+<table class="lista">
+  <tr><th>Usuario</th><th>Email</th><th>Blogs</th><th></th></tr>
+  {% for u in filas %}
+  <tr>
+    <td><b>{{ u.username }}</b><br><span class="ayuda">{{ u.display_name }}</span>
+      {% if u.is_admin %}<span class="etiqueta pub">admin</span>{% endif %}
+      {% if u.importado %}<span class="etiqueta">antiguo</span>{% endif %}
+      {% if u.disabled %}<span class="etiqueta">desactivado</span>{% endif %}</td>
+    <td>{{ u.email }}<br><span class="ayuda">{% if u.email_verified %}confirmado{% else %}sin confirmar{% endif %}{% if u.sin_clave %} · aún no ha entrado{% endif %}</span></td>
+    <td>{% for b in u.lista_blogs %}<a href="/b/{{ b.nombre }}">{{ b.texto }}</a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
+    <td>{% if not u.disabled %}
+      <form method="post" action="/admin/usuarios/{{ u.id }}/enlace" data-confirmar="¿Generar un enlace para que {{ u.username }} elija contraseña? Si ya tenía uno, dejará de valer.">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Enlace de contraseña</button>
+      </form>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="vacio">No hay usuarios que coincidan.</p>
+{% endif %}
+{% if paginas > 1 %}
+<nav class="acciones">
+  {% if pagina > 1 %}<a class="boton secundario" href="?q={{ q|urlencode }}&pagina={{ pagina - 1 }}">← Anterior</a>{% endif %}
+  <span class="ayuda">Página {{ pagina }} de {{ paginas }}</span>
+  {% if pagina < paginas %}<a class="boton secundario" href="?q={{ q|urlencode }}&pagina={{ pagina + 1 }}">Siguiente →</a>{% endif %}
+</nav>
+{% endif %}
+<script src="/static/editor.js?v={{ asset_v }}"></script>
+{% endblock %}
