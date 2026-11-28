@@ -54,7 +54,7 @@ enum Cmd {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()))
+        .with_env_filter(format!("{},html5ever=error", std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into())))
         .init();
     let cli = Cli::parse(); // primero, para que --help y --version no necesiten la base
     let cfg = config::Config::from_env();
@@ -72,7 +72,7 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::ImportMt { source, legacy_root, only, reset, build } => {
-            let opts = import_mt::Opts { source, legacy_root, only, reset };
+            let opts = import_mt::Opts { source, legacy_root, only, reset, sites_dir: Some(cfg.sites_dir.clone()) };
             let t = std::time::Instant::now();
             let st = import_mt::run(&db, &opts).await?;
             println!("Importación terminada en {:?}: {st:#?}", t.elapsed());

@@ -26,6 +26,8 @@ pub struct Opts {
     pub only: Vec<String>,
     /// Borrar antes todo lo importado previamente.
     pub reset: bool,
+    /// Carpeta de blogs generados (para limpiarla con --reset).
+    pub sites_dir: Option<PathBuf>,
 }
 
 // ------------------------------------------------------------ texto
@@ -285,6 +287,13 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
             bail!("Ya hay {already} blogs importados. Usa --reset para borrarlos y volver a importar.");
         }
         tracing::warn!("--reset: borrando {already} blogs importados y sus usuarios sin otros blogs");
+        if let Some(sites) = &opts.sites_dir {
+            for name in sqlx::query_scalar::<_, String>("SELECT name FROM blogs WHERE legacy_mt_id IS NOT NULL").fetch_all(db).await? {
+                if render::valid_blog_name(&name).is_ok() || name.starts_with("blog-") {
+                    let _ = std::fs::remove_dir_all(sites.join(&name));
+                }
+            }
+        }
         sqlx::query("DELETE FROM blogs WHERE legacy_mt_id IS NOT NULL").execute(db).await?;
         sqlx::query("DELETE FROM users WHERE legacy_mt_id IS NOT NULL AND id NOT IN (SELECT user_id FROM blog_members)").execute(db).await?;
     }
@@ -488,7 +497,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
             "SELECT entry_id, entry_status, entry_author_id, entry_allow_comments, entry_convert_breaks,
                     CAST(entry_title AS BINARY) AS title, CAST(entry_text AS BINARY) AS text,
                     CAST(entry_text_more AS BINARY) AS text_more, CAST(entry_basename AS BINARY) AS basename,
-                    entry_authored_on, entry_modified_on
+                    CASE WHEN YEAR(entry_authored_on) = 0 THEN NULL ELSE entry_authored_on END AS entry_authored_on, CASE WHEN YEAR(entry_modified_on) = 0 THEN NULL ELSE entry_modified_on END AS entry_modified_on
              FROM mt_entry WHERE entry_blog_id = ? ORDER BY entry_id",
         )
         .bind(b.blog_id)
@@ -599,7 +608,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
         let comments: Vec<MtComment> = sqlx::query_as(
             "SELECT comment_id, comment_entry_id, CAST(comment_author AS BINARY) AS author, CAST(comment_email AS BINARY) AS email,
                     CAST(comment_url AS BINARY) AS url, CAST(comment_text AS BINARY) AS text, comment_ip,
-                    comment_created_on, comment_visible, comment_junk_status
+                    CASE WHEN YEAR(comment_created_on) = 0 THEN NULL ELSE comment_created_on END AS comment_created_on, comment_visible, comment_junk_status
              FROM mt_comment WHERE comment_blog_id = ? ORDER BY comment_id",
         )
         .bind(b.blog_id)

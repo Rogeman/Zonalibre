@@ -27,6 +27,10 @@ pub struct Config {
     pub dev: bool,
     /// Si es true, se fía de X-Forwarded-For (solo detrás de Apache en 127.0.0.1).
     pub trust_proxy: bool,
+    /// SMTP para enviar emails (si no hay, van a un log). Ver mailer.rs.
+    pub smtp_url: Option<String>,
+    /// Remitente de los emails.
+    pub mail_from: String,
 }
 
 fn dotenv() -> HashMap<String, String> {
@@ -61,6 +65,8 @@ impl Config {
             bind: get("ZL_BIND", "127.0.0.1:8080"),
             dev,
             trust_proxy: get("ZL_TRUST_PROXY", if dev { "0" } else { "1" }) == "1",
+            smtp_url: Some(get("ZL_SMTP_URL", "")).filter(|s| !s.is_empty()),
+            mail_from: get("ZL_MAIL_FROM", "zonalibre <no-responder@zonalibre.org>"),
         }
     }
 
