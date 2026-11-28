@@ -112,12 +112,16 @@ async fn serve_blog_file(cfg: &Config, blog: &str, path: &str) -> Response {
     if blog.contains('/') || blog.contains("..") || rel_path.components().any(|c| !matches!(c, Component::Normal(_))) {
         return StatusCode::BAD_REQUEST.into_response();
     }
+    // mismas reglas que Apache: blog borrado o entrada borrada -> 410
+    if root.join(".borrado").exists() || root.join(".borrados").join(rel_path).is_file() || rel.starts_with('.') {
+        return (StatusCode::GONE, "Esta página ya no existe.").into_response();
+    }
     let mut file = root.join(rel_path);
     if file.is_dir() {
         file = file.join("index.html");
     }
     let ct = match file.extension().and_then(|e| e.to_str()) {
-        Some("html") => "text/html; charset=utf-8",
+        Some("html") | Some("htm") | Some("php") | Some("shtml") => "text/html; charset=utf-8",
         Some("css") => "text/css",
         Some("xml") => "application/atom+xml",
         Some("js") => "application/javascript",

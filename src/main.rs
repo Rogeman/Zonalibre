@@ -2,6 +2,7 @@ mod auth;
 mod config;
 mod db;
 mod generator;
+mod import_mt;
 mod mailer;
 mod media;
 mod render;
@@ -30,6 +31,24 @@ enum Cmd {
     },
     /// Marca a un usuario como administrador.
     MakeAdmin { usuario: String },
+    /// Importa los blogs de Movable Type (base antigua).
+    ImportMt {
+        /// URL de la base antigua: mysql://usuario:clave@127.0.0.1/ZL_MT_37
+        #[arg(long)]
+        source: String,
+        /// Carpeta de los blogs antiguos, para comprobar las URLs (p. ej. /opt/zonalibre/produccion/www/html/blog)
+        #[arg(long)]
+        legacy_root: Option<std::path::PathBuf>,
+        /// Importar solo estas carpetas (separadas por comas)
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
+        /// Borrar lo importado antes y volver a importar
+        #[arg(long)]
+        reset: bool,
+        /// Generar los blogs al terminar
+        #[arg(long)]
+        build: bool,
+    },
 }
 
 #[tokio::main]
@@ -50,6 +69,24 @@ async fn main() -> Result<()> {
             };
             for id in ids {
                 generator::build_blog(&cfg, &db, id).await?;
+            }
+        }
+        Cmd::ImportMt { source, legacy_root, only, reset, build } => {
+            let opts = import_mt::Opts { source, legacy_root, only, reset };
+            let t = std::time::Instant::now();
+            let st = import_mt::run(&db, &opts).await?;
+            println!("Importación terminada en {:?}: {st:#?}", t.elapsed());
+            if build {
+                let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM blogs WHERE legacy_mt_id IS NOT NULL ORDER BY id").fetch_all(&db).await?;
+                for (i, id) in ids.iter().enumerate() {
+                    if let Err(e) = generator::build_blog(&cfg, &db, *id).await {
+                        eprintln!("error generando blog {id}: {e:#}");
+                    }
+                    if (i + 1) % 200 == 0 {
+                        println!("generados {}/{}", i + 1, ids.len());
+                    }
+                }
+                println!("Generados {} blogs en {:?}", ids.len(), t.elapsed());
             }
         }
         Cmd::MakeAdmin { usuario } => {

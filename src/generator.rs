@@ -259,6 +259,24 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     // Feed Atom
     write(&tmp, "/feed.xml", &atom_feed(cfg, &blog, &posts, &views))?;
 
+    // Lápidas: URLs antiguas de entradas importadas que ya no se publican.
+    // Apache responde 410 si existe .borrados/<ruta>, en vez de servir la copia vieja.
+    let mut gone: Vec<String> = sqlx::query_scalar("SELECT path FROM tombstones WHERE blog_id = ?").bind(blog.id).fetch_all(db).await?;
+    gone.extend(
+        sqlx::query_scalar::<_, String>("SELECT legacy_path FROM posts WHERE blog_id = ? AND status = 'draft' AND legacy_path IS NOT NULL")
+            .bind(blog.id)
+            .fetch_all(db)
+            .await?,
+    );
+    for g in gone {
+        if let Ok(f) = safe_file(&tmp.join(".borrados"), &g) {
+            if let Some(d) = f.parent() {
+                std::fs::create_dir_all(d)?;
+            }
+            std::fs::write(f, "")?;
+        }
+    }
+
     // Imágenes subidas (viven aparte; aquí solo se enlazan)
     crate::media::link_tree(&cfg.uploads_dir.join(&blog.name), &tmp)?;
 
@@ -302,12 +320,19 @@ fn atom_feed(cfg: &Config, blog: &Blog, posts: &[Post], views: &[PostView]) -> S
 }
 
 /// Borra la carpeta generada de un blog (al eliminar el blog).
-pub fn remove_blog_dir(cfg: &Config, name: &str) -> Result<()> {
+/// Si el blog venía de la instalación antigua, deja una marca `.borrado` para que
+/// Apache responda 410 en vez de volver a servir la copia vieja.
+pub fn remove_blog_dir(cfg: &Config, name: &str, legacy: bool) -> Result<()> {
     render::valid_blog_name(name).map_err(|e| anyhow::anyhow!(e))?;
     for root in [cfg.sites_dir.join(name), cfg.uploads_dir.join(name)] {
         if root.exists() {
             std::fs::remove_dir_all(root)?;
         }
+    }
+    if legacy {
+        let d = cfg.sites_dir.join(name);
+        std::fs::create_dir_all(&d)?;
+        std::fs::write(d.join(".borrado"), "")?;
     }
     Ok(())
 }

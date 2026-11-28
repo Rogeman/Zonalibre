@@ -571,6 +571,9 @@ pub async fn delete_post(State(st): State<AppState>, Auth(s): Auth, Path((name, 
     check_csrf(&st, &s, &headers, &f.csrf)?;
     let (blog, role) = access(&st, &s, &name).await?;
     let post = editable_post(&st, &s, &blog, &role, id).await?;
+    if let Some(lp) = &post.legacy_path {
+        sqlx::query("INSERT IGNORE INTO tombstones (blog_id, path) VALUES (?, ?)").bind(blog.id).bind(lp).execute(&st.db).await?;
+    }
     sqlx::query("DELETE FROM posts WHERE id = ?").bind(post.id).execute(&st.db).await?;
     rebuild(&st, blog.id).await?;
     Ok(Redirect::to(&format!("/b/{}?ok=borrado", blog.name)).into_response())
@@ -762,8 +765,9 @@ pub async fn delete_blog(State(st): State<AppState>, Auth(s): Auth, Path(name): 
     if f.confirmar.trim() != blog.name {
         return Err(AppError::BadRequest("Para borrar el blog escribe su nombre exacto.".into()));
     }
+    let legacy: Option<i64> = sqlx::query_scalar("SELECT legacy_mt_id FROM blogs WHERE id = ?").bind(blog.id).fetch_one(&st.db).await?;
     sqlx::query("DELETE FROM blogs WHERE id = ?").bind(blog.id).execute(&st.db).await?;
-    generator::remove_blog_dir(&st.cfg, &blog.name)?;
+    generator::remove_blog_dir(&st.cfg, &blog.name, legacy.is_some())?;
     Ok(Redirect::to("/?ok=blog-borrado").into_response())
 }
 
