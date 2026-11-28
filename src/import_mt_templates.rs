@@ -38,6 +38,7 @@ struct Row {
 
 #[derive(sqlx::FromRow)]
 struct BlogCfg {
+    descripcion: Option<Vec<u8>>,
     blog_days_on_index: Option<i32>,
     blog_entries_on_index: Option<i32>,
     blog_language: Option<String>,
@@ -161,7 +162,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
 
         // opciones del blog
         let c: BlogCfg = sqlx::query_as(
-            "SELECT blog_days_on_index, blog_entries_on_index, blog_language, blog_archive_url, blog_site_url, blog_file_extension,
+            "SELECT CAST(blog_description AS BINARY) AS descripcion, blog_days_on_index, blog_entries_on_index, blog_language, blog_archive_url, blog_site_url, blog_file_extension,
                     blog_sort_order_posts, blog_sort_order_comments FROM mt_blog WHERE blog_id = ?",
         )
         .bind(legacy)
@@ -201,6 +202,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
         let mut cfg = MtConfig {
             page_layout: page_layout.unwrap_or_else(|| "layout-wtt".into()),
             theme: tema,
+            description_html: crate::import_mt::https_zonalibre(&c.descripcion.as_deref().map(dec).unwrap_or_default()),
             days_on_index: c.blog_days_on_index.unwrap_or(0) as i64,
             entries_on_index: c.blog_entries_on_index.unwrap_or(0) as i64,
             language: c.blog_language.unwrap_or_else(|| "es".into()),

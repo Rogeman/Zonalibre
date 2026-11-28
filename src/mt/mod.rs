@@ -39,6 +39,8 @@ pub struct MtConfig {
     pub page_layout: String,
     /// Tema de StyleCatcher (minimalist-red, cityscape-tokyo...), solo informativo
     pub theme: String,
+    /// Descripción del blog tal cual en MT (puede llevar HTML, p. ej. un logo)
+    pub description_html: String,
 }
 
 impl MtConfig {
@@ -212,20 +214,21 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for t in d.templates.iter().filter(|t| t.kind == "index") {
         let Some(of) = t.outfile.as_deref().map(str::trim).filter(|o| !o.is_empty()) else { continue };
-        let page = render_page(d, &parse::parse(&t.text), Page::Index);
+        let vars: &[&str] = if t.name.eq_ignore_ascii_case("Main Index") { &["main_index"] } else { &["archive_index"] };
+        let page = render_page_vars(d, &parse::parse(&t.text), Page::Index, vars);
         out.push((format!("/{}", of.trim_start_matches('/')), finish(of, page)));
     }
     if let Some(t) = find_tpl(d, "individual", d.mt.individual_template.as_deref()) {
         let nodes = parse::parse(&t.text);
         for (i, e) in d.entries.iter().enumerate() {
-            out.push((e.path.clone(), finish(&e.path, render_page(d, &nodes, Page::Individual(i)))));
+            out.push((e.path.clone(), finish(&e.path, render_page_vars(d, &nodes, Page::Individual(i), &["entry_archive", "archive_template"]))));
         }
     }
     if let Some(t) = find_tpl(d, "archive", d.mt.monthly_template.as_deref()) {
         let nodes = parse::parse(&t.text);
         for &(y, m) in &d.months {
             let path = monthly_path(d, y, m);
-            out.push((path.clone(), finish(&path, render_page(d, &nodes, Page::Monthly(y, m)))));
+            out.push((path.clone(), finish(&path, render_page_vars(d, &nodes, Page::Monthly(y, m), &["archive_template", "datebased_archive", "monthly_archive", "archive_listing"]))));
         }
     }
     out
@@ -372,7 +375,16 @@ struct Ctx {
     depth: usize,
 }
 
+fn render_page_vars(d: &Data, nodes: &[Node], page: Page, vars: &[&str]) -> String {
+    let pre: HashMap<String, String> = vars.iter().map(|v| (v.to_string(), "1".to_string())).collect();
+    render_page_with(d, nodes, page, pre)
+}
+
 fn render_page(d: &Data, nodes: &[Node], page: Page) -> String {
+    render_page_with(d, nodes, page, HashMap::new())
+}
+
+fn render_page_with(d: &Data, nodes: &[Node], page: Page, pre: HashMap<String, String>) -> String {
     let ctx = Ctx {
         page,
         entry: match page { Page::Individual(i) => Some(i), _ => None },
@@ -384,7 +396,7 @@ fn render_page(d: &Data, nodes: &[Node], page: Page) -> String {
         arch_entry: match page { Page::Individual(i) => Some(i), _ => None },
         day: None,
         cal_cell: 0,
-        vars: Rc::new(RefCell::new(HashMap::new())),
+        vars: Rc::new(RefCell::new(pre)),
         depth: 0,
     };
     let mut out = String::new();
@@ -468,7 +480,13 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
     Some(match name {
         // blog
         "blogname" => escape_title(&d.blog.title),
-        "blogdescription" => render::escape(&d.blog.description),
+        "blogdescription" => {
+            if d.mt.description_html.trim().is_empty() {
+                render::escape(&d.blog.description)
+            } else {
+                render::sanitize_html(&d.mt.description_html)
+            }
+        }
         "blogurl" => format!("{}/", d.blog_url),
         "blogarchiveurl" => format!("{}/{}", d.blog_url, d.mt.archive_path.trim_start_matches('/')),
         "blogid" => d.blog.id.to_string(),
