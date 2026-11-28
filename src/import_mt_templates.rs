@@ -28,6 +28,7 @@ const GENERICA: i64 = 20;
 
 #[derive(sqlx::FromRow)]
 struct Row {
+    template_id: i32,
     template_type: String,
     template_name: String,
     template_outfile: Option<String>,
@@ -92,8 +93,16 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
 
     let mut hechos = Vec::new();
     for (bid, name, legacy) in blogs {
+        // No pisar plantillas ya importadas (pueden tener cambios hechos desde el panel),
+        // salvo que se pida ese blog expresamente con --only.
+        if opts.only.is_empty() {
+            let ya: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mt_templates WHERE blog_id = ?").bind(bid).fetch_one(db).await?;
+            if ya > 0 {
+                continue;
+            }
+        }
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT template_type, template_name, template_outfile, CAST(template_text AS BINARY) AS text, MD5(template_text) AS md5
+            "SELECT template_id, template_type, template_name, template_outfile, CAST(template_text AS BINARY) AS text, MD5(template_text) AS md5
              FROM mt_template WHERE template_blog_id = ? ORDER BY template_id",
         )
         .bind(legacy)
@@ -127,6 +136,24 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
             }
             elegidas.push((kind, r.template_name.clone(), outfile, texto, propia));
         }
+        // widget sets de MT4: qué widgets (por nombre) lleva cada barra lateral
+        let nombres: HashMap<i32, String> = rows.iter().filter(|r| r.template_type == "widget").map(|r| (r.template_id, r.template_name.clone())).collect();
+        for r in rows.iter().filter(|r| r.template_type == "widgetset") {
+            let ids: Option<String> = sqlx::query_scalar(
+                "SELECT template_meta_vchar FROM mt_template_meta WHERE template_meta_template_id = ? AND template_meta_type = 'modulesets'",
+            )
+            .bind(r.template_id)
+            .fetch_optional(&src)
+            .await?
+            .flatten();
+            let lista: Vec<String> = ids
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|x| x.trim().parse::<i32>().ok())
+                .filter_map(|id| nombres.get(&id).cloned())
+                .collect();
+            elegidas.push(("widgetset", r.template_name.clone(), None, lista.join("\n"), false));
+        }
         let main_propia = elegidas.iter().find(|e| e.0 == "index" && e.1.eq_ignore_ascii_case("Main Index")).map(|e| e.4).unwrap_or(false);
         if !main_propia && !opts.all && opts.only.is_empty() {
             continue;
@@ -155,7 +182,25 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
         .fetch_all(&src)
         .await?;
         let mt4 = elegidas.iter().any(|e| e.0 == "index" && e.1.eq_ignore_ascii_case("Main Index") && e.3.to_lowercase().contains("<mt:"));
+        let page_layout: Option<String> = sqlx::query_scalar(
+            "SELECT blog_meta_vchar FROM mt_blog_meta WHERE blog_meta_blog_id = ? AND blog_meta_type = 'page_layout'",
+        )
+        .bind(legacy)
+        .fetch_optional(&src)
+        .await?
+        .flatten();
+        // tema de StyleCatcher, leído de la plantilla Stylesheet (para el panel y /admin)
+        let tema = elegidas
+            .iter()
+            .find(|e| e.0 == "index" && e.1.eq_ignore_ascii_case("Stylesheet"))
+            .and_then(|e| {
+                let re = regex_lite::Regex::new(r"themes?/([a-z0-9-]+)/[a-z0-9-]+\.css").unwrap();
+                re.captures_iter(&e.3).map(|c| c[1].to_string()).filter(|t| t != "base").last()
+            })
+            .unwrap_or_default();
         let mut cfg = MtConfig {
+            page_layout: page_layout.unwrap_or_else(|| "layout-wtt".into()),
+            theme: tema,
             days_on_index: c.blog_days_on_index.unwrap_or(0) as i64,
             entries_on_index: c.blog_entries_on_index.unwrap_or(0) as i64,
             language: c.blog_language.unwrap_or_else(|| "es".into()),

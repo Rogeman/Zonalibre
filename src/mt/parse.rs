@@ -147,12 +147,19 @@ fn split_else(children: Vec<Node>) -> (Vec<Node>, Vec<Node>) {
             let rest = body.split_off(i);
             let mut it = rest.into_iter();
             let first = it.next().unwrap();
-            let mut else_body: Vec<Node> = match first {
-                Node::Block { body, .. } => body, // <mt:Else>...</mt:Else>
-                _ => Vec::new(),
+            let (attrs, mut else_body): (Attrs, Vec<Node>) = match first {
+                Node::Block { attrs, body, .. } => (attrs, body), // <mt:Else>...</mt:Else>
+                Node::Func { attrs, .. } => (attrs, Vec::new()),
+                _ => (Attrs::new(), Vec::new()),
             };
             else_body.extend(it);
-            (body, else_body)
+            if attrs.is_empty() {
+                (body, else_body)
+            } else {
+                // <mt:Else name="x" eq="3"> es un "si no, si...": otro mt:If con lo que queda (que puede tener más Else)
+                let (b2, e2) = split_else(else_body);
+                (body, vec![Node::Block { name: "mtif".into(), attrs, body: b2, else_body: e2 }])
+            }
         }
     }
 }
@@ -195,6 +202,15 @@ mod tests {
         assert_eq!(names(&n), vec!["B(mtif;1;1)"]);
         let n = parse("<MTEntryIfExtended>a<MTElse>b</MTElse></MTEntryIfExtended>");
         assert_eq!(names(&n), vec!["B(mtentryifextended;1;1)"]);
+    }
+
+    #[test]
+    fn else_con_condicion() {
+        let n = parse("<mt:If name=\"c\" eq=\"2\">dos<mt:Else name=\"c\" eq=\"3\">tres<mt:Else>otro</mt:If>");
+        assert_eq!(names(&n), vec!["B(mtif;1;1)"]);
+        if let Node::Block { else_body, .. } = &n[0] {
+            assert_eq!(names(else_body), vec!["B(mtif;1;1)"]);
+        }
     }
 
     #[test]

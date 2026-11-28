@@ -35,6 +35,10 @@ pub struct MtConfig {
     pub individual_template: Option<String>,
     pub sort_posts: String,
     pub sort_comments: String,
+    /// Columnas de MT4: layout-wtt, layout-twt, layout-wt, layout-tw
+    pub page_layout: String,
+    /// Tema de StyleCatcher (minimalist-red, cityscape-tokyo...), solo informativo
+    pub theme: String,
 }
 
 impl MtConfig {
@@ -91,6 +95,9 @@ pub struct Data {
     by_day: BTreeMap<NaiveDate, Vec<usize>>,
     templates: Vec<Tpl>,
     modules: HashMap<String, Rc<Vec<Node>>>,
+    widgetsets: HashMap<String, Vec<String>>,
+    /// todos los comentarios publicados, del más nuevo al más antiguo: (entrada, índice)
+    recent_comments: Vec<(usize, usize)>,
     pub unknown: RefCell<BTreeSet<String>>,
 }
 
@@ -167,6 +174,21 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
         .filter(|t| t.kind == "module" || t.kind == "widget")
         .map(|t| (t.name.to_lowercase(), Rc::new(parse::parse(&t.text))))
         .collect();
+    let widgetsets = templates
+        .iter()
+        .filter(|t| t.kind == "widgetset")
+        .map(|t| (t.name.to_lowercase(), t.text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()))
+        .collect();
+    let mut recent_comments: Vec<(usize, usize, NaiveDateTime)> = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        if let Some(cs) = comments.get(&e.id) {
+            for (j, c) in cs.iter().enumerate() {
+                recent_comments.push((i, j, c.date));
+            }
+        }
+    }
+    recent_comments.sort_by(|a, b| b.2.cmp(&a.2));
+    let recent_comments = recent_comments.into_iter().map(|(i, j, _)| (i, j)).collect();
     Ok(Data {
         cfg: cfg.clone(),
         blog: blog.clone(),
@@ -179,6 +201,8 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
         by_day,
         templates,
         modules,
+        widgetsets,
+        recent_comments,
         unknown: RefCell::new(BTreeSet::new()),
     })
 }
@@ -402,6 +426,19 @@ fn ref_date(d: &Data, ctx: &Ctx) -> NaiveDateTime {
     d.entries.first().map(|e| e.date).unwrap_or_else(db::now)
 }
 
+fn page_layout(d: &Data) -> String {
+    if d.mt.page_layout.is_empty() { "layout-wtt".into() } else { d.mt.page_layout.clone() }
+}
+
+/// Variables que MT4 calcula solo si la plantilla no las pone
+fn default_var(d: &Data, n: &str) -> String {
+    match n {
+        "page_layout" => page_layout(d),
+        "page_columns" => if page_layout(d).ends_with("tt") || page_layout(d) == "layout-twt" { "3".into() } else { "2".into() },
+        _ => String::new(),
+    }
+}
+
 fn attr<'a>(a: &'a Attrs, k: &str) -> Option<&'a str> {
     a.get(k).map(|s| s.as_str())
 }
@@ -423,7 +460,11 @@ fn cur_entry(ctx: &Ctx) -> Option<usize> {
 fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
     let es = d.mt.es();
     let e = cur_entry(ctx).map(|i| &d.entries[i]);
-    let date_fmt = |dt: NaiveDateTime| fmt_date(dt, attr(a, "format").unwrap_or(if es { "%x %X" } else { "%B %e, %Y %I:%M %p" }), es);
+    let date_fmt = |dt: NaiveDateTime| match attr(a, "format_name").map(|f| f.to_ascii_lowercase()) {
+        Some(f) if f == "iso8601" => dt.format("%Y-%m-%dT%H:%M:%S+00:00").to_string(),
+        Some(f) if f == "rfc822" => dt.format("%a, %d %b %Y %H:%M:%S +0000").to_string(),
+        _ => fmt_date(dt, attr(a, "format").unwrap_or(if es { "%x %X" } else { "%B %e, %Y %I:%M %p" }), es),
+    };
     Some(match name {
         // blog
         "blogname" => escape_title(&d.blog.title),
@@ -434,7 +475,7 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
         "bloghost" => d.blog_url.split("://").nth(1).unwrap_or("").to_string(),
         "bloglanguage" => if es { "es".into() } else { "en".into() },
         "blogsitepath" | "blogrelativeurl" => "/".into(),
-        "blogtemplatesetid" => "mt-blog".into(),
+        "blogtemplatesetid" => "classic-blog".into(),
         "blogentrycount" => d.entries.len().to_string(),
         "blogcommentcount" => d.comments.values().map(|v| v.len()).sum::<usize>().to_string(),
         "publishcharset" => "UTF-8".into(),
@@ -474,9 +515,33 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
         // variables
         "var" | "getvar" => {
             let n = attr(a, "name").unwrap_or("").to_string();
+            if name == "var" {
+                if let Some(v) = attr(a, "value") {
+                    ctx.vars.borrow_mut().insert(n, v.to_string());
+                    return Some(String::new());
+                }
+            }
             let v = ctx.vars.borrow().get(&n).cloned();
-            v.unwrap_or_else(|| if n == "page_layout" { "layout-wtt".into() } else { String::new() })
+            v.unwrap_or_else(|| default_var(d, &n))
         }
+        "blogpagelayout" => page_layout(d),
+        "widgetset" => {
+            let n = attr(a, "name").unwrap_or("").to_lowercase();
+            let mut s = String::new();
+            if ctx.depth < 8 {
+                for w in d.widgetsets.get(&n).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    if let Some(nodes) = d.modules.get(&w.to_lowercase()) {
+                        let mut c = ctx.clone();
+                        c.depth += 1;
+                        render(d, nodes, &c, &mut s);
+                    }
+                }
+            }
+            s
+        }
+        "entryauthoruserpic" | "entryauthoruserpicurl" | "authoruserpic" | "authoruserpicurl" | "entryauthorurl" | "authorurl"
+        | "commenterauthiconurl" | "commentauthoruserpic" | "assetthumbnailurl" | "asseturl" | "assetlabel"
+        | "categorylabel_" | "entryexcerptmore" | "blogsignin" | "blogcclicenseimage_" | "entrytrackbackid" => String::new(),
         "setvar" => {
             if let Some(n) = attr(a, "name") {
                 ctx.vars.borrow_mut().insert(n.to_string(), attr(a, "value").unwrap_or("").to_string());
@@ -537,6 +602,18 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
         "commenturl" => render::escape(&cmt(d, ctx)?.url),
         "commententryid" => ctx.comment.map(|(i, _)| d.entries[i].out_id.to_string())?,
         "commentordernumber" => (ctx.cpos.0 + 1).to_string(),
+        "ifcommentsaccepted" | "ifcommentsactive" | "ifcommentsallowed" => "1".into(),
+        "ifpingsaccepted" | "ifpingsactive" | "ifregistrationallowed" => String::new(),
+        "commentlink" => {
+            let (i, _) = ctx.comment?;
+            format!("{}#comment-{}", d.entries[i].url, cmt(d, ctx)?.id)
+        }
+        "entryatomid" => {
+            let e = e?;
+            format!("tag:{},{}:/{}", d.blog_url.split("://").nth(1).unwrap_or(""), e.date.year(), e.out_id)
+        }
+        "adminscript" | "atomscript" | "xmlrpcscript" | "captchafields" | "commentreplytolink" | "httpcontenttype" | "templatecreatedon"
+        | "usersessioncookiedomain" | "usersessioncookiename" | "usersessioncookiepath" | "usersessioncookietimeout" | "entryauthoremail" => String::new(),
         // archivo
         "archivetitle" => {
             if let Some(i) = ctx.arch_entry {
@@ -699,7 +776,7 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
         | "ifallowcommenthtml" | "entryiftagged" | "iftagsearch" | "ifcommentparent" | "ifregistrationrequired" | "ifexternaluserregistrationallowed"
         | "ifcommenterregistrationallowed" | "ifnonempty_tags" | "entryifcategory" | "ifcategory" | "ifisancestor" | "ifstraightsearch"
         | "ifdynamic" | "ifloggedin" | "ifcommentsmoderated" | "ifneedemail" | "blogifcommentsmoderated" | "iftypekeytoken" | "pageifnotvisible" => cond(false, out),
-        "blogifcommentsopen" | "ifcommentsactive" | "ifcommentsallowed" | "ifcommentsaccepted" => cond(true, out),
+        "blogifcommentsopen" | "ifcommentsactive" | "ifcommentsallowed" | "ifcommentsaccepted" | "ifblog" => cond(true, out),
         "entryifallowcomments" => {
             let i = cur_entry(ctx);
             cond(i.map(|i| d.entries[i].comments_enabled || d.comments.contains_key(&d.entries[i].id)).unwrap_or(false), out)
@@ -727,7 +804,8 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
         }
         "if" | "unless" => {
             let v = if let Some(n) = attr(a, "name").or(attr(a, "var")) {
-                ctx.vars.borrow().get(n).cloned().unwrap_or_default()
+                let v = ctx.vars.borrow().get(n).cloned();
+                v.unwrap_or_else(|| default_var(d, n))
             } else if let Some(t) = attr(a, "tag") {
                 let t = t.to_ascii_lowercase().replace(':', "");
                 func(d, t.strip_prefix("mt").unwrap_or(&t), &Attrs::new(), ctx).unwrap_or_default()
@@ -746,13 +824,40 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
             }
             cond(ok, out)
         }
-        "else" | "ignore" | "widgetset" | "widgetmanager" | "categories" | "toplevelcategories" | "subcategories" | "subcatsrecurse"
+        "widgetset" => {
+            if let Some(v) = func(d, "widgetset", a, ctx) {
+                out.push_str(&v);
+            }
+        }
+        "else" | "ignore" | "widgetmanager" | "categories" | "toplevelcategories" | "subcategories" | "subcatsrecurse"
         | "entrycategories" | "pages" | "folders" | "toplevelfolders" | "tags" | "entrytags" | "assets" | "entryassets" | "pings"
         | "pingsentry" | "commentreplies" | "authors" | "entryauthorlinkif" | "blogs" | "otherblog" | "multiblog" => {}
         "setvarblock" => {
             if let Some(n) = attr(a, "name").or(attr(a, "var")) {
                 let v = render_str(d, body, ctx);
                 ctx.vars.borrow_mut().insert(n.to_string(), v);
+            }
+        }
+        "comments" if cur_entry(ctx).is_none() => {
+            // fuera de una entrada: los últimos comentarios de todo el blog (widget "Recent Comments")
+            let n: usize = attr(a, "lastn").and_then(|x| x.parse().ok()).unwrap_or(10);
+            let list: Vec<(usize, usize)> = d.recent_comments.iter().copied().take(n).collect();
+            if list.is_empty() {
+                render(d, else_body, ctx, out);
+            }
+            let total = list.len();
+            for (pos, ij) in list.into_iter().enumerate() {
+                let mut c = ctx.clone();
+                c.comment = Some(ij);
+                c.cpos = (pos, total);
+                render(d, body, &c, out);
+            }
+        }
+        "commententry" => {
+            if let Some((i, _)) = ctx.comment {
+                let mut c = ctx.clone();
+                c.entry = Some(i);
+                render(d, body, &c, out);
             }
         }
         "comments" => {
