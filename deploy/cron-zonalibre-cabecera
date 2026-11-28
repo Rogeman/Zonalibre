@@ -1,0 +1,2 @@
+# Cambia la cabecera aleatoria de www.zonalibre.org (antes era PHP)
+*/5 * * * * root /usr/local/sbin/zonalibre-cabecera
