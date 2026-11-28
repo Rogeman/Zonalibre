@@ -237,8 +237,8 @@ struct MtEntry {
     text: Option<Vec<u8>>,
     text_more: Option<Vec<u8>>,
     basename: Option<Vec<u8>>,
-    entry_authored_on: Option<NaiveDateTime>,
-    entry_modified_on: Option<NaiveDateTime>,
+    entry_authored_on: Option<String>,
+    entry_modified_on: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -250,7 +250,7 @@ struct MtComment {
     url: Option<Vec<u8>>,
     text: Option<Vec<u8>>,
     comment_ip: Option<String>,
-    comment_created_on: Option<NaiveDateTime>,
+    comment_created_on: Option<String>,
     comment_visible: Option<i8>,
     comment_junk_status: Option<i16>,
 }
@@ -266,8 +266,24 @@ pub struct Stats {
     pub comments: usize,
 }
 
-fn shift(d: Option<NaiveDateTime>, offset_h: f32) -> Option<NaiveDateTime> {
-    d.map(|d| d - chrono::Duration::minutes((offset_h * 60.0) as i64))
+/// Fechas de MT como texto: tolera "0000-00-00", días o meses a 0 y horas imposibles.
+pub fn parse_mt_date(s: &str) -> Option<NaiveDateTime> {
+    let s = s.trim();
+    let (date, time) = s.split_once(' ').unwrap_or((s, "00:00:00"));
+    let mut d = date.split('-').map(|x| x.parse::<u32>().unwrap_or(0));
+    let (y, m, day) = (d.next()?, d.next().unwrap_or(1), d.next().unwrap_or(1));
+    if y < 1990 || y > 2100 {
+        return None;
+    }
+    let mut t = time.split(':').map(|x| x.parse::<u32>().unwrap_or(0));
+    let (h, mi, se) = (t.next().unwrap_or(0), t.next().unwrap_or(0), t.next().unwrap_or(0));
+    let m = m.clamp(1, 12);
+    let date = (1..=day.clamp(1, 31)).rev().find_map(|dd| chrono::NaiveDate::from_ymd_opt(y as i32, m, dd))?;
+    date.and_hms_opt(h.min(23), mi.min(59), se.min(59))
+}
+
+fn shift(d: &Option<String>, offset_h: f32) -> Option<NaiveDateTime> {
+    d.as_deref().and_then(parse_mt_date).map(|d| d - chrono::Duration::minutes((offset_h * 60.0) as i64))
 }
 
 // ------------------------------------------------------------ importación
@@ -497,7 +513,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
             "SELECT entry_id, entry_status, entry_author_id, entry_allow_comments, entry_convert_breaks,
                     CAST(entry_title AS BINARY) AS title, CAST(entry_text AS BINARY) AS text,
                     CAST(entry_text_more AS BINARY) AS text_more, CAST(entry_basename AS BINARY) AS basename,
-                    CASE WHEN YEAR(entry_authored_on) = 0 THEN NULL ELSE entry_authored_on END AS entry_authored_on, CASE WHEN YEAR(entry_modified_on) = 0 THEN NULL ELSE entry_modified_on END AS entry_modified_on
+                    CAST(entry_authored_on AS CHAR) AS entry_authored_on, CAST(entry_modified_on AS CHAR) AS entry_modified_on
              FROM mt_entry WHERE entry_blog_id = ? ORDER BY entry_id",
         )
         .bind(b.blog_id)
@@ -555,8 +571,8 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
             if title.is_empty() {
                 title = "(sin título)".into();
             }
-            let authored = shift(e.entry_authored_on, offset);
-            let modified = shift(e.entry_modified_on, offset).or(authored).unwrap_or_else(db::now);
+            let authored = shift(&e.entry_authored_on, offset);
+            let modified = shift(&e.entry_modified_on, offset).or(authored).unwrap_or_else(db::now);
             if published && legacy.is_some() {
                 st.posts_with_legacy_url += 1;
             }
@@ -608,7 +624,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
         let comments: Vec<MtComment> = sqlx::query_as(
             "SELECT comment_id, comment_entry_id, CAST(comment_author AS BINARY) AS author, CAST(comment_email AS BINARY) AS email,
                     CAST(comment_url AS BINARY) AS url, CAST(comment_text AS BINARY) AS text, comment_ip,
-                    CASE WHEN YEAR(comment_created_on) = 0 THEN NULL ELSE comment_created_on END AS comment_created_on, comment_visible, comment_junk_status
+                    CAST(comment_created_on AS CHAR) AS comment_created_on, comment_visible, comment_junk_status
              FROM mt_comment WHERE comment_blog_id = ? ORDER BY comment_id",
         )
         .bind(b.blog_id)
@@ -645,7 +661,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
                     body.chars().take(60_000).collect::<String>(),
                     status,
                     c.comment_ip.clone().unwrap_or_default().chars().take(45).collect::<String>(),
-                    shift(c.comment_created_on, offset).unwrap_or_else(db::now),
+                    shift(&c.comment_created_on, offset).unwrap_or_else(db::now),
                 ))
             })
             .collect();
@@ -719,6 +735,17 @@ mod tests {
             https_zonalibre(r#"<img src="http://lagranota.zonalibre.org/a.jpg"> <a href="http://otro.com/">"#),
             r#"<img src="https://lagranota.zonalibre.org/a.jpg"> <a href="http://otro.com/">"#
         );
+    }
+
+    #[test]
+    fn fechas_raras() {
+        let f = |s| parse_mt_date(s).map(|d| d.to_string());
+        assert_eq!(f("2009-04-07 10:20:30").as_deref(), Some("2009-04-07 10:20:30"));
+        assert_eq!(f("2003-07-00 00:00:00").as_deref(), Some("2003-07-01 00:00:00"));
+        assert_eq!(f("2003-00-00 12:00:00").as_deref(), Some("2003-01-01 12:00:00"));
+        assert_eq!(f("2005-02-31 00:00:00").as_deref(), Some("2005-02-28 00:00:00"));
+        assert_eq!(f("0000-00-00 00:00:00"), None);
+        assert_eq!(f("basura"), None);
     }
 
     #[test]
