@@ -26,7 +26,7 @@ pub struct Flash {
     ok: String,
 }
 
-async fn my_blogs(st: &AppState, uid: i64) -> Result<Vec<BlogWithRole>, AppError> {
+pub(super) async fn my_blogs(st: &AppState, uid: i64) -> Result<Vec<BlogWithRole>, AppError> {
     Ok(sqlx::query_as::<_, BlogWithRole>(
         "SELECT b.id, b.name, b.title, m.role FROM blogs b JOIN blog_members m ON m.blog_id = b.id
          WHERE m.user_id = ? ORDER BY b.title",
@@ -93,17 +93,31 @@ pub async fn home(State(st): State<AppState>, MaybeAuth(s): MaybeAuth, Query(f):
     page("home.html", context! { ok => f.ok, ..base(&st, &s).await? })
 }
 
-pub async fn login_form(MaybeAuth(s): MaybeAuth) -> R {
+#[derive(Deserialize, Default)]
+pub struct SiguienteQ {
+    #[serde(default)]
+    siguiente: String,
+}
+
+/// Solo rutas del propio panel (p. ej. volver a /oauth/autorizar tras entrar)
+fn siguiente_seguro(s: &str) -> &str {
+    if s.starts_with('/') && !s.starts_with("//") && !s.contains('\\') && !s.contains("://") { s } else { "/" }
+}
+
+pub async fn login_form(MaybeAuth(s): MaybeAuth, Query(q): Query<SiguienteQ>) -> R {
+    let sig = siguiente_seguro(&q.siguiente).to_string();
     if s.is_some() {
-        return Ok(Redirect::to("/").into_response());
+        return Ok(Redirect::to(&sig).into_response());
     }
-    page("login.html", context! {})
+    page("login.html", context! { siguiente => sig })
 }
 
 #[derive(Deserialize)]
 pub struct LoginForm {
     usuario: String,
     password: String,
+    #[serde(default)]
+    siguiente: String,
 }
 
 pub async fn login(
@@ -136,12 +150,12 @@ pub async fn login(
     };
     if !ok {
         crate::actividad::registrar_ip(&st.db, "login_fallido", None, None, &f.usuario, Some(&ip.to_string())).await;
-        return page("login.html", context! { error => "Usuario o contraseña incorrectos.", usuario => f.usuario });
+        return page("login.html", context! { error => "Usuario o contraseña incorrectos.", usuario => f.usuario, siguiente => siguiente_seguro(&f.siguiente) });
     }
     let user = user.unwrap();
     crate::actividad::registrar_ip(&st.db, "login", Some(user.id), None, "", Some(&ip.to_string())).await;
     let token = auth::create_session(&st.db, user.id).await?;
-    Ok((jar.add(session_cookie(&st, token)), Redirect::to("/")).into_response())
+    Ok((jar.add(session_cookie(&st, token)), Redirect::to(siguiente_seguro(&f.siguiente))).into_response())
 }
 
 #[derive(Deserialize)]

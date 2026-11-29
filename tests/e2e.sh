@@ -195,4 +195,41 @@ TID=$(curl -s $R -b $J1 $P/b/prueba/agentes | grep -o 'agentes/[0-9]*/revocar' |
 code -b $J1 -X POST $P/b/prueba/agentes/$TID/revocar -d csrf=$T >/dev/null
 PING='{"jsonrpc":"2.0","id":1,"method":"ping"}'
 ok "token revocado -> 401" '[ "$(mcpcode $TOK "$PING")" = 401 ] && [ "$(mcpcode $TOKA "$PING")" = 200 ]'
+# 13. OAuth: conectar un agente sin copiar tokens (como claude.ai)
+ok "OAuth: metadatos del recurso" 'curl -s $R $P/.well-known/oauth-protected-resource | grep -q "\"authorization_servers\""'
+ok "OAuth: 401 de /mcp apunta a los metadatos" 'curl -s $R -D - -o /dev/null -X POST $P/mcp | grep -qi "resource_metadata=\"$P/.well-known/oauth-protected-resource\""'
+ok "OAuth: metadatos del servidor con PKCE S256" 'curl -s $R $P/.well-known/oauth-authorization-server | grep -q "\"S256\""'
+REG=$(curl -s $R -X POST $P/oauth/registro -H "Content-Type: application/json" -d '{"client_name":"Cliente e2e","redirect_uris":["https://cliente.example/cb"]}')
+CID=$(echo "$REG" | grep -o '"client_id":"zlc_[a-f0-9]*"' | cut -d'"' -f4)
+ok "OAuth: registro dinámico" '[ -n "$CID" ]'
+ok "OAuth: registro con destino http ajeno -> 400" '[ "$(code -X POST $P/oauth/registro -H "Content-Type: application/json" -d "{\"redirect_uris\":[\"http://evil.example/cb\"]}")" = 400 ]'
+VER=$(python3 -c "import secrets;print(secrets.token_urlsafe(48))")
+CH=$(python3 -c "import hashlib,base64,sys;print(base64.urlsafe_b64encode(hashlib.sha256(sys.argv[1].encode()).digest()).rstrip(b'=').decode())" "$VER")
+AQ="response_type=code&client_id=$CID&redirect_uri=https%3A%2F%2Fcliente.example%2Fcb&code_challenge=$CH&code_challenge_method=S256&state=xyz&scope=entradas&resource=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$P/mcp")"
+ok "OAuth: sin sesión manda a entrar y vuelve" 'curl -s $R -o /dev/null -w "%{redirect_url}" "$P/oauth/autorizar?$AQ" | grep -q "/entrar?siguiente=%2Foauth%2Fautorizar"'
+ok "OAuth: destino no registrado -> 400 sin redirigir" '[ "$(code "$P/oauth/autorizar?response_type=code&client_id=$CID&redirect_uri=https%3A%2F%2Fevil.example%2Fcb&code_challenge=$CH&code_challenge_method=S256")" = 400 ]'
+pg=$(curl -s $R -b $J1 -D $S/h.txt "$P/oauth/autorizar?$AQ")
+ok "OAuth: pantalla de autorización" 'echo "$pg" | grep -q "Conectar «Cliente e2e»" && grep -qi "form-action .self. https://cliente.example" $S/h.txt'
+T=$(csrf $J1)
+form="csrf=$T&client_id=$CID&redirect_uri=https%3A%2F%2Fcliente.example%2Fcb&code_challenge=$CH&state=xyz&scope=entradas&resource=&blog=prueba&p_entradas=on"
+ok "OAuth: cancelar vuelve con access_denied" 'curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/oauth/autorizar -d "$form&accion=cancelar" | grep -q "error=access_denied&state=xyz"'
+loc=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/oauth/autorizar -d "$form&accion=autorizar")
+CODE=$(echo "$loc" | grep -o 'code=[a-f0-9]*' | cut -d= -f2)
+ok "OAuth: autorizar vuelve con código y state" 'echo "$loc" | grep -q "^https://cliente.example/cb?code=" && echo "$loc" | grep -q "state=xyz"'
+tok(){ curl -s $R -X POST $P/oauth/token "$@"; }
+ok "OAuth: verifier falso -> invalid_grant" 'BAD=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/oauth/autorizar -d "$form&accion=autorizar" | grep -o "code=[a-f0-9]*" | cut -d= -f2); tok -d grant_type=authorization_code -d code=$BAD -d client_id=$CID -d redirect_uri=https://cliente.example/cb -d code_verifier=${VER}x | grep -q invalid_grant'
+TR=$(tok -d grant_type=authorization_code -d code=$CODE -d client_id=$CID -d redirect_uri=https://cliente.example/cb -d code_verifier=$VER)
+AT=$(echo "$TR" | grep -o '"access_token":"[^"]*"' | cut -d'"' -f4); RT=$(echo "$TR" | grep -o '"refresh_token":"[^"]*"' | cut -d'"' -f4)
+ok "OAuth: código -> tokens" '[ -n "$AT" ] && [ -n "$RT" ] && echo "$TR" | grep -q "\"expires_in\":3600"'
+ok "OAuth: el código solo vale una vez" 'tok -d grant_type=authorization_code -d code=$CODE -d client_id=$CID -d redirect_uri=https://cliente.example/cb -d code_verifier=$VER | grep -q invalid_grant'
+LIST='{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+ok "OAuth: el token sirve en /mcp con sus permisos" 'l=$(mcp $AT "$LIST"); echo "$l" | grep -q crear_entrada && ! echo "$l" | grep -q moderar_comentario'
+TR2=$(tok -d grant_type=refresh_token -d refresh_token=$RT -d client_id=$CID)
+AT2=$(echo "$TR2" | grep -o '"access_token":"[^"]*"' | cut -d'"' -f4)
+ok "OAuth: renovar da tokens nuevos" '[ -n "$AT2" ] && [ "$(mcpcode $AT2 "$PING")" = 200 ] && [ "$(mcpcode $AT "$PING")" = 401 ]'
+ok "OAuth: el token de renovación viejo ya no vale" 'tok -d grant_type=refresh_token -d refresh_token=$RT -d client_id=$CID | grep -q invalid_grant'
+ok "OAuth: la conexión aparece en Agentes de IA" 'curl -s $R -b $J1 $P/b/prueba/agentes | grep -q "Cliente e2e (conectado)"'
+OTID=$(curl -s $R -b $J1 $P/b/prueba/agentes | grep -o 'agentes/[0-9]*/revocar' | head -1 | cut -d/ -f2)
+code -b $J1 -X POST $P/b/prueba/agentes/$OTID/revocar -d csrf=$T >/dev/null
+ok "OAuth: desconectar corta el acceso y la renovación" '[ "$(mcpcode $AT2 "$PING")" = 401 ]'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

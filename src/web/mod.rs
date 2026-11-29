@@ -5,6 +5,7 @@ mod agentes;
 mod comments;
 mod images;
 mod mcp;
+mod oauth;
 mod monitor;
 mod panel;
 mod plantillas;
@@ -59,6 +60,14 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/agentes", get(agentes::lista).post(agentes::crear))
         .route("/b/{blog}/agentes/{id}/revocar", post(agentes::revocar))
         // servidor MCP para los agentes de IA (las imágenes llegan en base64: hasta ~14 MB)
+        // OAuth 2.1 para conectar agentes sin copiar tokens (claude.ai, ChatGPT...)
+        .route("/.well-known/oauth-protected-resource", get(oauth::recurso_protegido).options(oauth::preflight))
+        .route("/.well-known/oauth-protected-resource/mcp", get(oauth::recurso_protegido).options(oauth::preflight))
+        .route("/.well-known/oauth-authorization-server", get(oauth::servidor).options(oauth::preflight))
+        .route("/.well-known/openid-configuration", get(oauth::servidor).options(oauth::preflight))
+        .route("/oauth/registro", post(oauth::registro).options(oauth::preflight))
+        .route("/oauth/autorizar", get(oauth::autorizar).post(oauth::decidir))
+        .route("/oauth/token", post(oauth::token).options(oauth::preflight))
         .route("/mcp", get(mcp::get_mcp).post(mcp::mcp).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/b/{blog}/comentarios", get(panel::comments_list))
         .route("/b/{blog}/comentarios/{id}/{accion}", post(panel::moderate_comment))
@@ -110,7 +119,10 @@ async fn host_router(State(st): State<AppState>, req: Request, next: axum::middl
             "default-src 'self'; img-src 'self' https: data: {}://*.{}; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
             st.cfg.scheme, st.cfg.base_domain
         );
-        h.insert("content-security-policy", csp.parse().unwrap());
+        // la pantalla de autorización OAuth pone la suya (form-action con el destino del cliente)
+        if !h.contains_key("content-security-policy") {
+            h.insert("content-security-policy", csp.parse().unwrap());
+        }
         return res;
     }
     let suffix = format!(".{}", st.cfg.base_domain);
@@ -179,7 +191,7 @@ pub fn panel_env() -> &'static Environment<'static> {
             "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html",
-            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html"
+            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html"
         );
         e
     })

@@ -38,6 +38,7 @@
 <div class="carta">
   <h2 style="margin-top:0">Agentes de IA</h2>
   <p>Con un token, tu agente de IA (Claude, Cursor, ChatGPT…) puede trabajar con <b>{{ blog.title }}</b> por ti: escribir y publicar entradas, moderar comentarios, cambiar el aspecto… según los permisos que le des. Se conecta al servidor MCP de zonalibre: <code>{{ mcp_url }}</code></p>
+  <p><b>Con claude.ai, ChatGPT y otros que tienen «Conectar»</b>: añade un conector personalizado con la dirección <code>{{ mcp_url }}</code> y pulsa «Conectar»: te pedirá entrar en zonalibre y elegir el blog y los permisos. No hace falta crear token.</p>
   <p class="ayuda">Los agentes no pueden borrar el blog, ni entradas, ni tocar tu cuenta. Todo lo que hacen queda apuntado abajo. Si pierdes el control de un token, revócalo.</p>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <form method="post" action="/b/{{ blog.name }}/agentes">
@@ -50,18 +51,19 @@
     {% endfor %}
     {% if role != "owner" %}<p class="ayuda">Como autor, tu agente solo puede trabajar con tus entradas.</p>{% endif %}
     <div class="acciones"><button>Crear token</button></div>
+    <p class="ayuda">Los tokens son para agentes que se configuran a mano (Claude Code, Cursor…).</p>
   </form>
 </div>
 
 {% if tokens %}
 <div class="carta">
-  <h2 style="margin-top:0">Tus tokens para este blog</h2>
+  <h2 style="margin-top:0">Agentes conectados a este blog</h2>
   <table class="lista">
     {% for t in tokens %}
     <tr>
       <td><b>{{ t.name }}</b><br><span class="ayuda"><code>{{ t.prefix }}…</code> · {{ t.scopes|replace(",", ", ") }}</span></td>
       <td class="ayuda">Creado {{ t.created_at[:10] }}<br>{% if t.last_used_at %}Usado {{ t.last_used_at[:16]|replace("T", " ") }}{% else %}Sin usar{% endif %}</td>
-      <td><form method="post" action="/b/{{ blog.name }}/agentes/{{ t.id }}/revocar"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Revocar</button></form></td>
+      <td><form method="post" action="/b/{{ blog.name }}/agentes/{{ t.id }}/revocar"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Desconectar</button></form></td>
     </tr>
     {% endfor %}
   </table>

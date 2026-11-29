@@ -53,7 +53,8 @@ fn fallo<T>(m: impl Into<String>) -> Result<T, Fallo> {
 
 fn no_autorizado(st: &AppState, msg: &str) -> Response {
     let mut r = (StatusCode::UNAUTHORIZED, axum::Json(json!({ "error": msg }))).into_response();
-    let v = format!("Bearer realm=\"zonalibre\", error=\"invalid_token\", error_description=\"{msg}\", resource=\"{}/mcp\"", st.cfg.panel_url);
+    // resource_metadata: así los clientes encuentran solos el OAuth (RFC 9728)
+    let v = format!("Bearer realm=\"zonalibre\", error=\"invalid_token\", error_description=\"{msg}\", resource_metadata=\"{}\"", super::oauth::metadatos_url(st));
     if let Ok(v) = v.parse() {
         r.headers_mut().insert(header::WWW_AUTHENTICATE, v);
     }
@@ -71,8 +72,9 @@ async fn autenticar(st: &AppState, headers: &HeaderMap) -> Result<Option<Agente>
         return Ok(None);
     };
     let fila: Option<(i64, i64, i64, String, String)> =
-        sqlx::query_as("SELECT id, user_id, blog_id, name, scopes FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL")
+        sqlx::query_as("SELECT id, user_id, blog_id, name, scopes FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)")
             .bind(crate::auth::sha(tok))
+            .bind(db::now())
             .fetch_optional(&st.db)
             .await?;
     let Some((token_id, user_id, blog_id, nombre, scopes)) = fila else { return Ok(None) };
@@ -102,7 +104,7 @@ pub async fn mcp(State(st): State<AppState>, headers: HeaderMap, body: axum::bod
     }
     let agente = match autenticar(&st, &headers).await {
         Ok(Some(a)) => a,
-        Ok(None) => return no_autorizado(&st, "Falta el token o no es válido. Créalo en el panel: Agentes de IA."),
+        Ok(None) => return no_autorizado(&st, "Falta el token, ha caducado o no es válido. Conéctate con OAuth o crea un token en el panel: Agentes de IA."),
         Err(e) => {
             tracing::error!("mcp: {e:#}");
             return (StatusCode::INTERNAL_SERVER_ERROR, "Error interno").into_response();
