@@ -96,15 +96,31 @@ fn apartar_videos(html: &str) -> (String, Vec<String>) {
 
 pub fn sanitize_html(html: &str) -> String {
     let (html, videos) = apartar_videos(html);
-    let limpio = sanitize_html_sin_videos(&html);
-    if videos.is_empty() {
-        return limpio;
-    }
-    let mut s = limpio;
+    let mut s = ajustar_al_ancho(&sanitize_html_sin_videos(&html));
     for (i, v) in videos.iter().enumerate() {
         s = s.replace(&format!("\u{E000}zlvideo{i}\u{E001}"), v);
     }
     s
+}
+
+/// Imágenes y vídeos de las entradas: nunca más anchos que su columna y sin deformarse, aunque
+/// traigan width/height fijos (WordPress pone el tamaño real, p. ej. 3024x4032).
+fn ajustar_al_ancho(html: &str) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)<(img|video)\b[^>]*>").unwrap());
+    const AJUSTE: &str = "max-width:100%;height:auto";
+    re.replace_all(html, |c: &regex::Captures| {
+        let t = &c[0];
+        if t.contains(AJUSTE) {
+            t.to_string()
+        } else if let Some(i) = t.find(" style=\"") {
+            format!("{}{AJUSTE};{}", &t[..i + 8], &t[i + 8..])
+        } else {
+            format!("<{} style=\"{AJUSTE}\"{}", &c[1], &t[1 + c[1].len()..])
+        }
+    })
+    .into_owned()
 }
 
 fn sanitize_html_sin_videos(html: &str) -> String {
@@ -434,7 +450,7 @@ mod tests_video {
     #[test]
     fn video_sin_scripts() {
         let h = super::sanitize_html(r#"<video controls src="https://x.org/a.mp4" onplay="mal()" autoplay></video><video src="javascript:alert(1)"></video>"#);
-        assert!(h.contains(r#"<video controls="" src="https://x.org/a.mp4">"#) || h.contains(r#"<video src="https://x.org/a.mp4" controls="">"#), "{h}");
+        assert!(h.contains(r#"controls="" src="https://x.org/a.mp4""#) || h.contains(r#"src="https://x.org/a.mp4" controls="""#), "{h}");
         assert!(!h.contains("onplay") && !h.contains("autoplay") && !h.contains("javascript"));
     }
 }
@@ -455,5 +471,15 @@ mod tests_incrustados {
         // la marca interna no se puede falsificar desde el texto
         let h = sanitize_html("\u{E000}zlvideo0\u{E001}<b>x</b>");
         assert!(!h.contains("<iframe"));
+    }
+}
+
+#[cfg(test)]
+mod tests_ajuste {
+    #[test]
+    fn imagenes_y_videos_al_ancho() {
+        let h = super::sanitize_html(r#"<img src="https://x.org/a.jpg" width="3024" height="4032"><img src="https://x.org/b.jpg" style="border:1px solid red"><video controls src="https://x.org/v.mp4" width="1280" height="720"></video>"#);
+        assert_eq!(h.matches("max-width:100%;height:auto").count(), 3, "{h}");
+        assert!(h.contains(r#"style="max-width:100%;height:auto;border:1px solid red""#), "{h}");
     }
 }
