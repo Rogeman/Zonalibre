@@ -3,6 +3,11 @@
 //! Se lee solo lo nuevo desde la última vez (posición e inodo guardados), también tras la
 //! rotación diaria del log. Se ejecuta cada pocos minutos con `zonalibre ingest-log`.
 //! De cada visitante se guarda la huella de su IP y su localización (ver geo.rs), nunca la IP.
+//!
+//! Una página vista cuenta cuando el navegador pide la «baliza»: una imagen invisible de 1 píxel
+//! (/zl-visita.gif?p=<ruta de la página>) que el generador pone en cada página. Los rastreadores
+//! que solo bajan el HTML (muchos se hacen pasar por un Chrome) no la piden, así que no cuentan.
+//! Los blogs no admiten JavaScript, por eso es una imagen.
 
 use crate::db::Db;
 use anyhow::Result;
@@ -13,6 +18,68 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+/// Ruta de la baliza de visitas
+pub const BALIZA: &str = "/zl-visita.gif";
+/// GIF transparente de 1x1
+pub const BALIZA_GIF: &[u8] = &[
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x21, 0xf9, 0x04, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
+];
+
+fn codificar(ruta: &str) -> String {
+    let mut o = String::new();
+    for b in ruta.bytes() {
+        if b.is_ascii_alphanumeric() || b"/._-~".contains(&b) {
+            o.push(b as char);
+        } else {
+            o.push_str(&format!("%{b:02X}"));
+        }
+    }
+    o
+}
+
+fn decodificar(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut o = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                o.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        o.push(if b[i] == b'+' { b' ' } else { b[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&o).into_owned()
+}
+
+/// Pone la baliza de visitas al final del <body> de una página (si no la tiene ya)
+pub fn con_baliza(html: &str, ruta: &str) -> String {
+    if html.contains(BALIZA) {
+        return html.to_string();
+    }
+    let Some(p) = html.to_ascii_lowercase().rfind("</body") else { return html.to_string() };
+    format!(
+        "{}<img src=\"{BALIZA}?p={}\" alt=\"\" width=\"1\" height=\"1\" style=\"position:absolute;left:-9999px;width:1px;height:1px;border:0\">{}",
+        &html[..p],
+        codificar(ruta),
+        &html[p..]
+    )
+}
+
+/// Ruta de la página de una petición a la baliza (parámetro p)
+fn ruta_de_baliza(query: &str) -> Option<String> {
+    let v = query.split('&').find_map(|kv| kv.strip_prefix("p="))?;
+    let r = decodificar(v);
+    if !r.starts_with('/') || r.len() > 255 {
+        return None;
+    }
+    Some(r)
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Linea {
     pub blog: String,
@@ -20,6 +87,7 @@ pub struct Linea {
     pub cuando: NaiveDateTime,
     pub metodo: String,
     pub ruta: String,
+    pub query: String,
     pub estado: u16,
     pub referer: String,
     pub ua: String,
@@ -64,13 +132,18 @@ pub fn parse_linea(l: &str) -> Option<Linea> {
     let cuando = DateTime::parse_from_str(&c[3], "%d/%b/%Y:%H:%M:%S %z").ok()?.naive_utc();
     let mut req = c[4].split(' ');
     let metodo = req.next().unwrap_or("").to_string();
-    let ruta = req.next().unwrap_or("").split('?').next().unwrap_or("").to_string();
+    let completa = req.next().unwrap_or("");
+    let (ruta, query) = match completa.split_once('?') {
+        Some((r, q)) => (r.to_string(), q.to_string()),
+        None => (completa.to_string(), String::new()),
+    };
     Some(Linea {
         blog,
         ip: c[2].chars().take(45).collect(),
         cuando,
         metodo,
         ruta,
+        query,
         estado: c[5].parse().ok()?,
         referer: c[6].to_string(),
         ua: c[7].to_string(),
@@ -106,7 +179,9 @@ struct Totales {
     horas: HashMap<(NaiveDateTime, String), (i64, i64)>,
     dias: HashMap<(NaiveDate, String), i64>,
     paginas: HashMap<(NaiveDate, String, String), i64>,
-    refs: HashMap<(NaiveDate, String), i64>,
+    /// (día, IP, blog) -> webs de fuera desde las que llegó a una página; solo cuentan si
+    /// esa IP pidió alguna baliza (es decir, si era una persona con navegador)
+    refs: HashMap<(NaiveDate, String, String), Vec<String>>,
     /// (día, IP, blog) -> (páginas, robots, navegador). La IP solo vive en memoria: se guarda su huella.
     ips: HashMap<(NaiveDate, String, String), (i64, i64, String)>,
 }
@@ -119,7 +194,6 @@ impl Totales {
         let hora = l.cuando.with_minute(0).and_then(|h| h.with_second(0)).unwrap_or(l.cuando);
         let dia = l.cuando.date();
         let bot = es_bot(&l.ua);
-        let pagina = l.estado == 200 && es_pagina(&l.ruta);
         let h = self.horas.entry((hora, l.blog.clone())).or_default();
         let ip = self.ips.entry((dia, l.ip.clone(), l.blog.clone())).or_default();
         ip.2 = l.ua.chars().take(255).collect();
@@ -128,16 +202,23 @@ impl Totales {
             ip.1 += 1;
             return;
         }
-        if !pagina {
+        // una página vista = una petición a la baliza (lleva la ruta de la página)
+        if l.ruta == BALIZA {
+            if !matches!(l.estado, 200 | 304) {
+                return;
+            }
+            let Some(ruta) = ruta_de_baliza(&l.query) else { return };
+            h.0 += 1;
+            ip.0 += 1;
+            *self.dias.entry((dia, l.blog.clone())).or_default() += 1;
+            *self.paginas.entry((dia, l.blog.clone(), ruta)).or_default() += 1;
             return;
         }
-        h.0 += 1;
-        ip.0 += 1;
-        *self.dias.entry((dia, l.blog.clone())).or_default() += 1;
-        let ruta: String = l.ruta.chars().take(255).collect();
-        *self.paginas.entry((dia, l.blog.clone(), ruta)).or_default() += 1;
-        if let Some(r) = host_referer(&l.referer) {
-            *self.refs.entry((dia, r)).or_default() += 1;
+        // la página en sí: solo para saber de dónde viene
+        if l.estado == 200 && es_pagina(&l.ruta) {
+            if let Some(r) = host_referer(&l.referer) {
+                self.refs.entry((dia, l.ip.clone(), l.blog.clone())).or_default().push(r);
+            }
         }
     }
 
@@ -155,9 +236,19 @@ impl Totales {
             sqlx::query("INSERT INTO visit_pages (day, blog, path, views) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE views = views + VALUES(views)")
                 .bind(dia).bind(blog).bind(ruta).bind(v).execute(&mut *tx).await?;
         }
-        for ((dia, host), v) in &self.refs {
+        let mut refs: HashMap<(NaiveDate, String, String), i64> = HashMap::new();
+        for ((dia, ip, blog), hosts) in &self.refs {
+            if self.ips.get(&(*dia, ip.clone(), blog.clone())).is_some_and(|i| i.0 > 0) {
+                for h in hosts {
+                    *refs.entry((*dia, blog.clone(), h.clone())).or_default() += 1;
+                }
+            }
+        }
+        for ((dia, blog, host), v) in &refs {
             sqlx::query("INSERT INTO visit_refs (day, host, views) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE views = views + VALUES(views)")
                 .bind(dia).bind(host).bind(v).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO visit_blog_refs (day, blog, host, views) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE views = views + VALUES(views)")
+                .bind(dia).bind(blog).bind(host).bind(v).execute(&mut *tx).await?;
         }
         let mut huellas: HashMap<&str, crate::geo::Huella> = HashMap::new();
         for ((dia, ip, blog), (v, b, ua)) in &self.ips {
@@ -257,6 +348,28 @@ mod tests {
         assert!(es_bot("Mozilla/5.0 (compatible; Googlebot/2.1)"));
         assert!(es_bot("-"));
         assert!(!es_bot("Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"));
+    }
+
+    #[test]
+    fn baliza() {
+        let h = con_baliza("<html><body><p>hola</p></BODY></html>", "/2026/11/señal.html");
+        assert!(h.contains(r#"<img src="/zl-visita.gif?p=/2026/11/se%C3%B1al.html""#) && h.ends_with("</BODY></html>"));
+        assert_eq!(con_baliza(&h, "/otra"), h);
+        assert_eq!(con_baliza("sin cuerpo", "/"), "sin cuerpo");
+        let l = parse_linea(r#"roge.zonalibre.org 83.1.2.3 [28/Nov/2026:19:02:01 +0100] "GET /zl-visita.gif?p=/2026/11/se%C3%B1al.html HTTP/1.1" 200 43 "https://roge.zonalibre.org/2026/11/x.html" "Mozilla/5.0 (Macintosh)""#).unwrap();
+        assert_eq!(l.ruta, BALIZA);
+        assert_eq!(ruta_de_baliza(&l.query).as_deref(), Some("/2026/11/señal.html"));
+        assert_eq!(ruta_de_baliza("p=http://evil"), None);
+        // solo cuenta la baliza; la página da el «de dónde viene» si hubo baliza
+        let mut t = Totales::default();
+        let pag = parse_linea(r#"roge.zonalibre.org 83.1.2.3 [28/Nov/2026:19:02:00 +0100] "GET /2026/11/x.html HTTP/1.1" 200 900 "https://www.google.com/" "Mozilla/5.0 (Macintosh)""#).unwrap();
+        let falso = parse_linea(r#"roge.zonalibre.org 9.9.9.9 [28/Nov/2026:19:02:00 +0100] "GET /2026/11/x.html HTTP/1.1" 200 900 "https://spam.example/" "Mozilla/5.0 (Windows NT 10.0) Chrome/157""#).unwrap();
+        t.sumar(&pag);
+        t.sumar(&falso);
+        t.sumar(&l);
+        assert_eq!(t.dias.values().sum::<i64>(), 1);
+        assert_eq!(t.paginas.keys().next().map(|k| k.2.as_str()), Some("/2026/11/señal.html"));
+        assert_eq!(t.ips.values().filter(|v| v.0 > 0).count(), 1);
     }
 
     #[test]

@@ -109,7 +109,14 @@ fn write(root: &Path, url_path: &str, content: &str) -> Result<()> {
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d)?;
     }
-    std::fs::write(&f, content).with_context(|| format!("escribiendo {}", f.display()))
+    // las páginas llevan la baliza de visitas (ver visitas.rs); la 404 y las redirecciones no
+    let pagina = (url_path.ends_with('/') || url_path.ends_with(".html") || url_path.ends_with(".htm")) && url_path != "/404.html";
+    let content = if pagina && !content.contains("http-equiv=\"refresh\"") {
+        std::borrow::Cow::Owned(crate::visitas::con_baliza(content, url_path))
+    } else {
+        std::borrow::Cow::Borrowed(content)
+    };
+    std::fs::write(&f, content.as_bytes()).with_context(|| format!("escribiendo {}", f.display()))
 }
 
 #[derive(Serialize)]
@@ -381,6 +388,9 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
             std::fs::write(f, "")?;
         }
     }
+
+    // la imagen de la baliza de visitas
+    std::fs::write(tmp.join(crate::visitas::BALIZA.trim_start_matches('/')), crate::visitas::BALIZA_GIF)?;
 
     // Blogs creados en el sistema nuevo: marca .nuevo para que Apache no sirva nunca páginas
     // de la copia antigua (aunque el nombre perteneciera antes a otro blog de Movable Type).

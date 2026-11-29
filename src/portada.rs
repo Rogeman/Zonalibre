@@ -111,8 +111,8 @@ pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
     // la portada de siempre es una tabla de 750 px: en el móvil, a una columna
     let html = crate::mt::adaptar_a_pantalla(&html);
     std::fs::create_dir_all(dir)?;
-    escribir(dir, "index.html", &html)?;
-    escribir(dir, "blogs.html", &listado(cfg, db).await?)?;
+    escribir(dir, "index.html", &crate::visitas::con_baliza(&html, "/"))?;
+    escribir(dir, "blogs.html", &crate::visitas::con_baliza(&listado(cfg, db).await?, "/blogs.html"))?;
     Ok(())
 }
 

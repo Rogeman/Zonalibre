@@ -18,7 +18,7 @@ pub struct MonitorQ {
 }
 
 #[derive(Serialize)]
-struct Barra {
+pub(super) struct Barra {
     x: f64,
     w: f64,
     h: f64,
@@ -32,7 +32,7 @@ struct Barra {
 }
 
 /// Barras de un gráfico SVG (alto 120) a partir de (etiqueta, valor, bots)
-fn barras(datos: &[(String, i64, i64, bool)], ancho: f64) -> Vec<Barra> {
+pub(super) fn barras(datos: &[(String, i64, i64, bool)], ancho: f64) -> Vec<Barra> {
     let max = datos.iter().map(|d| d.1.max(d.2)).max().unwrap_or(0).max(1) as f64;
     let n = datos.len().max(1) as f64;
     let w = ancho / n;

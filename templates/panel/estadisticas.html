@@ -1,0 +1,52 @@
+{% extends "layout.html" %}
+{% block title %}Estadísticas · {{ blog.title }}{% endblock %}
+{% block main %}
+<div class="cabecera-blog">
+  <h1>{{ blog.title }}</h1>
+  <a href="{{ blog_url }}/" target="_blank" rel="noopener">Ver el blog ↗</a>
+</div>
+<nav class="subnav">
+  <a href="/b/{{ blog.name }}">Entradas</a>
+  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
+  <a class="activo" href="/b/{{ blog.name }}/estadisticas">Estadísticas</a>
+  {% if role == "owner" %}
+  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
+  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
+  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
+  {% endif %}
+  <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
+</nav>
+
+<div class="cifras">
+  <div class="carta"><span class="ayuda">Hoy</span><b>{{ vistas_hoy }}</b><span class="ayuda">páginas vistas · {{ vis_hoy }} {% if vis_hoy == 1 %}visitante{% else %}visitantes{% endif %}</span></div>
+  <div class="carta"><span class="ayuda">Últimos 7 días</span><b>{{ vistas_7 }}</b><span class="ayuda">páginas vistas · {{ vis_7 }} {% if vis_7 == 1 %}visitante{% else %}visitantes{% endif %}</span></div>
+  <div class="carta"><span class="ayuda">Últimos 30 días</span><b>{{ vistas_30 }}</b><span class="ayuda">páginas vistas · {{ vis_30 }} {% if vis_30 == 1 %}visitante{% else %}visitantes{% endif %}</span></div>
+</div>
+
+<div class="carta">
+  <h2 style="margin-top:0">Visitas por día <span class="ayuda"><span class="leyenda-p"></span> páginas vistas · <span class="leyenda-b"></span> visitantes</span></h2>
+  <svg class="grafico" viewBox="0 0 960 135" preserveAspectRatio="none" role="img" aria-label="Visitas por día">
+    {% for b in dias %}
+      <rect class="g-vistas" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.etiqueta }}: {{ b.valor }} páginas vistas</title></rect>
+      <rect class="g-bots" x="{{ b.x + b.w / 4 }}" y="{{ b.yb }}" width="{{ b.w / 2 }}" height="{{ b.hb }}"><title>{{ b.etiqueta }}: {{ b.bots }} visitantes</title></rect>
+      {% if loop.first or loop.last or n_dias <= 10 or loop.index0 % 7 == 0 %}<text x="{{ b.x }}" y="132" class="g-texto">{{ b.etiqueta }}</text>{% endif %}
+    {% endfor %}
+  </svg>
+</div>
+
+<div class="tres">
+  <div class="carta" style="grid-column:span 2">
+    <h2 style="margin-top:0">Lo más leído <span class="ayuda">últimos 30 días</span></h2>
+    <table class="mini">{% for p in paginas %}<tr><td class="corta"><a href="{{ p[0] }}" target="_blank" rel="noopener">{{ p[1] }}</a></td><td class="n">{{ p[2] }}</td></tr>{% else %}<tr><td class="vacio">Todavía no hay visitas.</td></tr>{% endfor %}</table>
+  </div>
+  <div class="carta">
+    <h2 style="margin-top:0">De dónde llegan</h2>
+    <table class="mini">{% for r in refs %}<tr><td class="corta">{{ r[0] }}</td><td class="n">{{ r[1] }}</td></tr>{% else %}<tr><td class="vacio">Nadie todavía desde otras webs.</td></tr>{% endfor %}</table>
+    <h2>Países</h2>
+    <table class="mini">{% for p in paises %}<tr><td>{{ p[0] }}</td><td class="n">{{ p[1] }}</td></tr>{% else %}<tr><td class="vacio">Sin datos todavía.</td></tr>{% endfor %}</table>
+  </div>
+</div>
+
+<p class="ayuda">Contamos las páginas que abren personas con un navegador; los buscadores y demás robots no cuentan, y tampoco quien lee por el feed. Un visitante es una conexión distinta: no guardamos direcciones IP ni ponemos cookies. Datos desde el {{ desde }}{% if ultima %}, actualizados el {{ ultima }} UTC (cada pocos minutos){% endif %}.</p>
+{% endblock %}

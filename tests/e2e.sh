@@ -307,4 +307,11 @@ ok "recuperar sin token no envía" 'curl -s $R -X POST $P/recuperar -H "$O" -d e
 n0=$(grep -c "/restablecer?t=" data/correo-saliente.log)
 ok "recuperar con token envía el enlace" 'curl -s $R -X POST $P/recuperar -H "$O" -d token=$QT1 -d pow=$WQ1 -d email=roge@example.com | grep -q "Revisa tu correo" && [ "$(grep -c "/restablecer?t=" data/correo-saliente.log)" = $((n0+1)) ]'
 ok "el monitor cuenta los rechazos del registro" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "registro: sin token"'
+# 18. estadísticas: baliza de visitas en las páginas y página para quien escribe el blog
+ok "las páginas llevan la baliza de visitas" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<img src=\"/zl-visita.gif?p=/\"" && curl -s $R "http://prueba.localhost:8080$nurl" | grep -q "zl-visita.gif?p=$nurl\""'
+ok "la 404 no lleva baliza" '! curl -s $R http://prueba.localhost:8080/404.html | grep -q "zl-visita"'
+ok "la imagen de la baliza existe" '[ "$(code http://prueba.localhost:8080/zl-visita.gif)" = 200 ]'
+ok "página de estadísticas del blog" 'e=$(curl -s $R -b $J1 $P/b/prueba/estadisticas); echo "$e" | grep -q "Visitas por día" && echo "$e" | grep -q "Lo más leído"'
+ok "enlace a estadísticas en el panel del blog" 'curl -s $R -b $J1 $P/b/prueba | grep -q "/b/prueba/estadisticas"'
+ok "sin sesión no se ven las estadísticas" '[ "$(code $P/b/prueba/estadisticas)" != 200 ]'
 echo; echo "RESULTADO: $pass OK, $fail fallos"
