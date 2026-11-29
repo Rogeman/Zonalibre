@@ -51,7 +51,8 @@ impl MtConfig {
         !self.language.to_ascii_lowercase().starts_with("en")
     }
     fn ext(&self) -> String {
-        if self.file_ext.is_empty() { "html".into() } else { self.file_ext.clone() }
+        // .php se publica como .html: las páginas son estáticas
+        if self.file_ext.is_empty() || self.file_ext.eq_ignore_ascii_case("php") { "html".into() } else { self.file_ext.clone() }
     }
 }
 
@@ -224,6 +225,7 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for t in d.templates.iter().filter(|t| t.kind == "index") {
         let Some(of) = t.outfile.as_deref().map(str::trim).filter(|o| !o.is_empty()) else { continue };
+        let of = &generator::sin_php(of);
         // la portada puede llamarse "Main Index", "Principal", "Index"...: lo que cuenta es que genere index.*
         let portada = t.name.eq_ignore_ascii_case("Main Index") || of.trim_start_matches('/').to_ascii_lowercase().starts_with("index.");
         let vars: &[&str] = if portada { &["main_index"] } else { &["archive_index"] };
@@ -259,6 +261,7 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
             out.push((path.clone(), finish(d, &path, render_page_vars(d, &nodes, Page::Monthly(y, m), &["archive_template", "datebased_archive", "monthly_archive", "archive_listing"]))));
         }
     }
+    enlaces_sin_php(&d.blog_url, &mut out);
     out
 }
 
@@ -268,6 +271,65 @@ fn titulo_sin_etiquetas(html: &str) -> String {
     static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| regex_lite::Regex::new(r"(?is)(<title\b[^>]*>)(.*?)(</title\s*>)").unwrap());
     re.replace(html, |c: &regex_lite::Captures| format!("{}{}{}", &c[1], render::sin_etiquetas(&c[2]), &c[3])).to_string()
+}
+
+/// Enlaces internos a páginas .php que ahora se publican como .html: se cambian en todo el blog
+/// (las plantillas tienen escritos a mano "archivos.php", "index.php"...).
+fn enlaces_sin_php(blog_url: &str, out: &mut [(String, String)]) {
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex_lite::Regex::new(r#"(?i)\b(href|src|action)(\s*=\s*["']?)([^"'\s>]*?\.php)([?#"'\s>])"#).unwrap());
+    let rutas: HashSet<String> = out.iter().map(|(p, _)| p.to_ascii_lowercase()).collect();
+    for (ruta, html) in out.iter_mut() {
+        let r = ruta.to_ascii_lowercase();
+        if !(r.ends_with(".html") || r.ends_with(".htm")) || !html.to_ascii_lowercase().contains(".php") {
+            continue;
+        }
+        let dir = ruta.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let nuevo = re.replace_all(html, |c: &regex_lite::Captures| {
+            let url = &c[3];
+            let destino = resolver(blog_url, dir, url).map(|p| generator::sin_php(&p).to_ascii_lowercase());
+            if destino.is_some_and(|p| rutas.contains(&p)) {
+                format!("{}{}{}{}", &c[1], &c[2], generator::sin_php(url), &c[4])
+            } else {
+                c[0].to_string()
+            }
+        });
+        if let std::borrow::Cow::Owned(n) = nuevo {
+            *html = n;
+        }
+    }
+}
+
+/// Ruta dentro del blog ("/a/b.php") de un enlace hecho desde la carpeta `dir`, si es del propio blog
+fn resolver(blog_url: &str, dir: &str, url: &str) -> Option<String> {
+    let bu = blog_url.trim_end_matches('/');
+    let sin_esquema = |u: &str| u.split_once("://").map(|(_, r)| r.to_string());
+    let ruta = if let Some(r) = url.strip_prefix(bu) {
+        r.to_string()
+    } else if url.starts_with("//") || url.contains("://") {
+        // otra forma de escribir la URL del blog (http/https)
+        let (Some(a), Some(b)) = (sin_esquema(url).or(url.strip_prefix("//").map(String::from)), sin_esquema(bu)) else { return None };
+        a.strip_prefix(&b)?.to_string()
+    } else if url.starts_with('/') {
+        url.to_string()
+    } else if url.contains(':') {
+        return None;
+    } else {
+        format!("{dir}/{url}")
+    };
+    let mut partes: Vec<&str> = Vec::new();
+    for p in ruta.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                partes.pop();
+            }
+            x => partes.push(x),
+        }
+    }
+    Some(format!("/{}", partes.join("/")))
 }
 
 /// Página de entrada sin plantilla ninguna: título, fecha y texto (los comentarios los añade completar_entrada)
@@ -1255,6 +1317,21 @@ mod tests {
         assert_eq!(file_tpl("%e%x", d, 123, "", "php"), "000123.php");
         assert_eq!(file_tpl("%y/%m/%i", d, 0, "", "html"), "2005/08/index.html");
         assert_eq!(file_tpl("cat_<MTCategoryLabel dirify=\"1\">%x", d, 0, "", "html"), "cat_.html");
+    }
+
+    #[test]
+    fn enlaces_php_a_html() {
+        let mut out = vec![
+            ("/index.html".to_string(), r#"<a href="archivos.php">a</a> <a href="https://b.zonalibre.org/archives/001.php#c">e</a> <a href="http://otro.com/x.php">o</a> <a href="/nada.php">n</a> <a href='archives/001.php?x=1'>q</a>"#.to_string()),
+            ("/archivos.html".to_string(), String::new()),
+            ("/archives/001.html".to_string(), r#"<a href="../index.php">i</a>"#.to_string()),
+        ];
+        enlaces_sin_php("https://b.zonalibre.org", &mut out);
+        assert_eq!(out[0].1, r#"<a href="archivos.html">a</a> <a href="https://b.zonalibre.org/archives/001.html#c">e</a> <a href="http://otro.com/x.php">o</a> <a href="/nada.php">n</a> <a href='archives/001.html?x=1'>q</a>"#);
+        assert_eq!(out[2].1, r#"<a href="../index.html">i</a>"#);
+        assert_eq!(crate::generator::sin_php("/archives/025148.php"), "/archives/025148.html");
+        assert_eq!(crate::generator::sin_php("/a.PHP"), "/a.html");
+        assert_eq!(crate::generator::sin_php("/a.html"), "/a.html");
     }
 
     #[test]

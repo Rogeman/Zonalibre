@@ -51,10 +51,19 @@ fn rfc3339(d: &chrono::NaiveDateTime) -> String {
 }
 
 /// URL relativa del post dentro de su blog: la antigua si se importó, si no /AAAA/MM/slug.html
+/// Las páginas son estáticas: lo que antes era .php se publica como .html (Apache redirige las URLs viejas)
+pub fn sin_php(p: &str) -> String {
+    match p.len().checked_sub(4) {
+        Some(i) if p.is_char_boundary(i) && p[i..].eq_ignore_ascii_case(".php") => format!("{}.html", &p[..i]),
+        _ => p.to_string(),
+    }
+}
+
 pub fn post_path(p: &Post) -> String {
     if let Some(lp) = &p.legacy_path {
         if !lp.is_empty() {
-            return if lp.starts_with('/') { lp.clone() } else { format!("/{lp}") };
+            let lp = sin_php(lp);
+            return if lp.starts_with('/') { lp } else { format!("/{lp}") };
         }
     }
     let (y, m) = p
