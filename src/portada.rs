@@ -140,14 +140,15 @@ struct Anio {
     blogs: Vec<BlogListado>,
 }
 
-/// «Listado de blogs» de www: todos los blogs con algo publicado, por el año en que empezaron.
+/// «Listado de blogs» de www: todos los blogs con algo publicado, por el año en que empezaron
+/// (`blogs.started_at`: la fecha que pone una entrada la podía cambiar su autor).
 async fn listado(cfg: &Config, db: &Db) -> Result<String> {
     let ocultos = OCULTOS.map(|i| i.to_string()).join(",");
     let ahora = db::now();
     let filas: Vec<(String, String, i64, chrono::NaiveDateTime, chrono::NaiveDateTime)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT b.name, b.title, COUNT(*), MIN(p.published_at), MAX(p.published_at) FROM blogs b JOIN posts p ON p.blog_id = b.id
+        "SELECT b.name, b.title, COUNT(*), COALESCE(b.started_at, MIN(p.published_at)) AS desde, MAX(p.published_at) FROM blogs b JOIN posts p ON p.blog_id = b.id
          WHERE p.status = 'published' AND p.published_at <= ? AND (b.legacy_mt_id IS NULL OR b.legacy_mt_id NOT IN ({ocultos}))
-         GROUP BY b.id, b.name, b.title ORDER BY MIN(p.published_at), b.id"
+         GROUP BY b.id, b.name, b.title, b.started_at ORDER BY desde, b.id"
     )))
     .bind(ahora)
     .fetch_all(db)
@@ -163,7 +164,7 @@ async fn listado(cfg: &Config, db: &Db) -> Result<String> {
             nombre,
             entradas: n,
             desde: desde.year(),
-            hasta: hasta.year(),
+            hasta: hasta.year().max(desde.year()),
             vivo: hasta > ahora - chrono::Duration::days(DIAS),
         };
         match anios.last_mut() {
