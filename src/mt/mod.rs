@@ -327,7 +327,7 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
 /// de hasta 820 px, pasan la página a una columna (lateral debajo, nada más ancho que la pantalla, letra
 /// legible, sin fondos pensados para columnas de escritorio). En ordenador se ve igual que siempre.
 /// Si la plantilla ya trae su viewport, se entiende que ya es adaptable y no se toca.
-fn adaptar_a_pantalla(html: &str) -> String {
+pub fn adaptar_a_pantalla(html: &str) -> String {
     const CSS: &str = include_str!("../../templates/themes/movil-mt.css");
     let bajo = html.to_ascii_lowercase();
     if bajo.contains("name=\"viewport\"") || bajo.contains("name=viewport") || bajo.contains("name='viewport'") {

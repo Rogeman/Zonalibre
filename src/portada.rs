@@ -107,6 +107,8 @@ pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
         posts => minijinja::value::Serde(posts), cromos => minijinja::value::Serde(cromos),
         generada => db::now().format("%d/%m/%Y %H:%M UTC").to_string(),
     })?;
+    // la portada de siempre es una tabla de 750 px: en el móvil, a una columna
+    let html = crate::mt::adaptar_a_pantalla(&html);
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".index.html.{}.tmp", &crate::auth::random_token()[..12]));
     std::fs::write(&tmp, html)?;
