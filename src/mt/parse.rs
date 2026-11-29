@@ -25,19 +25,19 @@ enum Tok {
     Close { name: String },
 }
 
-fn tag_re() -> &'static regex_lite::Regex {
-    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
+fn tag_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        regex_lite::Regex::new(
+        regex::Regex::new(
             r#"(?is)<(/?)(\$?)\s*(mt:?[a-z0-9_]+)((?:\s+[a-z0-9_:]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>$]+))*)\s*\$?\s*/?>"#,
         )
         .unwrap()
     })
 }
 
-fn attr_re() -> &'static regex_lite::Regex {
-    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
-    RE.get_or_init(|| regex_lite::Regex::new(r#"(?s)([a-z0-9_:]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>$]+))"#).unwrap())
+fn attr_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r#"(?s)([a-z0-9_:]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>$]+))"#).unwrap())
 }
 
 /// Nombre normalizado: sin ":" y en minúsculas ("MTEntryTitle" y "mt:EntryTitle" -> "mtentrytitle")

@@ -15,8 +15,14 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use tokio::sync::Mutex;
 
-/// Un solo build a la vez por proceso (suficiente con SQLite y un servidor).
-static BUILD_LOCK: Mutex<()> = Mutex::const_new(());
+/// Un build a la vez por blog (blogs distintos se generan en paralelo).
+fn candado(blog_id: i64) -> std::sync::Arc<Mutex<()>> {
+    static CANDADOS: OnceLock<std::sync::Mutex<HashMap<i64, std::sync::Arc<Mutex<()>>>>> = OnceLock::new();
+    CANDADOS.get_or_init(Default::default).lock().unwrap().entry(blog_id).or_default().clone()
+}
+
+/// Al regenerar todos los blogs la portada se hace una vez al final, no tras cada blog
+pub static SIN_PORTADA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn env() -> &'static Environment<'static> {
     static ENV: OnceLock<Environment<'static>> = OnceLock::new();
@@ -148,7 +154,8 @@ fn excerpt(html: &str) -> String {
 
 /// Regenera un blog completo.
 pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
-    let _guard = BUILD_LOCK.lock().await;
+    let candado = candado(blog_id);
+    let _guard = candado.lock().await;
     let blog = db::blog_by_id(db, blog_id).await?.context("blog no existe")?;
     let started = std::time::Instant::now();
     let posts = db::published_posts(db, blog.id).await?;
@@ -372,6 +379,9 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     }
     tracing::info!("blog {} generado ({}): {} entradas en {:?}", blog.name, blog.design, posts.len(), started.elapsed());
     // la portada de www enseña los últimos posts de todos los blogs
+    if SIN_PORTADA.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
     if let Err(e) = crate::portada::generar(cfg, db).await {
         tracing::warn!("no se pudo generar la portada: {e:#}");
     }

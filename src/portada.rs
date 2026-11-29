@@ -108,7 +108,7 @@ pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
         generada => db::now().format("%d/%m/%Y %H:%M UTC").to_string(),
     })?;
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(".index.html.tmp");
+    let tmp = dir.join(format!(".index.html.{}.tmp", &crate::auth::random_token()[..12]));
     std::fs::write(&tmp, html)?;
     std::fs::rename(&tmp, dir.join("index.html"))?;
     Ok(())

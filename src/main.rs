@@ -130,8 +130,33 @@ async fn main() -> Result<()> {
                 Some(name) => vec![db::blog_by_name(&db, &name).await?.context("ese blog no existe")?.id],
                 None => sqlx::query_scalar("SELECT id FROM blogs ORDER BY id").fetch_all(&db).await?,
             };
-            for id in ids {
-                generator::build_blog(&cfg, &db, id).await?;
+            if ids.len() == 1 {
+                generator::build_blog(&cfg, &db, ids[0]).await?;
+            } else {
+                // todos: en paralelo, un blog por núcleo; la portada, una vez al final
+                generator::SIN_PORTADA.store(true, std::sync::atomic::Ordering::Relaxed);
+                let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+                let t = std::time::Instant::now();
+                let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(n));
+                let mut tareas = tokio::task::JoinSet::new();
+                for id in ids.clone() {
+                    let (cfg, db, sem) = (cfg.clone(), db.clone(), sem.clone());
+                    tareas.spawn(async move {
+                        let _permiso = sem.acquire_owned().await;
+                        (id, generator::build_blog(&cfg, &db, id).await)
+                    });
+                }
+                let mut fallos = 0;
+                while let Some(r) = tareas.join_next().await {
+                    if let Ok((id, Err(e))) = r {
+                        fallos += 1;
+                        eprintln!("error generando el blog {id}: {e:#}");
+                    }
+                }
+                generator::SIN_PORTADA.store(false, std::sync::atomic::Ordering::Relaxed);
+                portada::generar(&cfg, &db).await?;
+                println!("{} blogs generados en {:.1?} con {n} a la vez ({fallos} con error)", ids.len(), t.elapsed());
+                anyhow::ensure!(fallos == 0, "{fallos} blogs no se pudieron generar");
             }
         }
         Cmd::ImportMt { source, legacy_root, only, reset, build } => {

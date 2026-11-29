@@ -210,7 +210,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Vec<String>> {
             .iter()
             .find(|e| e.0 == "index" && e.1.eq_ignore_ascii_case("Stylesheet"))
             .and_then(|e| {
-                let re = regex_lite::Regex::new(r"themes?/([a-z0-9-]+)/[a-z0-9-]+\.css").unwrap();
+                let re = regex::Regex::new(r"themes?/([a-z0-9-]+)/[a-z0-9-]+\.css").unwrap();
                 re.captures_iter(&e.3).map(|c| c[1].to_string()).filter(|t| t != "base").last()
             })
             .unwrap_or_default();

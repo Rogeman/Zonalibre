@@ -337,9 +337,9 @@ fn imagenes_a_su_ancho(html: &str) -> String {
 /// En <title> no se ven las etiquetas: se quitan (los títulos con <b>, <u>... de las entradas)
 fn titulo_sin_etiquetas(html: &str) -> String {
     use std::sync::OnceLock;
-    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| regex_lite::Regex::new(r"(?is)(<title\b[^>]*>)(.*?)(</title\s*>)").unwrap());
-    re.replace(html, |c: &regex_lite::Captures| format!("{}{}{}", &c[1], render::sin_etiquetas(&c[2]), &c[3])).to_string()
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?is)(<title\b[^>]*>)(.*?)(</title\s*>)").unwrap());
+    re.replace(html, |c: &regex::Captures| format!("{}{}{}", &c[1], render::sin_etiquetas(&c[2]), &c[3])).to_string()
 }
 
 /// Enlaces internos a páginas .php que ahora se publican como .html: se cambian en todo el blog
@@ -347,8 +347,8 @@ fn titulo_sin_etiquetas(html: &str) -> String {
 fn enlaces_sin_php(blog_url: &str, out: &mut [(String, String)]) {
     use std::collections::HashSet;
     use std::sync::OnceLock;
-    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| regex_lite::Regex::new(r#"(?i)\b(href|src|action)(\s*=\s*["']?)([^"'\s>]*?\.php)([?#"'\s>])"#).unwrap());
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r#"(?i)\b(href|src|action)(\s*=\s*["']?)([^"'\s>]*?\.php)([?#"'\s>])"#).unwrap());
     let rutas: HashSet<String> = out.iter().map(|(p, _)| p.to_ascii_lowercase()).collect();
     for (ruta, html) in out.iter_mut() {
         let r = ruta.to_ascii_lowercase();
@@ -356,7 +356,7 @@ fn enlaces_sin_php(blog_url: &str, out: &mut [(String, String)]) {
             continue;
         }
         let dir = ruta.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-        let nuevo = re.replace_all(html, |c: &regex_lite::Captures| {
+        let nuevo = re.replace_all(html, |c: &regex::Captures| {
             let url = &c[3];
             let destino = resolver(blog_url, dir, url).map(|p| generator::sin_php(&p).to_ascii_lowercase());
             if destino.is_some_and(|p| rutas.contains(&p)) {
@@ -490,17 +490,17 @@ fn finish(d: &Data, path: &str, body: String) -> String {
 fn formularios_comentarios(panel_url: &str, entrada: impl Fn(i64) -> Option<(i64, bool)>, html: &str) -> String {
     let enlace = |id: i64| format!(r#"<p class="zl-comentar"><a href="{panel_url}/comentar/{id}" rel="nofollow">Escribe un comentario</a></p>"#);
     use std::sync::OnceLock;
-    static RE: OnceLock<(regex_lite::Regex, regex_lite::Regex)> = OnceLock::new();
+    static RE: OnceLock<(regex::Regex, regex::Regex)> = OnceLock::new();
     let (form, entry) = RE.get_or_init(|| {
         (
-            regex_lite::Regex::new(r"(?is)<form\b[^>]*>.*?</form\s*>").unwrap(),
-            regex_lite::Regex::new(r#"(?is)name\s*=\s*["']?entry_id["']?[^>]*?value\s*=\s*["']?(\d+)|value\s*=\s*["']?(\d+)["']?[^>]*?name\s*=\s*["']?entry_id"#).unwrap(),
+            regex::Regex::new(r"(?is)<form\b[^>]*>.*?</form\s*>").unwrap(),
+            regex::Regex::new(r#"(?is)name\s*=\s*["']?entry_id["']?[^>]*?value\s*=\s*["']?(\d+)|value\s*=\s*["']?(\d+)["']?[^>]*?name\s*=\s*["']?entry_id"#).unwrap(),
         )
     });
     if !html.to_ascii_lowercase().contains("<form") {
         return html.to_string();
     }
-    let out = form.replace_all(html, |c: &regex_lite::Captures| {
+    let out = form.replace_all(html, |c: &regex::Captures| {
         let f = c.get(0).unwrap().as_str();
         let cabecera = f.split('>').next().unwrap_or("").to_ascii_lowercase();
         if !(cabecera.contains("mt-comments.cgi") || cabecera.contains("/comentar/")) {
@@ -519,8 +519,8 @@ fn formularios_comentarios(panel_url: &str, entrada: impl Fn(i64) -> Option<(i64
     .to_string();
     // Plantillas a las que les falta el </form>: se oculta el formulario, se le quita el destino y,
     // si la entrada admite comentarios, se pone delante el enlace
-    static ABRE: OnceLock<regex_lite::Regex> = OnceLock::new();
-    let abre = ABRE.get_or_init(|| regex_lite::Regex::new(r#"(?is)<form\b[^>]*(mt-comments\.cgi|/comentar/)[^>]*>"#).unwrap());
+    static ABRE: OnceLock<regex::Regex> = OnceLock::new();
+    let abre = ABRE.get_or_init(|| regex::Regex::new(r#"(?is)<form\b[^>]*(mt-comments\.cgi|/comentar/)[^>]*>"#).unwrap());
     let mut res = String::with_capacity(out.len());
     let mut ultimo = 0;
     for m in abre.find_iter(&out) {
@@ -574,8 +574,8 @@ fn file_tpl(fmt: &str, date: NaiveDateTime, id: i64, base: &str, ext: &str) -> S
         }
     }
     // las categorías en la ruta (<MTCategoryLabel ...>) aún no existen
-    static RE: std::sync::OnceLock<regex_lite::Regex> = std::sync::OnceLock::new();
-    let re = RE.get_or_init(|| regex_lite::Regex::new(r"(?i)<\$?mt[^>]*>").unwrap());
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)<\$?mt[^>]*>").unwrap());
     if o.contains('<') { re.replace_all(&o, "").to_string() } else { o }
 }
 
@@ -587,8 +587,8 @@ fn dirify(s: &str) -> String {
 /// Ruta del archivo de una categoría: la del mapa "Category" del blog o la de MT por defecto (cat_<nombre>)
 fn category_path(d: &Data, c: usize) -> String {
     use std::sync::OnceLock;
-    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| regex_lite::Regex::new(r"(?i)<\$?mt(categorylabel|categorybasename|subcategorypath|categorypath)[^>]*>").unwrap());
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)<\$?mt(categorylabel|categorybasename|subcategorypath|categorypath)[^>]*>").unwrap());
     let fmt = d.mt.maps.get("Category").filter(|f| !f.trim().is_empty()).cloned().unwrap_or_else(|| "cat_<MTCategoryLabel dirify=\"1\">%x".into());
     let fmt = re.replace_all(&fmt, d.cats[c].base.as_str()).to_string();
     let fecha = NaiveDate::from_ymd_opt(2000, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
@@ -1455,16 +1455,16 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
 /// (p. ej. la portada de Penteo carga contenido.html) se conservan.
 pub fn sanitize_html_output(html: &str) -> String {
     use std::sync::OnceLock;
-    static RES: OnceLock<Vec<(regex_lite::Regex, &'static str)>> = OnceLock::new();
+    static RES: OnceLock<Vec<(regex::Regex, &'static str)>> = OnceLock::new();
     let res = RES.get_or_init(|| {
         vec![
-            (regex_lite::Regex::new(r"(?is)<script\b.*?</script\s*>").unwrap(), ""),
-            (regex_lite::Regex::new(r"(?is)<script\b[^>]*/?>").unwrap(), ""),
-            (regex_lite::Regex::new(r"(?is)<noscript\b.*?</noscript\s*>").unwrap(), ""),
-            (regex_lite::Regex::new(r"(?is)<(object|applet)\b.*?</(object|applet)\s*>").unwrap(), ""),
-            (regex_lite::Regex::new(r"(?is)<(embed|param|base)\b[^>]*>").unwrap(), ""),
-            (regex_lite::Regex::new(r#"(?is)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#).unwrap(), ""),
-            (regex_lite::Regex::new(r#"(?i)(href|src|action)\s*=\s*(["']?)\s*(javascript|vbscript|data):[^"'>\s]*"#).unwrap(), "$1=$2#"),
+            (regex::Regex::new(r"(?is)<script\b.*?</script\s*>").unwrap(), ""),
+            (regex::Regex::new(r"(?is)<script\b[^>]*/?>").unwrap(), ""),
+            (regex::Regex::new(r"(?is)<noscript\b.*?</noscript\s*>").unwrap(), ""),
+            (regex::Regex::new(r"(?is)<(object|applet)\b.*?</(object|applet)\s*>").unwrap(), ""),
+            (regex::Regex::new(r"(?is)<(embed|param|base)\b[^>]*>").unwrap(), ""),
+            (regex::Regex::new(r#"(?is)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#).unwrap(), ""),
+            (regex::Regex::new(r#"(?i)(href|src|action)\s*=\s*(["']?)\s*(javascript|vbscript|data):[^"'>\s]*"#).unwrap(), "$1=$2#"),
         ]
     });
     let mut s = html.to_string();
@@ -1472,17 +1472,17 @@ pub fn sanitize_html_output(html: &str) -> String {
         s = re.replace_all(&s, *rep).to_string();
     }
     // iframes: solo los que apuntan al propio blog (rutas relativas o *.zonalibre.org)
-    static IFR: OnceLock<(regex_lite::Regex, regex_lite::Regex)> = OnceLock::new();
+    static IFR: OnceLock<(regex::Regex, regex::Regex)> = OnceLock::new();
     let (ifr, src) = IFR.get_or_init(|| {
         (
-            regex_lite::Regex::new(r#"(?is)<iframe\b[^>]*>.*?</iframe\s*>|<iframe\b[^>]*/?>"#).unwrap(),
-            regex_lite::Regex::new(r#"(?is)\bsrc\s*=\s*["']?([^"'\s>]+)"#).unwrap(),
+            regex::Regex::new(r#"(?is)<iframe\b[^>]*>.*?</iframe\s*>|<iframe\b[^>]*/?>"#).unwrap(),
+            regex::Regex::new(r#"(?is)\bsrc\s*=\s*["']?([^"'\s>]+)"#).unwrap(),
         )
     });
     if !s.to_ascii_lowercase().contains("<iframe") {
         return s;
     }
-    ifr.replace_all(&s, |c: &regex_lite::Captures| {
+    ifr.replace_all(&s, |c: &regex::Captures| {
         let tag = c.get(0).unwrap().as_str();
         let ok = src.captures(tag).map(|m| {
             let u = m.get(1).unwrap().as_str().to_ascii_lowercase();

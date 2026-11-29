@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 /// <hr id="seguir-leyendo"> que pone el editor visual. Devuelve (comienzo, continuación).
 pub fn partir(source: &str) -> (&str, Option<&str>) {
     use std::sync::OnceLock;
-    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| regex_lite::Regex::new(r"(?i)<!--\s*(more|m[aá]s)\s*-->|<hr[^>]*seguir-leyendo[^>]*>").unwrap());
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)<!--\s*(more|m[aá]s)\s*-->|<hr[^>]*seguir-leyendo[^>]*>").unwrap());
     match re.find(source) {
         Some(m) => (&source[..m.start()], Some(&source[m.end()..]).filter(|r| !r.trim().is_empty())),
         None => (source, None),

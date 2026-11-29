@@ -25,17 +25,17 @@ pub struct Linea {
     pub ua: String,
 }
 
-fn re_linea() -> &'static regex_lite::Regex {
-    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
+fn re_linea() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        regex_lite::Regex::new(r#"^(\S+) (\S+) \[([^\]]+)\] "([^"]*)" (\d{3}) \S+ "([^"]*)" "([^"]*)""#).unwrap()
+        regex::Regex::new(r#"^(\S+) (\S+) \[([^\]]+)\] "([^"]*)" (\d{3}) \S+ "([^"]*)" "([^"]*)""#).unwrap()
     })
 }
 
-fn re_bot() -> &'static regex_lite::Regex {
-    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
+fn re_bot() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        regex_lite::Regex::new(
+        regex::Regex::new(
             r"(?i)bot|crawl|spider|slurp|preview|facebookexternalhit|curl|wget|python|httpclient|java/|go-http|libwww|headless|ahrefs|semrush|mj12|petal|yandex|baidu|feed|scan|monitor",
         )
         .unwrap()
