@@ -12,9 +12,26 @@ ok(){ if eval "$2"; then echo "OK   $1"; pass=$((pass+1)); else echo "FALLO $1";
 csrf(){ curl -s $R -b $1 "$P/" | grep -o 'name="csrf" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"//'; }
 code(){ curl -s $R -o /dev/null -w "%{http_code}" "$@"; }
 
-# 1. registro (primer usuario = admin)
-c=$(code -c $J1 -b $J1 -X POST $P/registro -d usuario=roge -d nombre="Roge" -d email=roge@example.com -d password=unacontrasenalarga)
+# prueba de trabajo del antispam (comentarios, registro, recuperar)
+pow(){ python3 -c "import hashlib,sys
+t=sys.argv[1]; n=0
+while int.from_bytes(hashlib.sha256(f'{t}:{n}'.encode()).digest()[:4],'big')>>(32-18): n+=1
+print(n)" "$1"; }
+ftok(){ curl -s $R "$P/$1" | grep -o 'name="token" value="[^"]*"' | sed 's/.*value="//;s/"//'; }
+O="Origin: http://panel.localhost:8080"
+# 1. registro (primer usuario = admin), con el antispam de los comentarios
+RT1=$(ftok registro); RT2=$(ftok registro); RT3=$(ftok registro); RTANA=$(ftok registro); QT1=$(ftok recuperar); QT2=$(ftok recuperar)
+ok "registro con token" '[ -n "$RT1" ] && [ "$RT1" != "$RT2" ]'
+ok "registro sin token no entra" 'curl -s $R -X POST $P/registro -H "$O" -d usuario=bot1 -d nombre=Bot -d email=bot1@example.com -d password=unacontrasenalarga | grep -q "no es válido"'
+ok "registro demasiado deprisa no entra" 'curl -s $R -X POST $P/registro -H "$O" -d token=$RT3 -d pow=0 -d usuario=bot2 -d nombre=Bot -d email=bot2@example.com -d password=unacontrasenalarga | grep -q "deprisa"'
+ok "registro: trampa" '[ "$(code -X POST $P/registro -H "$O" -d sitio=x -d usuario=bot3 -d nombre=Bot -d email=bot3@example.com -d password=unacontrasenalarga)" = 429 ]'
+W1R=$(pow $RT1); WANA=$(pow $RTANA); WQ1=$(pow $QT1); sleep 5
+ok "registro sin prueba de trabajo no entra" 'curl -s $R -X POST $P/registro -H "$O" -d token=$RT2 -d pow=0 -d usuario=bot4 -d nombre=Bot -d email=bot4@example.com -d password=unacontrasenalarga | grep -q "preparar el envío"'
+ok "token de recuperar no vale para registrarse" 'curl -s $R -X POST $P/registro -H "$O" -d token=$QT2 -d pow=$(pow $QT2) -d usuario=bot5 -d nombre=Bot -d email=bot5@example.com -d password=unacontrasenalarga | grep -q "no es válido"'
+c=$(code -c $J1 -b $J1 -X POST $P/registro -H "$O" -d token=$RT1 -d pow=$W1R -d usuario=roge -d nombre="Roge" -d email=roge@example.com -d password=unacontrasenalarga)
 ok "registro redirige" '[ "$c" = 303 ]'
+ok "token de registro repetido no entra" 'curl -s $R -X POST $P/registro -H "$O" -d token=$RT1 -d pow=$W1R -d usuario=bot6 -d nombre=Bot -d email=bot6@example.com -d password=unacontrasenalarga | grep -q "ya se envió"'
+ok "ningún bot quedó registrado" 'u=$(curl -s $R -b $J1 $P/admin/usuarios); echo "$u" | grep -q "roge@example.com" && ! echo "$u" | grep -q "bot[0-9]@example.com"'
 ok "panel pide confirmar email" 'curl -s $R -b $J1 $P/ | grep -q "Confirma tu email"'
 # 2. verificación por el enlace del log de correo
 link=$(grep -o "$P/verificar?t=[a-f0-9]*" data/correo-saliente.log | tail -1)
@@ -48,11 +65,6 @@ ok "404 propio" '[ "$(code http://prueba.localhost:8080/no-existe.html)" = 404 ]
 ok "path traversal bloqueado" '[ "$(code --path-as-is http://prueba.localhost:8080/../../Cargo.toml)" != 200 ]'
 # 5. comentario (moderado por defecto), con token firmado y prueba de trabajo
 tok(){ curl -s $R "$P/comentar/$PID" | grep -o 'name="token" value="[^"]*"' | sed 's/.*value="//;s/"//'; }
-pow(){ python3 -c "import hashlib,sys
-t=sys.argv[1]; n=0
-while int.from_bytes(hashlib.sha256(f'{t}:{n}'.encode()).digest()[:4],'big')>>(32-18): n+=1
-print(n)" "$1"; }
-O="Origin: http://panel.localhost:8080"
 T1=$(tok); T2=$(tok); T3=$(tok)
 ok "formulario de comentar con token" '[ -n "$T1" ] && [ "$T1" != "$T2" ]'
 ok "sin token no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d nombre=x -d texto=y | grep -q "no es válido"'
@@ -88,7 +100,7 @@ ok "color propio aplicado" 'echo "$css" | grep -q -- "--acento:#ff0066"'
 ok "CSS propio saneado" 'echo "$css" | grep -q ".x{color:red}" && ! echo "$css" | grep -qi "@import\|<"'
 ok "lateral con 'sobre'" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<em>yo</em>"'
 # 8. segundo usuario como autor
-code -c $J2 -b $J2 -X POST $P/registro -d usuario=ana -d nombre=Ana -d email=ana@example.com -d password=otracontrasenalarga >/dev/null
+code -c $J2 -b $J2 -X POST $P/registro -H "$O" -d token=$RTANA -d pow=$WANA -d usuario=ana -d nombre=Ana -d email=ana@example.com -d password=otracontrasenalarga >/dev/null
 T2=$(csrf $J2)
 ok "ana no puede entrar al blog" '[ "$(code -b $J2 $P/b/prueba)" = 403 ]'
 code -b $J1 -X POST $P/b/prueba/miembros -d csrf=$T -d usuario=ana >/dev/null
@@ -290,4 +302,9 @@ ok "los enlaces internos se actualizan" 'e=$(curl -s $R -b $J1 $P/b/prueba/post/
 ok "la vieja no queda en la portada" '! curl -s $R http://prueba.localhost:8080/ | grep -q "$lurl"'
 code -b $J1 -X POST $P/b/prueba/post/$LPID -d csrf=$T --data-urlencode "titulo=Post largo" -d formato=markdown -d texto=x -d accion=publicar >/dev/null
 ok "guardar sin tocar la dirección la mantiene" '[ "$(code http://prueba.localhost:8080$nurl)" = 200 ]'
+# 17. recuperar contraseña con antispam
+ok "recuperar sin token no envía" 'curl -s $R -X POST $P/recuperar -H "$O" -d email=roge@example.com | grep -q "no es válido"'
+n0=$(grep -c "/restablecer?t=" data/correo-saliente.log)
+ok "recuperar con token envía el enlace" 'curl -s $R -X POST $P/recuperar -H "$O" -d token=$QT1 -d pow=$WQ1 -d email=roge@example.com | grep -q "Revisa tu correo" && [ "$(grep -c "/restablecer?t=" data/correo-saliente.log)" = $((n0+1)) ]'
+ok "el monitor cuenta los rechazos del registro" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "registro: sin token"'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

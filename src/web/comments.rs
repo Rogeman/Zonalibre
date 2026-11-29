@@ -40,7 +40,7 @@ fn unix() -> i64 {
 }
 
 /// Cuenta un envío rechazado por el antispam (se ve en /admin/monitor).
-async fn rechazado(st: &AppState, motivo: &str) {
+pub(super) async fn rechazado(st: &AppState, motivo: &str) {
     let r = sqlx::query("INSERT INTO comment_rejects (day, reason, n) VALUES (?, ?, 1) ON DUPLICATE KEY UPDATE n = n + 1")
         .bind(db::now().date())
         .bind(motivo)

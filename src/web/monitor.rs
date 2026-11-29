@@ -59,13 +59,22 @@ struct Evento {
     city: String,
 }
 
-/// Motivos de rechazo del antispam de comentarios, legibles
-fn motivo(r: &str) -> &str {
+/// Motivos de rechazo del antispam, legibles («registro: sin token» para los del registro...)
+fn motivo(r: &str) -> String {
+    for f in ["registro", "recuperar"] {
+        if let Some(m) = r.strip_prefix(f).and_then(|m| m.strip_prefix('_')) {
+            return format!("{f}: {}", motivo_simple(m));
+        }
+    }
+    motivo_simple(r).to_string()
+}
+
+fn motivo_simple(r: &str) -> &str {
     match r {
         "formulario_viejo" => "formulario viejo",
         "sin_token" => "sin token",
         "firma" => "token falso u otra IP",
-        "otra_entrada" => "token de otra entrada",
+        "otra_entrada" => "token de otro formulario",
         "rapido" => "demasiado rápido",
         "caducado" => "caducado",
         "trabajo" => "sin prueba de trabajo",

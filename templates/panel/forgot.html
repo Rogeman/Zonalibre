@@ -3,10 +3,16 @@
 {% block main %}
 <div class="carta estrecho">
   <h1>Recuperar contraseña</h1>
-  <form method="post" action="/recuperar">
+  <form method="post" action="/recuperar" data-bits="{{ bits }}">
     <label for="e">Email de tu cuenta</label>
-    <input id="e" type="email" name="email" required autofocus>
+    <input id="e" type="email" name="email" value="{{ email }}" required autofocus>
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="pow" value="">
+    <p class="oculto" aria-hidden="true"><label>No rellenes esto <input type="text" name="sitio" tabindex="-1" autocomplete="off"></label></p>
+    <p id="estado-pow" class="ayuda" aria-live="polite"></p>
+    <noscript><p class="error">Para evitar el spam, este formulario necesita JavaScript.</p></noscript>
     <div class="acciones"><button>Enviar enlace</button> <a href="/entrar">Volver</a></div>
   </form>
 </div>
+<script src="/static/comentar.js?v={{ asset_v }}"></script>
 {% endblock %}

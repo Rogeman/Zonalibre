@@ -1,4 +1,5 @@
-//! Antispam de comentarios: token firmado de un solo uso y prueba de trabajo.
+//! Antispam de comentarios (y de los formularios del panel sin sesión: registro y recuperar
+//! contraseña): token firmado de un solo uso y prueba de trabajo.
 //!
 //! El formulario de comentar vive en el panel (GET /comentar/{post}). Al servirlo se firma
 //! un token con la entrada, la hora, un nonce aleatorio y la huella de la IP. Para enviarlo,
@@ -16,6 +17,10 @@ pub const POW_BITS: u32 = 18;
 pub const MIN_SEGUNDOS: i64 = 5;
 /// Validez del token.
 pub const MAX_SEGUNDOS: i64 = 3 * 3600;
+/// En vez del id de una entrada, el token de estos formularios lleva su número (negativo),
+/// así que un token de un formulario no vale para otro.
+pub const FORM_REGISTRO: i64 = -1;
+pub const FORM_RECUPERAR: i64 = -2;
 
 #[derive(Debug, PartialEq)]
 pub enum Rechazo {

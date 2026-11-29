@@ -169,11 +169,50 @@ pub async fn logout(State(st): State<AppState>, Auth(s): Auth, headers: HeaderMa
     Ok((jar.remove(Cookie::build(SESSION_COOKIE).path("/").build()), Redirect::to("/entrar")).into_response())
 }
 
-pub async fn register_form(MaybeAuth(s): MaybeAuth) -> R {
+/// Token antispam para un formulario del panel sin sesión (ver antispam.rs)
+fn token_formulario(st: &AppState, headers: &HeaderMap, addr: SocketAddr, form: i64) -> String {
+    let ip = client_ip(st, headers, addr);
+    let ahora = chrono::Utc::now().timestamp();
+    crate::antispam::token(&st.cfg.ip_key, form, ahora, &crate::geo::huella(&ip.to_string()).hash)
+}
+
+/// Página con formulario antispam: que no se guarde en caché (cada token vale una vez)
+fn pagina_antispam(tpl: &str, ctx: Value) -> R {
+    let mut res = page(tpl, ctx)?;
+    res.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    Ok(res)
+}
+
+/// Comprueba el antispam de un formulario del panel y gasta su token. Devuelve el mensaje
+/// para quien lo envía si se rechaza (y lo cuenta en el monitor como «{prefijo}_{motivo}»).
+async fn antispam_formulario(st: &AppState, ip: std::net::IpAddr, form: i64, prefijo: &str, token: &str, pow: &str) -> Result<Option<&'static str>, AppError> {
+    use crate::antispam::{verificar, Rechazo};
+    let huella = crate::geo::huella(&ip.to_string());
+    let nonce = match verificar(&st.cfg.ip_key, token, pow, form, chrono::Utc::now().timestamp(), &huella.hash) {
+        Ok(n) => n,
+        Err(r) => {
+            super::comments::rechazado(st, &format!("{prefijo}_{}", r.clave())).await;
+            return Ok(Some(match r {
+                Rechazo::Rapido => "Has enviado el formulario demasiado deprisa. Espera unos segundos y vuelve a enviarlo.",
+                Rechazo::Trabajo => "Tu navegador no ha terminado de preparar el envío (hace falta JavaScript). Espera un momento y vuelve a enviarlo.",
+                _ => "El formulario ha caducado o no es válido. Vuelve a enviarlo desde aquí.",
+            }));
+        }
+    };
+    let nuevo = sqlx::query("INSERT IGNORE INTO comment_tokens (nonce, used_at) VALUES (?, ?)").bind(&nonce).bind(db::now()).execute(&st.db).await?;
+    if nuevo.rows_affected() == 0 {
+        super::comments::rechazado(st, &format!("{prefijo}_repetido")).await;
+        return Ok(Some("Este formulario ya se envió. Vuelve a enviarlo desde aquí."));
+    }
+    Ok(None)
+}
+
+pub async fn register_form(State(st): State<AppState>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap, MaybeAuth(s): MaybeAuth) -> R {
     if s.is_some() {
         return Ok(Redirect::to("/").into_response());
     }
-    page("register.html", context! {})
+    let token = token_formulario(&st, &headers, addr, crate::antispam::FORM_REGISTRO);
+    pagina_antispam("register.html", context! { token => token, bits => crate::antispam::POW_BITS })
 }
 
 #[derive(Deserialize, Serialize)]
@@ -184,6 +223,10 @@ pub struct RegisterForm {
     password: String,
     #[serde(default)]
     sitio: String, // trampa para bots
+    #[serde(default, skip_serializing)]
+    token: String,
+    #[serde(default, skip_serializing)]
+    pow: String,
 }
 
 pub async fn register(
@@ -195,13 +238,23 @@ pub async fn register(
 ) -> R {
     check_origin(&st, &headers)?;
     let ip = client_ip(&st, &headers, addr);
-    if !f.sitio.is_empty() || !st.limiter.allow("registro", ip, 5, Duration::from_secs(3600)) {
+    if !f.sitio.is_empty() {
+        super::comments::rechazado(&st, "registro_trampa").await;
+        return Err(AppError::TooMany);
+    }
+    let err = |m: &str| {
+        let token = token_formulario(&st, &headers, addr, crate::antispam::FORM_REGISTRO);
+        pagina_antispam("register.html", context! { error => m, form => Serde(&f), token => token, bits => crate::antispam::POW_BITS })
+    };
+    if let Some(m) = antispam_formulario(&st, ip, crate::antispam::FORM_REGISTRO, "registro", &f.token, &f.pow).await? {
+        return err(m);
+    }
+    if !st.limiter.allow("registro", ip, 5, Duration::from_secs(3600)) {
         return Err(AppError::TooMany);
     }
     let usuario = f.usuario.trim().to_string();
     let email = f.email.trim().to_lowercase();
     let nombre = f.nombre.trim().to_string();
-    let err = |m: &str| page("register.html", context! { error => m, form => Serde(&f) });
     if let Err(m) = render::valid_username(&usuario) {
         return err(m);
     }
@@ -267,19 +320,30 @@ pub async fn verify_email(State(st): State<AppState>, Query(q): Query<TokenQ>) -
 
 pub async fn resend_verification(State(st): State<AppState>, Auth(s): Auth, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {
     check_csrf(&st, &s, &headers, &f.csrf)?;
+    // como mucho 3 por hora y cuenta: que no se pueda usar para bombardear un buzón
+    if !st.limiter.allow(&format!("reenviar-{}", s.user.id), std::net::Ipv4Addr::UNSPECIFIED.into(), 3, Duration::from_secs(3600)) {
+        return Err(AppError::TooMany);
+    }
     if !s.user.email_verified {
         send_verification(&st, s.user.id, &s.user.email).await?;
     }
     Ok(Redirect::to("/?ok=reenviado").into_response())
 }
 
-pub async fn forgot_form() -> R {
-    page("forgot.html", context! {})
+pub async fn forgot_form(State(st): State<AppState>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap) -> R {
+    let token = token_formulario(&st, &headers, addr, crate::antispam::FORM_RECUPERAR);
+    pagina_antispam("forgot.html", context! { token => token, bits => crate::antispam::POW_BITS })
 }
 
 #[derive(Deserialize)]
 pub struct ForgotForm {
     email: String,
+    #[serde(default)]
+    sitio: String, // trampa para bots
+    #[serde(default)]
+    token: String,
+    #[serde(default)]
+    pow: String,
 }
 
 pub async fn forgot(
@@ -290,14 +354,25 @@ pub async fn forgot(
 ) -> R {
     check_origin(&st, &headers)?;
     let ip = client_ip(&st, &headers, addr);
+    if !f.sitio.is_empty() {
+        super::comments::rechazado(&st, "recuperar_trampa").await;
+        return Err(AppError::TooMany);
+    }
+    if let Some(m) = antispam_formulario(&st, ip, crate::antispam::FORM_RECUPERAR, "recuperar", &f.token, &f.pow).await? {
+        let token = token_formulario(&st, &headers, addr, crate::antispam::FORM_RECUPERAR);
+        return pagina_antispam("forgot.html", context! { error => m, email => f.email.trim(), token => token, bits => crate::antispam::POW_BITS });
+    }
     if !st.limiter.allow("recuperar", ip, 5, Duration::from_secs(3600)) {
         return Err(AppError::TooMany);
     }
     let email = f.email.trim().to_lowercase();
-    let uid: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE email = ? AND disabled = 0")
+    // y como mucho 3 enlaces por hora a un mismo email, vengan de donde vengan (sin decir nada:
+    // la respuesta es la misma)
+    let por_email = st.limiter.allow(&format!("recuperar-{email}"), std::net::Ipv4Addr::UNSPECIFIED.into(), 3, Duration::from_secs(3600));
+    let uid: Option<i64> = if !por_email { None } else { sqlx::query_scalar("SELECT id FROM users WHERE email = ? AND disabled = 0")
         .bind(&email)
         .fetch_optional(&st.db)
-        .await?;
+        .await? };
     if let Some(uid) = uid {
         crate::actividad::registrar_ip(&st.db, "reseteo_pedido", Some(uid), None, "", Some(&ip.to_string())).await;
         let t = auth::create_email_token(&st.db, uid, "reset", 2).await?;

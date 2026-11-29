@@ -3,7 +3,7 @@
 {% block main %}
 <div class="carta estrecho">
   <h1>Crea tu cuenta</h1>
-  <form method="post" action="/registro">
+  <form method="post" action="/registro" data-bits="{{ bits }}">
     <label for="u">Usuario</label>
     <input id="u" type="text" name="usuario" value="{{ form.usuario }}" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_\-]+" autocomplete="username">
     <p class="ayuda">Letras, números, _ y -. Sirve para entrar.</p>
@@ -15,9 +15,14 @@
     <label for="p">Contraseña</label>
     <input id="p" type="password" name="password" required minlength="10" autocomplete="new-password">
     <p class="ayuda">Al menos 10 caracteres.</p>
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="pow" value="">
     <p class="oculto" aria-hidden="true"><label>No rellenes esto <input type="text" name="sitio" tabindex="-1" autocomplete="off"></label></p>
+    <p id="estado-pow" class="ayuda" aria-live="polite"></p>
+    <noscript><p class="error">Para evitar el spam, este formulario necesita JavaScript.</p></noscript>
     <div class="acciones"><button>Crear cuenta</button></div>
   </form>
   <p>¿Ya tienes cuenta? <a href="/entrar">Entra</a></p>
 </div>
+<script src="/static/comentar.js?v={{ asset_v }}"></script>
 {% endblock %}

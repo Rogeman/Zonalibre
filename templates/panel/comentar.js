@@ -1,9 +1,9 @@
-// Prueba de trabajo del formulario de comentarios (ver src/antispam.rs):
+// Prueba de trabajo de los formularios con antispam (comentarios, registro, recuperar; ver src/antispam.rs):
 // busca n tal que sha256(token + ":" + n) empiece por `bits` bits a cero.
 // Se calcula en cuanto se abre la página, mientras la persona escribe.
 (function () {
   "use strict";
-  var form = document.getElementById("form-comentar");
+  var form = document.querySelector("form[data-bits]");
   if (!form) return;
   var bits = parseInt(form.getAttribute("data-bits"), 10) || 18;
   var token = form.elements.token.value;
@@ -66,7 +66,7 @@
         if (sha256w0(prefijo + n) <= limite) {
           form.elements.pow.value = String(n);
           listo = true;
-          estado.textContent = "";
+          if (estado) estado.textContent = "";
           if (enviar) form.submit();
           return;
         }
@@ -80,7 +80,8 @@
     if (listo) return;
     ev.preventDefault();
     enviar = true;
-    form.querySelector("button[type=submit]").disabled = true;
-    estado.textContent = "Preparando el envío…";
+    var boton = form.querySelector("button");
+    if (boton) boton.disabled = true;
+    if (estado) estado.textContent = "Preparando el envío…";
   });
 })();
