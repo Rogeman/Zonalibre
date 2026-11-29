@@ -20,18 +20,21 @@
   <p class="flash">Cópialo ahora: <b>no se volverá a mostrar</b>. Quien lo tenga puede trabajar con tu blog con los permisos que le has dado.</p>
   <p><code id="token" style="font-size:16px;user-select:all">{{ nuevo }}</code></p>
   <h3>Claude Code</h3>
-  <pre style="white-space:pre-wrap;user-select:all">claude mcp add --transport http zonalibre {{ mcp_url }} --header "Authorization: Bearer {{ nuevo }}"</pre>
-  <h3>Otros agentes (Claude Desktop, Cursor, VS Code…)</h3>
-  <p class="ayuda">En la configuración de servidores MCP del agente:</p>
+  <p class="ayuda">En una terminal (el nombre, aquí <code>zonalibre-{{ blog.name }}</code>, tiene que ser distinto para cada blog que conectes):</p>
+  <pre style="white-space:pre-wrap;user-select:all">claude mcp add --scope user --transport http zonalibre-{{ blog.name }} {{ mcp_url }} --header "Authorization: Bearer {{ nuevo }}"</pre>
+  <p class="ayuda">Después abre Claude Code (o escribe <code>/mcp</code> en una sesión abierta) y pídele, por ejemplo, «escribe un borrador en mi blog sobre…».</p>
+  <h3>Cursor y otros agentes con fichero de configuración MCP</h3>
+  <p class="ayuda">En su fichero de servidores MCP (en Cursor, <code>~/.cursor/mcp.json</code>):</p>
   <pre style="white-space:pre-wrap;user-select:all">{
   "mcpServers": {
-    "zonalibre": {
+    "zonalibre-{{ blog.name }}": {
       "type": "http",
       "url": "{{ mcp_url }}",
       "headers": { "Authorization": "Bearer {{ nuevo }}" }
     }
   }
 }</pre>
+  <p class="ayuda">Claude Desktop, claude.ai y ChatGPT no necesitan token: añade un conector personalizado con <code>{{ mcp_url }}</code> y pulsa «Conectar».</p>
 </div>
 {% endif %}
 
