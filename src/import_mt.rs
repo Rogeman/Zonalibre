@@ -65,6 +65,15 @@ fn opt_dec(b: &Option<Vec<u8>>) -> String {
     b.as_deref().map(dec).unwrap_or_default()
 }
 
+/// HTML de un texto de MT según su formato ("convert_breaks" de la entrada o del blog)
+fn mt_html(fmt: &str, raw: &str) -> String {
+    match fmt {
+        "richtext" | "0" | "" => raw.to_string(),
+        f if f.starts_with("markdown") => render::post_html("markdown", raw),
+        _ => convert_breaks(raw), // "1", "__default__", textile...
+    }
+}
+
 /// Conversión de saltos de línea al estilo de Movable Type ("convert_breaks").
 pub fn convert_breaks(s: &str) -> String {
     let s = s.replace("\r\n", "\n").replace('\r', "\n");
@@ -562,18 +571,15 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
                 None | Some("__default__") => blog_default.as_str(),
                 Some(x) => x,
             };
-            let raw = {
-                let a = opt_dec(&e.text);
-                let more = opt_dec(&e.text_more);
-                if more.trim().is_empty() { a } else { format!("{a}\n\n{more}") }
+            // texto y continuación (extended entry), separados por <!--more-->
+            let a = https_zonalibre(&mt_html(fmt, &opt_dec(&e.text)));
+            let more = opt_dec(&e.text_more);
+            let (html, clean, clean_more) = if more.trim().is_empty() {
+                (a.clone(), render::sanitize_html(&a), None)
+            } else {
+                let m = https_zonalibre(&mt_html(fmt, &more));
+                (format!("{a}\n<!--more-->\n{m}"), render::sanitize_html(&a), Some(render::sanitize_html(&m)))
             };
-            let html = match fmt {
-                "richtext" | "0" | "" => raw.clone(),
-                f if f.starts_with("markdown") => render::post_html("markdown", &raw),
-                _ => convert_breaks(&raw), // "1", "__default__", textile...
-            };
-            let html = https_zonalibre(&html);
-            let clean = render::sanitize_html(&html);
             let mut title: String = opt_dec(&e.title).trim().chars().take(255).collect();
             if title.is_empty() {
                 title = "(sin título)".into();
@@ -595,11 +601,12 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
                 if published { Some(authored.unwrap_or(modified)) } else { None },
                 legacy,
                 modified,
+                clean_more,
             ));
         }
         for chunk in rows.chunks(200) {
             let mut qb: QueryBuilder<MySql> = QueryBuilder::new(
-                "INSERT INTO posts (legacy_mt_id, blog_id, author_id, title, slug, format, body_source, body_html, status, comments_enabled, published_at, legacy_path, created_at, updated_at) ",
+                "INSERT INTO posts (legacy_mt_id, blog_id, author_id, title, slug, format, body_source, body_html, body_more_html, status, comments_enabled, published_at, legacy_path, created_at, updated_at) ",
             );
             qb.push_values(chunk, |mut q, r| {
                 q.push_bind(r.0 as i64)
@@ -610,6 +617,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
                     .push_bind("html")
                     .push_bind(&r.4)
                     .push_bind(&r.5)
+                    .push_bind(&r.11)
                     .push_bind(r.6)
                     .push_bind(r.7)
                     .push_bind(r.8)
@@ -819,4 +827,52 @@ pub async fn categorias(db: &Db, source: &str) -> Result<(usize, usize)> {
         asignadas += r.rows_affected() as usize;
     }
     Ok((nuevas, asignadas))
+}
+
+// ------------------------------------------------------------ continuaciones
+
+/// Vuelve a separar el texto y la continuación («Continúa leyendo») de las entradas importadas, que la
+/// primera importación juntó. Solo toca las que no se han editado desde entonces. Devuelve (separadas, saltadas).
+pub async fn separar_continuaciones(db: &Db, source: &str) -> Result<(usize, usize)> {
+    let src = sqlx::mysql::MySqlPoolOptions::new().max_connections(2).connect_with(MySqlConnectOptions::from_str(source)?).await?;
+    let filas: Vec<(i64, Option<String>, Option<String>, Option<Vec<u8>>, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT CAST(e.entry_id AS SIGNED), e.entry_convert_breaks, b.blog_convert_paras, CAST(e.entry_text AS BINARY), CAST(e.entry_text_more AS BINARY)
+         FROM mt_entry e JOIN mt_blog b ON b.blog_id = e.entry_blog_id WHERE e.entry_text_more IS NOT NULL AND e.entry_text_more <> ''",
+    )
+    .fetch_all(&src)
+    .await?;
+    let (mut hechas, mut saltadas) = (0, 0);
+    for (mt_id, conv, def, text, more) in filas {
+        let fila: Option<(i64, String)> = sqlx::query_as("SELECT id, body_source FROM posts WHERE legacy_mt_id = ? AND body_more_html IS NULL")
+            .bind(mt_id)
+            .fetch_optional(db)
+            .await?;
+        let Some((id, actual)) = fila else { continue };
+        let def = def.unwrap_or_else(|| "__default__".into());
+        let fmt = match conv.as_deref() {
+            None | Some("__default__") => def.as_str(),
+            Some(x) => x,
+        };
+        let a = opt_dec(&text);
+        let m = opt_dec(&more);
+        if m.trim().is_empty() {
+            continue;
+        }
+        // tal cual lo dejó la importación: si no coincide, se ha editado y no se toca
+        if actual != https_zonalibre(&mt_html(fmt, &format!("{a}\n\n{m}"))) {
+            saltadas += 1;
+            continue;
+        }
+        let intro = https_zonalibre(&mt_html(fmt, &a));
+        let resto = https_zonalibre(&mt_html(fmt, &m));
+        sqlx::query("UPDATE posts SET body_source = ?, body_html = ?, body_more_html = ? WHERE id = ?")
+            .bind(format!("{intro}\n<!--more-->\n{resto}"))
+            .bind(render::sanitize_html(&intro))
+            .bind(render::sanitize_html(&resto))
+            .bind(id)
+            .execute(db)
+            .await?;
+        hechas += 1;
+    }
+    Ok((hechas, saltadas))
 }

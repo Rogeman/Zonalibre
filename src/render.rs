@@ -4,6 +4,25 @@
 use std::collections::{HashMap, HashSet};
 
 /// Convierte el texto de un post a HTML seguro.
+/// Marca de «Seguir leyendo»: <!--more--> (o <!-- más -->) en markdown/HTML, o la línea
+/// <hr id="seguir-leyendo"> que pone el editor visual. Devuelve (comienzo, continuación).
+pub fn partir(source: &str) -> (&str, Option<&str>) {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex_lite::Regex::new(r"(?i)<!--\s*(more|m[aá]s)\s*-->|<hr[^>]*seguir-leyendo[^>]*>").unwrap());
+    match re.find(source) {
+        Some(m) => (&source[..m.start()], Some(&source[m.end()..]).filter(|r| !r.trim().is_empty())),
+        None => (source, None),
+    }
+}
+
+/// HTML del comienzo y, si la hay, de la continuación
+pub fn post_html_partido(format: &str, source: &str) -> (String, Option<String>) {
+    let (a, b) = partir(source);
+    let mas = b.map(|b| post_html(format, b)).filter(|h| !h.trim().is_empty());
+    (post_html(format, a), mas)
+}
+
 pub fn post_html(format: &str, source: &str) -> String {
     let raw = match format {
         "html" => source.to_string(),
@@ -327,5 +346,21 @@ mod tests_titulos {
         assert_eq!(titulo_html("<b><i>x</b>"), "<b><i>x</i></b>");
         assert_eq!(titulo_html("<bogus>"), "&lt;bogus&gt;");
         assert_eq!(sin_etiquetas("<u><b>5603</b></u> · Blog"), "5603 · Blog");
+    }
+}
+
+#[cfg(test)]
+mod tests_seguir_leyendo {
+    use super::{partir, post_html_partido};
+
+    #[test]
+    fn parte_por_la_marca() {
+        assert_eq!(partir("hola<!--more-->adiós"), ("hola", Some("adiós")));
+        assert_eq!(partir("hola\n<!-- más -->\n"), ("hola\n", None));
+        assert_eq!(partir("<p>a</p><hr id=\"seguir-leyendo\"><p>b</p>"), ("<p>a</p>", Some("<p>b</p>")));
+        assert_eq!(partir("sin marca"), ("sin marca", None));
+        let (a, b) = post_html_partido("markdown", "Primero **uno**\n\n<!--more-->\n\nLuego *dos*");
+        assert_eq!(a.trim(), "<p>Primero <strong>uno</strong></p>");
+        assert_eq!(b.unwrap().trim(), "<p>Luego <em>dos</em></p>");
     }
 }

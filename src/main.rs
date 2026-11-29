@@ -39,6 +39,12 @@ enum Cmd {
     },
     /// Regenera la portada de www (últimos posts)
     Portada,
+    /// Separa otra vez el texto y la continuación («Continúa leyendo») de las entradas importadas de MT
+    SepararContinuaciones {
+        /// URL de la base antigua: mysql://usuario:clave@127.0.0.1/ZL_MT_37
+        #[arg(long)]
+        source: String,
+    },
     /// Importa las categorías de Movable Type de los blogs ya importados
     ImportarCategorias {
         /// URL de la base antigua: mysql://usuario:clave@127.0.0.1/ZL_MT_37
@@ -111,6 +117,10 @@ async fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Serve => web::serve(cfg, db).await?,
         Cmd::Portada => portada::generar(&cfg, &db).await?,
+        Cmd::SepararContinuaciones { source } => {
+            let (h, sal) = import_mt::separar_continuaciones(&db, &source).await?;
+            println!("{h} entradas separadas en comienzo y continuación, {sal} saltadas (editadas después de importar)");
+        }
         Cmd::ImportarCategorias { source } => {
             let (c, a) = import_mt::categorias(&db, &source).await?;
             println!("{c} categorías nuevas, {a} asignaciones a entradas");
@@ -159,8 +169,15 @@ async fn main() -> Result<()> {
             let filas: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, format, body_source FROM posts").fetch_all(&db).await?;
             let mut cambiadas = 0;
             for (id, format, src) in &filas {
-                let html = render::post_html(format, src);
-                let r = sqlx::query("UPDATE posts SET body_html = ? WHERE id = ? AND body_html <> ?").bind(&html).bind(id).bind(&html).execute(&db).await?;
+                let (html, mas) = render::post_html_partido(format, src);
+                let r = sqlx::query("UPDATE posts SET body_html = ?, body_more_html = ? WHERE id = ? AND (body_html <> ? OR NOT (body_more_html <=> ?))")
+                    .bind(&html)
+                    .bind(&mas)
+                    .bind(id)
+                    .bind(&html)
+                    .bind(&mas)
+                    .execute(&db)
+                    .await?;
                 cambiadas += r.rows_affected();
             }
             println!("{} entradas revisadas, {cambiadas} con HTML nuevo", filas.len());

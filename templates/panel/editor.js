@@ -141,6 +141,12 @@
         archivoEditor.click();
         return;
       }
+      if (accion === "mas") {
+        // una sola marca: si ya había una, se mueve aquí
+        visual.querySelectorAll("hr#seguir-leyendo").forEach(function (h) { h.remove(); });
+        document.execCommand("insertHTML", false, '<hr id="seguir-leyendo">');
+        sucio = true;
+      }
       if (accion === "imagen") {
         var src = prompt("Dirección de la imagen (https://…)");
         if (src && /^https?:/i.test(src)) document.execCommand("insertImage", false, src);
@@ -198,5 +204,17 @@
       campoCat.value = lista.join(", ");
       sucio = true;
     });
+  });
+  // «Seguir leyendo» en Markdown: la marca <!--more--> donde está el cursor (solo una)
+  var botonMasMd = document.querySelector('[data-accion="mas-md"]');
+  if (botonMasMd) botonMasMd.addEventListener("click", function () {
+    var marca = "<!--more-->";
+    var pos = md.selectionStart;
+    var antes = md.value.slice(0, pos), despues = md.value.slice(pos);
+    var quitar = function (t) { return t.replace(/\n*<!--\s*(more|m[aá]s)\s*-->\n*/gi, "\n\n"); };
+    antes = quitar(antes); despues = quitar(despues);
+    md.value = antes.replace(/\s*$/, "") + "\n\n" + marca + "\n\n" + despues.replace(/^\s*/, "");
+    md.focus();
+    sucio = true;
   });
 })();

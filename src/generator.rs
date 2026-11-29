@@ -105,6 +105,8 @@ struct PostView {
     day: String,
     author: String,
     html: String,
+    /// continuación («Seguir leyendo»): solo en la página de la entrada
+    more_html: Option<String>,
     excerpt: String,
     comments_enabled: bool,
     comment_count: i64,
@@ -184,6 +186,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
                 day: pd.map(|d| d.format("%d").to_string()).unwrap_or_default(),
                 author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
                 html: p.body_html.clone(),
+                more_html: p.body_more_html.clone().filter(|m| !m.trim().is_empty()),
                 excerpt: excerpt(&p.body_html),
                 comments_enabled: db::comentarios_abiertos(&blog, p.comments_enabled, p.published_at),
                 comment_count: *counts.get(&p.id).unwrap_or(&0),
@@ -391,7 +394,7 @@ fn atom_feed(cfg: &Config, blog: &Blog, posts: &[Post], views: &[PostView]) -> S
             v.url,
             p.published_at.as_ref().map(rfc3339).unwrap_or_default(),
             rfc3339(&p.updated_at),
-            e(&p.body_html)
+            e(&format!("{}{}", p.body_html, p.body_more_html.as_deref().unwrap_or("")))
         ));
     }
     x.push_str("</feed>\n");

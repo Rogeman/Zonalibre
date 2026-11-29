@@ -269,4 +269,14 @@ pg=$(curl -s $R -b $J1 -X POST $P/b/prueba/agentes -d csrf=$T -d nombre=cat -d p
 TOKC=$(echo "$pg" | grep -o 'zl_[a-f0-9]\{40\}' | head -1)
 ok "MCP crea entrada con categorías" 'mcp $TOKC "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"crear_entrada\",\"arguments\":{\"titulo\":\"Lledias avanza\",\"texto\":\"x\",\"publicar\":true,\"categorias\":[\"Lledias\"]}}}" | grep -q publicado && curl -s $R http://prueba.localhost:8080/categoria/lledias/ | grep -q "Lledias avanza"'
 ok "MCP lista categorías y filtra" 'mcp $TOKC "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_categorias\"}}" | grep -q "Lledias" && l=$(mcp $TOKC "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_entradas\",\"arguments\":{\"categoria\":\"lledias\"}}}") && echo "$l" | grep -q "Lledias avanza" && ! echo "$l" | grep -q "Entreno"'
+# 15. «Seguir leyendo» (extended entry)
+T=$(csrf $J1)
+loc=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T --data-urlencode "titulo=Post largo" -d formato=markdown --data-urlencode $'texto=El gancho del principio\n\n<!--more-->\n\nEl resto escondido' -d accion=publicar)
+LPID=$(echo "$loc" | grep -o 'post/[0-9]*' | cut -d/ -f2)
+portada=$(curl -s $R http://prueba.localhost:8080/)
+ok "portada: solo el comienzo y el enlace" 'echo "$portada" | grep -q "El gancho del principio" && ! echo "$portada" | grep -q "El resto escondido" && echo "$portada" | grep -q "Seguir leyendo «Post largo»"'
+lurl=$(echo "$portada" | grep -o 'href="[^"]*#seguir-leyendo"' | head -1 | sed 's/href="//;s/#seguir-leyendo"//')
+ok "la entrada tiene el texto completo" 'p=$(curl -s $R "http://prueba.localhost:8080$lurl"); echo "$p" | grep -q "El gancho" && echo "$p" | grep -q "El resto escondido" && echo "$p" | grep -q "id=\"seguir-leyendo\""'
+ok "el editor conserva la marca" 'curl -s $R -b $J1 $P/b/prueba/post/$LPID | grep -q "&lt;!--more--&gt;"'
+ok "el feed lleva el texto completo" 'curl -s $R http://prueba.localhost:8080/feed.xml | grep -q "El resto escondido"'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

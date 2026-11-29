@@ -34,13 +34,14 @@
         <button type="button" data-accion="subir" title="Subir una imagen desde tu ordenador">Subir imagen</button>
         <button type="button" data-accion="imagen" title="Imagen desde una URL">Imagen (URL)</button>
         <button type="button" data-cmd="removeFormat" title="Quitar formato">Limpiar</button>
+        <button type="button" data-accion="mas" title="Lo de encima se ve en la portada; lo de debajo, al pulsar «Seguir leyendo»">✂ Seguir leyendo</button>
       </div>
-      <div class="visual" id="visual" contenteditable="true">{{ (post.body_html if post else "")|safe }}</div>
+      <div class="visual" id="visual" contenteditable="true">{{ contenido_visual|safe }}</div>
     </div>
     <div id="zona-md" {% if formato != "markdown" %}class="oculto"{% endif %}>
-      <textarea id="texto-md" class="codigo">{% if post and post.format == "markdown" %}{{ post.body_source }}{% elif post %}{{ post.body_html }}{% endif %}</textarea>
-      <p><button type="button" class="secundario" data-accion="subir-md">Subir imagen</button></p>
-      <p class="ayuda">**negrita**, *cursiva*, [enlace](https://…), ![imagen](https://…), # título, &gt; cita, - lista</p>
+      <textarea id="texto-md" class="codigo">{% if post and post.format == "markdown" %}{{ post.body_source }}{% elif post %}{{ contenido_html }}{% endif %}</textarea>
+      <p><button type="button" class="secundario" data-accion="subir-md">Subir imagen</button> <button type="button" class="secundario" data-accion="mas-md" title="Lo de encima se ve en la portada; lo de debajo, al pulsar «Seguir leyendo»">✂ Seguir leyendo</button></p>
+      <p class="ayuda">✂ Seguir leyendo pone la marca <code>&lt;!--more--&gt;</code>: en la portada solo se verá lo de encima, con un enlace al resto. **negrita**, *cursiva*, [enlace](https://…), ![imagen](https://…), # título, &gt; cita, - lista</p>
     </div>
     <input type="file" id="archivo-editor" accept="image/jpeg,image/png,image/gif,image/webp" class="oculto">
     <p id="estado-subida" class="ayuda"></p>

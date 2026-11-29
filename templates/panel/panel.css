@@ -85,3 +85,6 @@ table.mini{width:100%;border-collapse:collapse;font-size:14px}
 .mini .corta{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .actividad td:first-child{white-space:nowrap}
 .en-linea{display:flex;gap:8px;align-items:center;margin:0}.en-linea input{margin:0}
+
+.visual hr#seguir-leyendo{border:0;border-top:2px dashed var(--acento);margin:1.6em 0;overflow:visible;text-align:center;height:0}
+.visual hr#seguir-leyendo::after{content:"✂ Seguir leyendo: lo de encima se ve en la portada";position:relative;top:-.75em;padding:0 .6em;background:var(--carta);color:var(--acento);font-size:13px}

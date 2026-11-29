@@ -221,7 +221,7 @@ fn herramientas(a: &Agente) -> Vec<Value> {
         }), &["id"], true));
         v.push(h("crear_entrada", "Crear una entrada", "Crea una entrada. Por defecto queda como borrador; con publicar=true se publica y el blog se regenera.", json!({
             "titulo": { "type": "string", "maxLength": 200, "description": "Admite etiquetas de formato (<b>, <i>…)" },
-            "texto": { "type": "string", "description": "Cuerpo de la entrada" },
+            "texto": { "type": "string", "description": "Cuerpo de la entrada. Para que la portada muestre solo el comienzo con un enlace «Seguir leyendo», pon <!--more--> donde acaba ese comienzo." },
             "formato": { "type": "string", "enum": ["markdown", "html"], "description": "Por defecto markdown" },
             "publicar": { "type": "boolean", "description": "Por defecto false (borrador)" },
             "comentarios": { "type": "boolean", "description": "Si admite comentarios (solo si eres dueño del blog)" },
@@ -424,14 +424,14 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 "url": url_entrada(st, a, &p), "admite_comentarios": p.comments_enabled,
                 "categorias": crate::categorias::de_entrada(&st.db, p.id).await?,
                 "nota": if p.body_source.is_empty() && !p.body_html.is_empty() { "Entrada importada de Movable Type: su texto está en html" } else { "" },
-                "html": if p.body_source.is_empty() { p.body_html.clone() } else { String::new() },
+                "html": if p.body_source.is_empty() { format!("{}{}", p.body_html, p.body_more_html.as_deref().map(|m| format!("<!--more-->{m}")).unwrap_or_default()) } else { String::new() },
             }))
         }
         "crear_entrada" | "editar_entrada" => {
             let existente = if nombre == "editar_entrada" { Some(entrada_editable(st, a, n(x, "id").unwrap_or(0)).await?) } else { None };
             let e = existente.as_ref();
             // las importadas de MT no tienen texto original: se edita su HTML
-            let texto_actual = e.map(|p| if p.body_source.is_empty() { p.body_html.clone() } else { p.body_source.clone() });
+            let texto_actual = e.map(|p| if p.body_source.is_empty() { format!("{}{}", p.body_html, p.body_more_html.as_deref().map(|m| format!("<!--more-->{m}")).unwrap_or_default()) } else { p.body_source.clone() });
             let formato_actual = e.map(|p| if p.body_source.is_empty() { "html".to_string() } else { p.format.clone() });
             let datos = DatosEntrada {
                 titulo: s(x, "titulo").map(String::from).or(e.map(|p| p.title.clone())).unwrap_or_default(),

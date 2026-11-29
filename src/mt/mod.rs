@@ -70,6 +70,8 @@ struct Entry {
     out_id: i64,
     title: String,
     html: String,
+    /// continuación (extended entry de MT, «Seguir leyendo»); vacía si no hay
+    more: String,
     date: NaiveDateTime,
     author: String,
     url: String,
@@ -123,6 +125,9 @@ pub struct Data {
     comentarios_vistos: Cell<bool>,
     /// Se está generando HTML (no RSS/CSS/JS): los títulos llevan sus etiquetas de formato
     salida_html: Cell<bool>,
+    /// La plantilla que se genera usa <MTEntryMore> / <MTEntryIfExtended> (si no, MTEntryBody se apaña)
+    tpl_mas: Cell<bool>,
+    tpl_ext: Cell<bool>,
 }
 
 /// Identificador que ven las plantillas (MTEntryID): el de MT si se importó; si no, 10.000.000 + id.
@@ -162,6 +167,7 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
                 out_id: legacy.get(&p.id).copied().unwrap_or(NEW_ID_OFFSET + p.id),
                 title: p.title.clone(),
                 html: p.body_html.clone(),
+                more: p.body_more_html.clone().unwrap_or_default(),
                 date: p.published_at.unwrap_or(p.updated_at),
                 author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
                 url: format!("{blog_url}{path}"),
@@ -249,6 +255,8 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
         solo_entrada: Cell::new(false),
         comentarios_vistos: Cell::new(false),
         salida_html: Cell::new(true),
+        tpl_mas: Cell::new(true),
+        tpl_ext: Cell::new(true),
     })
 }
 
@@ -263,6 +271,7 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
         let vars: &[&str] = if portada { &["main_index"] } else { &["archive_index"] };
         let ext = of.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
         d.salida_html.set(!matches!(ext.as_str(), "xml" | "rdf" | "rss" | "atom" | "css" | "js" | "txt" | "json"));
+        marcar_plantilla(d, &t.text);
         let page = render_page_vars(d, &parse::parse(&t.text), Page::Index, vars);
         out.push((format!("/{}", of.trim_start_matches('/')), finish(d, of, page)));
     }
@@ -275,7 +284,9 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
             d.templates.iter().find(|t| t.kind == "index" && t.outfile.as_deref().is_some_and(|o| o.trim_start_matches('/').to_ascii_lowercase().starts_with("index.")))
         })
     });
-    let nodes = propia.or(prestada.flatten()).map(|t| parse::parse(&t.text));
+    let tpl_entrada = propia.or(prestada.flatten());
+    marcar_plantilla(d, tpl_entrada.map(|t| t.text.as_str()).unwrap_or(""));
+    let nodes = tpl_entrada.map(|t| parse::parse(&t.text));
     d.solo_entrada.set(propia.is_none());
     for (i, e) in d.entries.iter().enumerate() {
         d.comentarios_vistos.set(false);
@@ -292,6 +303,7 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
             d.templates.iter().find(|t| t.kind == "index" && t.outfile.as_deref().is_some_and(|o| o.trim_start_matches('/').to_ascii_lowercase().starts_with("index.")))
         });
         if let Some(t) = tpl {
+            marcar_plantilla(d, &t.text);
             let nodes = parse::parse(&t.text);
             for c in (0..d.cats.len()).filter(|&c| !d.cats[c].entries.is_empty()) {
                 let path = category_path(d, c);
@@ -300,6 +312,7 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
         }
     }
     if let Some(t) = find_tpl(d, "archive", d.mt.monthly_template.as_deref()) {
+        marcar_plantilla(d, &t.text);
         let nodes = parse::parse(&t.text);
         for &(y, m) in &d.months {
             let path = monthly_path(d, y, m);
@@ -388,6 +401,15 @@ fn resolver(blog_url: &str, dir: &str, url: &str) -> Option<String> {
     Some(format!("/{}", partes.join("/")))
 }
 
+/// ¿Usa la plantilla (o los módulos del blog) <MTEntryMore> / <MTEntryIfExtended>?
+fn marcar_plantilla(d: &Data, texto: &str) {
+    let modulos = |etiqueta: &str| d.templates.iter().any(|t| (t.kind == "module" || t.kind == "widget") && t.text.to_ascii_lowercase().contains(etiqueta));
+    let t = texto.to_ascii_lowercase();
+    let mas = t.contains("mtentrymore") || modulos("mtentrymore");
+    d.tpl_mas.set(mas);
+    d.tpl_ext.set(mas || t.contains("mtentryifextended") || modulos("mtentryifextended"));
+}
+
 /// Página de entrada sin plantilla ninguna: título, fecha y texto (los comentarios los añade completar_entrada)
 fn pagina_minima(d: &Data, e: &Entry) -> String {
     let t = render::titulo_html(&e.title);
@@ -399,7 +421,7 @@ fn pagina_minima(d: &Data, e: &Entry) -> String {
         blog = render::escape(&d.blog.title),
         url = d.blog_url,
         fecha = e.date.format("%d/%m/%Y"),
-        cuerpo = sanitize_html_output(&e.html),
+        cuerpo = sanitize_html_output(&format!("{}{}", e.html, e.more)),
     )
 }
 
@@ -797,7 +819,7 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
         "staticwebpath" | "publishurl" => "/MT/".into(),
         "searchstring" | "cclicenserdf" | "blogcclicenseurl" | "blogcclicenseimage" | "usersessionstate"
         | "entrytrackbackdata" | "entrytrackbacklink" | "commentemail" | "commentauthoridentity" | "commentparentid"
-        | "entrykeywords" | "entrymore" | "signinlink" | "signoutlink" | "remotesigninlink"
+        | "entrykeywords" | "signinlink" | "signoutlink" | "remotesigninlink"
         | "commenternamethunk" | "commenterusernamethunk" | "entrytags" | "trackbackscripturl" | "blogtimezone" | "pagetitle" => String::new(),
         // categorías
         "categorylabel" | "categorybasename" | "categorydescription" | "categoryarchivelink" | "categoryarchiveurl" | "categorycount" | "categoryid" => {
@@ -884,7 +906,20 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
         }
         // entrada
         "entrytitle" => titulo(d, &e?.title),
-        "entrybody" | "entrycontent" => e?.html.clone(),
+        "entrybody" | "entrycontent" => {
+            let e = e?;
+            let en_su_pagina = matches!(ctx.page, Page::Individual(p) if cur_entry(ctx) == Some(p));
+            if e.more.is_empty() || (en_su_pagina && d.tpl_mas.get()) || (!en_su_pagina && d.tpl_ext.get()) {
+                e.html.clone()
+            } else if en_su_pagina {
+                // plantilla sin <MTEntryMore>: el texto completo
+                format!("{}<a id=\"more\"></a>{}", e.html, e.more)
+            } else {
+                // plantilla sin «Continúa leyendo»: se añade el enlace
+                format!("{}<p class=\"zl-seguir\"><a href=\"{}#more\">Seguir leyendo…</a></p>", e.html, e.url)
+            }
+        }
+        "entrymore" => e?.more.clone(),
         "entryexcerpt" => {
             let words: usize = attr(a, "words").and_then(|w| w.parse().ok()).unwrap_or(40);
             let txt = ammonia::Builder::empty().clean(&e?.html).to_string();
@@ -1126,7 +1161,7 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
                 render(d, body, &c, out);
             }
         }
-        "entryifextended" | "entryifallowpings" | "ifpingsactive" | "ifpingsallowed" | "blogifcclicense" | "ifregistrationallowed"
+        "entryifallowpings" | "ifpingsactive" | "ifpingsallowed" | "blogifcclicense" | "ifregistrationallowed"
         | "ifallowcommenthtml" | "entryiftagged" | "iftagsearch" | "ifcommentparent" | "ifregistrationrequired" | "ifexternaluserregistrationallowed"
         | "ifcommenterregistrationallowed" | "ifnonempty_tags" | "ifisancestor" | "ifstraightsearch"
         | "ifdynamic" | "ifloggedin" | "ifcommentsmoderated" | "ifneedemail" | "blogifcommentsmoderated" | "iftypekeytoken" | "pageifnotvisible" => cond(false, out),
@@ -1140,6 +1175,7 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
             let t = attr(a, "archive_type").or(attr(a, "type")).unwrap_or("");
             cond(t.eq_ignore_ascii_case("Individual") || t.eq_ignore_ascii_case("Monthly") || (t.eq_ignore_ascii_case("Category") && !d.cats.is_empty()), out)
         }
+        "entryifextended" => cond(cur_entry(ctx).is_some_and(|i| !d.entries[i].more.is_empty()), out),
         "entryifcategory" | "ifcategory" => {
             let etiqueta = attr(a, "label").or(attr(a, "category")).or(attr(a, "name"));
             let ok = if name == "entryifcategory" {

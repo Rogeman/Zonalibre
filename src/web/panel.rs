@@ -492,9 +492,21 @@ async fn post_form_page(st: &AppState, s: &Session, blog: &Blog, role: &str, pos
         None => Vec::new(),
     };
     let categorias_blog = crate::categorias::del_blog(&st.db, blog.id).await?;
+    // el editor carga el HTML guardado: comienzo + marca + continuación (si no, se perdería al guardar)
+    let mas = post.and_then(|p| p.body_more_html.as_deref()).filter(|m| !m.trim().is_empty());
+    let base_html = post.map(|p| p.body_html.as_str()).unwrap_or("");
+    let contenido_visual = match mas {
+        Some(m) => format!("{base_html}<hr id=\"seguir-leyendo\">{m}"),
+        None => base_html.to_string(),
+    };
+    let contenido_html = match mas {
+        Some(m) => format!("{base_html}\n\n<!--more-->\n\n{m}"),
+        None => base_html.to_string(),
+    };
     page("post_form.html", context! {
         blog => Serde(blog), role => role, post => Serde(post), error => error, post_url => url, ok => ok,
         categorias_entrada => categorias_entrada, categorias_blog => Serde(categorias_blog),
+        contenido_visual => contenido_visual, contenido_html => contenido_html,
         comments_default => blog.comments_default,
         ..base(st, s).await?
     })
@@ -602,7 +614,7 @@ pub(super) async fn guardar_entrada(
     };
     let (texto, movidas) = super::images::ordenar_en_entrada(st, blog, existing.map(|p| p.id), &slug_final, &f.texto).await?;
     let f = DatosEntrada { texto, ..f };
-    let html = render::post_html(formato, &f.texto);
+    let (html, mas) = render::post_html_partido(formato, &f.texto);
     let publish = f.publicar;
     let status = if publish { "published" } else { "draft" };
     // Solo el dueño decide si hay comentarios; los autores heredan el valor por defecto del blog.
@@ -616,20 +628,20 @@ pub(super) async fn guardar_entrada(
             // si ya estaba publicado, mantener el slug para no romper la URL
             let slug = if p.published_at.is_some() { p.slug.clone() } else { slug };
             sqlx::query(
-                "UPDATE posts SET title = ?, slug = ?, format = ?, body_source = ?, body_html = ?, status = ?,
+                "UPDATE posts SET title = ?, slug = ?, format = ?, body_source = ?, body_html = ?, body_more_html = ?, status = ?,
                  comments_enabled = ?, published_at = ?, updated_at = ? WHERE id = ?",
             )
-            .bind(&titulo).bind(&slug).bind(formato).bind(&f.texto).bind(&html).bind(status)
+            .bind(&titulo).bind(&slug).bind(formato).bind(&f.texto).bind(&html).bind(&mas).bind(status)
             .bind(comments).bind(published_at).bind(now).bind(p.id)
             .execute(&st.db)
             .await?;
             p.id
         }
         None => sqlx::query_scalar(
-            "INSERT INTO posts (blog_id, author_id, title, slug, format, body_source, body_html, status, comments_enabled, published_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO posts (blog_id, author_id, title, slug, format, body_source, body_html, body_more_html, status, comments_enabled, published_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
-        .bind(blog.id).bind(user_id).bind(&titulo).bind(&slug).bind(formato).bind(&f.texto).bind(&html)
+        .bind(blog.id).bind(user_id).bind(&titulo).bind(&slug).bind(formato).bind(&f.texto).bind(&html).bind(&mas)
         .bind(status).bind(comments).bind(if publish { Some(now) } else { None })
         .fetch_one(&st.db)
         .await?,

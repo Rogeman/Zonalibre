@@ -88,6 +88,8 @@ pub struct Post {
     pub format: String,
     pub body_source: String,
     pub body_html: String,
+    /// continuación («Seguir leyendo»), ya saneada
+    pub body_more_html: Option<String>,
     pub status: String,
     pub comments_enabled: bool,
     pub published_at: Option<NaiveDateTime>,
@@ -110,7 +112,7 @@ pub const USER_COLS: &str =
     "id, username, email, password_hash, display_name, is_admin, email_verified, disabled";
 pub const BLOG_COLS: &str =
     "id, name, title, description, theme, settings, comments_default, moderate_comments, design, comment_days";
-pub const POST_COLS: &str = "id, blog_id, author_id, title, slug, format, body_source, body_html, status, comments_enabled, published_at, legacy_path, updated_at";
+pub const POST_COLS: &str = "id, blog_id, author_id, title, slug, format, body_source, body_html, body_more_html, status, comments_enabled, published_at, legacy_path, updated_at";
 
 pub async fn blog_by_name(db: &Db, name: &str) -> Result<Option<Blog>> {
     Ok(sqlx::query_as::<_, Blog>(sqlx::AssertSqlSafe(format!("SELECT {BLOG_COLS} FROM blogs WHERE name = ?")))
