@@ -126,6 +126,8 @@
                                     <td width="207"><a href='{{ p.blog_url }}' target='_blank' class='IndiceTituloBlog'>{{ p.blog }}</a></td>
                                     <td width="207" class='linkalpostdelblog'><a href='{{ p.url }}' target='_blank' title="{{ p.descripcion }}" class='linkalpostdelblog'>{{ p.titulo }}</a></td>
                                   </tr>
+{% else %}
+                                  <tr><td class='indicefechablog'>Nadie ha publicado nada en el último año. ¡Anímate!</td></tr>
 {% endfor %}
                                 </table>
                               </table></td>

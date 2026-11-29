@@ -14,6 +14,8 @@ use std::sync::OnceLock;
 /// Blogs que la portada antigua no mostraba (ids de Movable Type)
 const OCULTOS: [i64; 8] = [9022, 343, 537, 228, 750, 2762, 5014, 5495];
 const CUANTOS: i64 = 50;
+/// Solo lo publicado en el último año
+const DIAS: i64 = 365;
 const MAX_CROMOS: usize = 18;
 const MESES: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -62,10 +64,11 @@ pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
     let ocultos = OCULTOS.map(|i| i.to_string()).join(",");
     let filas: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT p.id, b.name, b.title, b.legacy_dir FROM posts p JOIN blogs b ON b.id = p.blog_id
-         WHERE p.status = 'published' AND p.published_at <= ? AND (b.legacy_mt_id IS NULL OR b.legacy_mt_id NOT IN ({ocultos}))
+         WHERE p.status = 'published' AND p.published_at <= ? AND p.published_at > ? AND (b.legacy_mt_id IS NULL OR b.legacy_mt_id NOT IN ({ocultos}))
          ORDER BY p.published_at DESC, p.id DESC LIMIT {CUANTOS}"
     )))
     .bind(db::now())
+    .bind(db::now() - chrono::Duration::days(DIAS))
     .fetch_all(db)
     .await?;
     let ids = filas.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(",");
