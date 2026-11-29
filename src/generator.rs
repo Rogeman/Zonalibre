@@ -23,6 +23,9 @@ fn env() -> &'static Environment<'static> {
     ENV.get_or_init(|| {
         let mut e = Environment::new();
         e.set_formatter(crate::render::template_formatter);
+        // títulos con etiquetas de formato (<b>, <u>...): se aplican en la página y se quitan en <title>
+        e.add_filter("titulo", |s: String| minijinja::Value::from_safe_string(crate::render::titulo_html(&s)));
+        e.add_filter("sin_html", |s: String| crate::render::sin_etiquetas(&s));
         e.add_template("base.html", include_str!("../templates/blog/base.html")).unwrap();
         e.add_template("index.html", include_str!("../templates/blog/index.html")).unwrap();
         e.add_template("post.html", include_str!("../templates/blog/post.html")).unwrap();
@@ -333,7 +336,7 @@ fn atom_feed(cfg: &Config, blog: &Blog, posts: &[Post], views: &[PostView]) -> S
     for (p, v) in posts.iter().zip(views.iter()).take(20) {
         x.push_str(&format!(
             "<entry>\n<title>{}</title>\n<link href=\"{base}{}\"/>\n<id>{base}{}</id>\n<published>{}</published>\n<updated>{}</updated>\n<content type=\"html\">{}</content>\n</entry>\n",
-            e(&p.title),
+            e(&crate::render::sin_etiquetas(&p.title)),
             v.url,
             v.url,
             p.published_at.as_ref().map(rfc3339).unwrap_or_default(),

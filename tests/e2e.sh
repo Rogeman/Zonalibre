@@ -153,4 +153,12 @@ ok "tras salir, la cookie vieja no vale" '[ "$(code -b $J1 $P/b/prueba)" = 303 ]
 ok "login malo" 'curl -s $R -X POST $P/entrar -d usuario=roge -d password=mala | grep -q "incorrectos"'
 ok "login bueno" '[ "$(code -c $J1 -X POST $P/entrar -d usuario=roge -d password=unacontrasenalarga)" = 303 ] && [ "$(code -b $J1 $P/b/prueba)" = 200 ]'
 ok "cabeceras de seguridad en el panel" 'curl -s $R -I $P/entrar | grep -qi "content-security-policy"'
+# 11. títulos con etiquetas de formato: se aplican, saneadas
+T=$(csrf $J1)
+code -b $J1 -X POST $P/b/prueba/post/nuevo -d csrf=$T --data-urlencode 'titulo=Título <u><b>5603</b></u> <script>x()</script>' -d formato=markdown -d texto=hola -d accion=publicar >/dev/null
+u2=$(curl -s $R http://prueba.localhost:8080/ | grep -o 'href="/[0-9]\{4\}/[0-9]\{2\}/titulo[^"]*\.html"' | head -1 | sed 's/href="//;s/"//')
+page=$(curl -s $R http://prueba.localhost:8080$u2)
+ok "título con <b> aplicado" 'echo "$page" | grep -q "<h1 class=\"entrada-titulo\">Título <u><b>5603</b></u>"'
+ok "título sin <script>" '! echo "$page" | grep -q "<script" && echo "$page" | grep -q "&lt;script&gt;"'
+ok "<title> sin etiquetas" 'echo "$page" | grep -q "<title>Título 5603 x() ·"'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

@@ -93,6 +93,65 @@ pub fn escape(s: &str) -> String {
     o
 }
 
+/// Título con HTML: se aplican solo las etiquetas de formato (negrita, cursiva, subrayado...),
+/// sin atributos y siempre cerradas; todo lo demás se escapa. Ej.: "<u><b>5603</b></u>".
+pub fn titulo_html(s: &str) -> String {
+    const PERMITIDAS: [&str; 15] = ["b", "strong", "i", "em", "u", "s", "strike", "del", "ins", "sub", "sup", "small", "big", "span", "font"];
+    let mut out = String::with_capacity(s.len());
+    let mut abiertas: Vec<&str> = Vec::new();
+    let mut resto = s;
+    while let Some(ini) = resto.find('<') {
+        out.push_str(&escape(&resto[..ini]));
+        let tras = &resto[ini..];
+        let Some(fin) = tras.find('>') else {
+            out.push_str(&escape(tras));
+            resto = "";
+            break;
+        };
+        let dentro = &tras[1..fin];
+        let cierre = dentro.starts_with('/');
+        let nombre: String = dentro.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+        let resto_etiqueta = &dentro.trim_start_matches('/')[nombre.len()..];
+        let valida = !nombre.is_empty() && (resto_etiqueta.is_empty() || resto_etiqueta.starts_with(char::is_whitespace) || resto_etiqueta.trim() == "/");
+        if nombre == "br" && valida && !cierre {
+            out.push_str("<br>");
+        } else if let (true, Some(&n)) = (valida, PERMITIDAS.iter().find(|p| **p == nombre)) {
+            if !cierre {
+                out.push_str(&format!("<{n}>"));
+                abiertas.push(n);
+            } else if let Some(pos) = abiertas.iter().rposition(|a| *a == n) {
+                // cierra también las que quedaron abiertas dentro
+                for a in abiertas.drain(pos..).rev() {
+                    out.push_str(&format!("</{a}>"));
+                }
+            }
+        } else {
+            out.push_str(&escape(&tras[..=fin]));
+        }
+        resto = &tras[fin + 1..];
+    }
+    out.push_str(&escape(resto));
+    for a in abiertas.into_iter().rev() {
+        out.push_str(&format!("</{a}>"));
+    }
+    out
+}
+
+/// Texto sin etiquetas (para <title> y atributos): "<u><b>5603</b></u>" -> "5603"
+pub fn sin_etiquetas(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut dentro = false;
+    for c in s.chars() {
+        match c {
+            '<' => dentro = true,
+            '>' if dentro => dentro = false,
+            _ if !dentro => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// "¡Hola, Señor Pingüino!" -> "hola-senor-pinguino"
 pub fn slugify(s: &str) -> String {
     let ascii = deunicode::deunicode(s).to_lowercase();
@@ -249,4 +308,24 @@ pub fn template_formatter(
         }
     }
     minijinja::escape_formatter(out, state, value)
+}
+
+#[cfg(test)]
+mod tests_titulos {
+    use super::{sin_etiquetas, titulo_html};
+
+    #[test]
+    fn titulos() {
+        assert_eq!(titulo_html("<u><b>5603</b></u>"), "<u><b>5603</b></u>");
+        assert_eq!(titulo_html("Hola <B>mundo"), "Hola <b>mundo</b>");
+        assert_eq!(titulo_html(r#"<font color="red">rojo</font>"#), "<font>rojo</font>");
+        assert_eq!(titulo_html("<script>alert(1)</script>"), "&lt;script&gt;alert(1)&lt;/script&gt;");
+        assert_eq!(titulo_html(r#"<b onmouseover="x()">a</b>"#), "<b>a</b>");
+        assert_eq!(titulo_html("<a href=x>enlace</a>"), "&lt;a href=x&gt;enlace&lt;/a&gt;");
+        assert_eq!(titulo_html("1 < 2 & 3 > 2"), "1 &lt; 2 &amp; 3 &gt; 2");
+        assert_eq!(titulo_html("</b>suelto<i>x"), "suelto<i>x</i>");
+        assert_eq!(titulo_html("<b><i>x</b>"), "<b><i>x</i></b>");
+        assert_eq!(titulo_html("<bogus>"), "&lt;bogus&gt;");
+        assert_eq!(sin_etiquetas("<u><b>5603</b></u> · Blog"), "5603 · Blog");
+    }
 }

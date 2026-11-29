@@ -2,7 +2,7 @@
 {% block main %}
 {% for p in posts %}
 <article class="entrada">
-  <h2 class="entrada-titulo"><a href="{{ p.url }}">{{ p.title }}</a></h2>
+  <h2 class="entrada-titulo"><a href="{{ p.url }}">{{ p.title|titulo }}</a></h2>
   <p class="fecha">{{ p.date }}{% if p.author %} · {{ p.author }}{% endif %}</p>
   <div class="cuerpo">{{ p.html|safe }}</div>
   <p class="pie-entrada"><a href="{{ p.url }}">Enlace permanente</a>{% if p.comments_enabled or p.comment_count %} · <a href="{{ p.url }}#comentarios">{{ p.comment_count }} comentario{% if p.comment_count != 1 %}s{% endif %}</a>{% endif %}</p>

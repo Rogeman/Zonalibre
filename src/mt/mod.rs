@@ -106,6 +106,8 @@ pub struct Data {
     solo_entrada: Cell<bool>,
     /// La página que se está generando ha mostrado la lista de comentarios (<MTComments>)
     comentarios_vistos: Cell<bool>,
+    /// Se está generando HTML (no RSS/CSS/JS): los títulos llevan sus etiquetas de formato
+    salida_html: Cell<bool>,
 }
 
 /// Identificador que ven las plantillas (MTEntryID): el de MT si se importó; si no, 10.000.000 + id.
@@ -213,6 +215,7 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
         unknown: RefCell::new(BTreeSet::new()),
         solo_entrada: Cell::new(false),
         comentarios_vistos: Cell::new(false),
+        salida_html: Cell::new(true),
     })
 }
 
@@ -224,11 +227,14 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
         // la portada puede llamarse "Main Index", "Principal", "Index"...: lo que cuenta es que genere index.*
         let portada = t.name.eq_ignore_ascii_case("Main Index") || of.trim_start_matches('/').to_ascii_lowercase().starts_with("index.");
         let vars: &[&str] = if portada { &["main_index"] } else { &["archive_index"] };
+        let ext = of.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        d.salida_html.set(!matches!(ext.as_str(), "xml" | "rdf" | "rss" | "atom" | "css" | "js" | "txt" | "json"));
         let page = render_page_vars(d, &parse::parse(&t.text), Page::Index, vars);
         out.push((format!("/{}", of.trim_start_matches('/')), finish(d, of, page)));
     }
     // Páginas de entrada. Si el blog no tiene plantilla de entrada (comentaba en ventana emergente o
     // nunca la tuvo), se usa la de archivo o la portada mostrando solo esa entrada; sin ninguna, una página mínima.
+    d.salida_html.set(true);
     let propia = find_tpl(d, "individual", d.mt.individual_template.as_deref());
     let prestada = propia.is_none().then(|| {
         find_tpl(d, "archive", d.mt.monthly_template.as_deref()).or_else(|| {
@@ -256,13 +262,22 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
     out
 }
 
+/// En <title> no se ven las etiquetas: se quitan (los títulos con <b>, <u>... de las entradas)
+fn titulo_sin_etiquetas(html: &str) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex_lite::Regex::new(r"(?is)(<title\b[^>]*>)(.*?)(</title\s*>)").unwrap());
+    re.replace(html, |c: &regex_lite::Captures| format!("{}{}{}", &c[1], render::sin_etiquetas(&c[2]), &c[3])).to_string()
+}
+
 /// Página de entrada sin plantilla ninguna: título, fecha y texto (los comentarios los añade completar_entrada)
 fn pagina_minima(d: &Data, e: &Entry) -> String {
-    let t = render::escape(&e.title);
+    let t = render::titulo_html(&e.title);
     format!(
-        r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{t} · {blog}</title>
+        r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{} · {blog}</title>
 <style>body{{font:17px/1.6 Georgia,serif;max-width:40em;margin:2em auto;padding:0 1em;color:#222;background:#fff}}a{{color:#a33}}</style></head>
 <body><p><a href="{url}/">{blog}</a></p><h1>{t}</h1><p><small>{fecha}</small></p><div>{cuerpo}</div></body></html>"#,
+        render::escape(&render::sin_etiquetas(&e.title)),
         blog = render::escape(&d.blog.title),
         url = d.blog_url,
         fecha = e.date.format("%d/%m/%Y"),
@@ -322,7 +337,8 @@ fn finish(d: &Data, path: &str, body: String) -> String {
     } else if p.ends_with(".xml") || p.ends_with(".rdf") || p.ends_with(".js") {
         body
     } else {
-        formularios_comentarios(&d.cfg.panel_url, |id| d.entries.iter().find(|e| e.out_id == id).map(|e| (e.id, e.comments_enabled)), &sanitize_html_output(&body))
+        let html = formularios_comentarios(&d.cfg.panel_url, |id| d.entries.iter().find(|e| e.out_id == id).map(|e| (e.id, e.comments_enabled)), &sanitize_html_output(&body));
+        titulo_sin_etiquetas(&html)
     }
 }
 
@@ -589,6 +605,11 @@ fn truthy(a: &Attrs, k: &str) -> bool {
 
 // ------------------------------------------------------------ funciones
 
+/// Título de entrada o de blog: en HTML se aplican sus etiquetas de formato (saneadas); en RSS, escapado
+fn titulo(d: &Data, s: &str) -> String {
+    if d.salida_html.get() { render::titulo_html(s) } else { escape_title(s) }
+}
+
 fn escape_title(s: &str) -> String {
     s.replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
@@ -607,7 +628,7 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
     };
     Some(match name {
         // blog
-        "blogname" => escape_title(&d.blog.title),
+        "blogname" => titulo(d, &d.blog.title),
         "blogdescription" => {
             if d.mt.description_html.trim().is_empty() {
                 render::escape(&d.blog.description)
@@ -709,7 +730,7 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
             }
         }
         // entrada
-        "entrytitle" => escape_title(&e?.title),
+        "entrytitle" => titulo(d, &e?.title),
         "entrybody" | "entrycontent" => e?.html.clone(),
         "entryexcerpt" => {
             let words: usize = attr(a, "words").and_then(|w| w.parse().ok()).unwrap_or(40);
@@ -730,7 +751,7 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
         "entrybasename" => e?.slug.clone(),
         "entryauthor" | "entryauthordisplayname" | "entryauthornickname" | "entryauthorusername" | "entryauthorlink" | "authordisplayname" | "authorname" => render::escape(&e.map(|x| x.author.clone()).unwrap_or_default()),
         "entrycommentcount" => d.comments.get(&e?.id).map(|v| v.len()).unwrap_or(0).to_string(),
-        "entryblogname" => escape_title(&d.blog.title),
+        "entryblogname" => titulo(d, &d.blog.title),
         "entryblogurl" => format!("{}/", d.blog_url),
         // comentario
         "commentbody" => cmt(d, ctx)?.html.clone(),
@@ -763,11 +784,11 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
         // archivo
         "archivetitle" => {
             if let Some(i) = ctx.arch_entry {
-                escape_title(&d.entries[i].title)
+                titulo(d, &d.entries[i].title)
             } else if let Some((y, m)) = ctx.month {
                 fmt_date(NaiveDate::from_ymd_opt(y, m, 1)?.and_hms_opt(0, 0, 0)?, "%B %Y", es)
             } else {
-                escape_title(&d.blog.title)
+                titulo(d, &d.blog.title)
             }
         }
         "archivelink" | "archiveurl" => {

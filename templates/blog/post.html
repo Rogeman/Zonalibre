@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}{{ post.title }} · {{ blog.title }}{% endblock %}
+{% block title %}{{ post.title|sin_html }} · {{ blog.title }}{% endblock %}
 {% block description %}{{ post.excerpt }}{% endblock %}
 {% block main %}
 <article class="entrada">
-  <h1 class="entrada-titulo">{{ post.title }}</h1>
+  <h1 class="entrada-titulo">{{ post.title|titulo }}</h1>
   <p class="fecha">{{ post.date }}{% if post.author %} · {{ post.author }}{% endif %}</p>
   <div class="cuerpo">{{ post.html|safe }}</div>
 </article>
