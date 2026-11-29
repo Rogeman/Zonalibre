@@ -8,6 +8,11 @@
   body img, body video, body embed, body object { max-width: 100% !important; height: auto !important; position: static !important; float: none !important; }
   body a, body span, body font, body b, body i, body em, body strong { position: static !important; }
   body iframe { max-width: 100% !important; }
+  body #calendar table, body .calendar table, body table.calendar, body table[summary*="alendar"] { display: table !important; width: 100% !important; }
+  body #calendar tbody, body .calendar tbody, body table.calendar tbody, body table[summary*="alendar"] tbody { display: table-row-group !important; }
+  body #calendar tr, body .calendar tr, body table.calendar tr, body table[summary*="alendar"] tr { display: table-row !important; }
+  body #calendar td, body #calendar th, body .calendar td, body .calendar th, body table.calendar td, body table.calendar th, body table[summary*="alendar"] td, body table[summary*="alendar"] th { display: table-cell !important; width: auto !important; text-align: center; }
+  body #calendar caption, body .calendar caption, body table[summary*="alendar"] caption { display: table-caption !important; }
   body div, body table, body td, body th, body tr, body ul, body li, body h1, body h2, body h3, body p { background-image: none !important; min-height: 0 !important; }
   body h1 { font-size: 1.6em !important; line-height: 1.2 !important; }
   body h2 { font-size: 1.35em !important; line-height: 1.25 !important; }
