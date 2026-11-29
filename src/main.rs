@@ -10,6 +10,7 @@ mod import_mt_templates;
 mod mailer;
 mod media;
 mod mt;
+mod portada;
 mod render;
 mod themes;
 mod visitas;
@@ -35,6 +36,8 @@ enum Cmd {
         /// Nombre del blog; si se omite, todos.
         blog: Option<String>,
     },
+    /// Regenera la portada de www (últimos posts)
+    Portada,
     /// Importa las plantillas propias de Movable Type y pasa esos blogs al modo "plantilla propia".
     ImportMtTemplates {
         #[arg(long)]
@@ -100,6 +103,7 @@ async fn main() -> Result<()> {
     std::fs::create_dir_all(&cfg.sites_dir)?;
     match cli.cmd {
         Cmd::Serve => web::serve(cfg, db).await?,
+        Cmd::Portada => portada::generar(&cfg, &db).await?,
         Cmd::Build { blog } => {
             let ids: Vec<i64> = match blog {
                 Some(name) => vec![db::blog_by_name(&db, &name).await?.context("ese blog no existe")?.id],

@@ -35,6 +35,10 @@ pub struct Config {
     pub ip_key: String,
     /// ZL_COMENTARIOS=0 detiene los comentarios en todos los blogs
     pub comentarios: bool,
+    /// Carpeta donde se escribe la portada de www (index.html); sin ella no se genera
+    pub portada_dir: Option<PathBuf>,
+    /// Blogs de la copia antigua (para los «cromos» de la portada)
+    pub legacy_blogs_dir: PathBuf,
     /// Base GeoIP (mmdb de ciudades)
     pub geoip_path: PathBuf,
 }
@@ -76,6 +80,8 @@ impl Config {
             mail_from: get("ZL_MAIL_FROM", "zonalibre <no-responder@zonalibre.org>"),
             comentarios: get("ZL_COMENTARIOS", "1") != "0",
             ip_key: get("ZL_IP_KEY", if dev { "clave-de-desarrollo" } else { "" }),
+            portada_dir: Some(get("ZL_PORTADA_DIR", if dev { "data/portada" } else { "" })).filter(|s| !s.is_empty()).map(PathBuf::from),
+            legacy_blogs_dir: get("ZL_LEGACY_BLOGS", "/opt/zonalibre/produccion/www/html/blog").into(),
             geoip_path: get("ZL_GEOIP", "/var/lib/zonalibre/geo/ciudad.mmdb").into(),
         }
     }

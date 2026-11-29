@@ -792,6 +792,9 @@ pub async fn delete_blog(State(st): State<AppState>, Auth(s): Auth, Path(name): 
     sqlx::query("DELETE FROM blogs WHERE id = ?").bind(blog.id).execute(&st.db).await?;
     generator::remove_blog_dir(&st.cfg, &blog.name, legacy.is_some())?;
     crate::actividad::registrar(&st.db, "blog_borrado", Some(s.user.id), None, &blog.name).await;
+    if let Err(e) = crate::portada::generar(&st.cfg, &st.db).await {
+        tracing::warn!("no se pudo generar la portada: {e:#}");
+    }
     Ok(Redirect::to("/?ok=blog-borrado").into_response())
 }
 

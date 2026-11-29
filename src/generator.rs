@@ -322,6 +322,10 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         std::fs::remove_dir_all(&old)?;
     }
     tracing::info!("blog {} generado ({}): {} entradas en {:?}", blog.name, blog.design, posts.len(), started.elapsed());
+    // la portada de www enseña los últimos posts de todos los blogs
+    if let Err(e) = crate::portada::generar(cfg, db).await {
+        tracing::warn!("no se pudo generar la portada: {e:#}");
+    }
     Ok(())
 }
 

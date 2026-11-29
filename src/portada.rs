@@ -1,0 +1,112 @@
+//! Portada de www.zonalibre.org: «Últimos Post en Zonalibre» y «Cromos», como la antigua index.php,
+//! pero en una página estática que se regenera cada vez que se genera un blog.
+//! La hora relativa («hace 3 h») la calcula el navegador.
+
+use crate::config::Config;
+use crate::db::{self, Db, Post};
+use crate::generator;
+use anyhow::Result;
+use chrono::Datelike;
+use minijinja::{context, Environment};
+use serde::Serialize;
+use std::sync::OnceLock;
+
+/// Blogs que la portada antigua no mostraba (ids de Movable Type)
+const OCULTOS: [i64; 8] = [9022, 343, 537, 228, 750, 2762, 5014, 5495];
+const CUANTOS: i64 = 50;
+const MAX_CROMOS: usize = 18;
+const MESES: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+#[derive(Serialize)]
+struct Fila {
+    t: i64,
+    dia: String,
+    blog: String,
+    blog_url: String,
+    url: String,
+    titulo: String,
+    descripcion: String,
+}
+
+#[derive(Serialize)]
+struct Cromo {
+    nombre: String,
+    url: String,
+    img: String,
+}
+
+fn env() -> &'static Environment<'static> {
+    static ENV: OnceLock<Environment<'static>> = OnceLock::new();
+    ENV.get_or_init(|| {
+        let mut e = Environment::new();
+        e.set_formatter(crate::render::template_formatter);
+        e.add_template("portada.html", include_str!("../templates/www/portada.html")).unwrap();
+        e
+    })
+}
+
+/// Corta a `n` caracteres con "..." (como la portada antigua)
+fn cortar(s: &str, n: usize) -> String {
+    if s.chars().count() > n { format!("{}...", s.chars().take(n).collect::<String>()) } else { s.to_string() }
+}
+
+/// Texto plano de un trozo de HTML, en una línea
+fn texto(html: &str) -> String {
+    let t = ammonia::Builder::empty().clean(html).to_string();
+    let t = t.replace("&amp;", "&").replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
+    let Some(dir) = &cfg.portada_dir else { return Ok(()) };
+    let ocultos = OCULTOS.map(|i| i.to_string()).join(",");
+    let filas: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.id, b.name, b.title, b.legacy_dir FROM posts p JOIN blogs b ON b.id = p.blog_id
+         WHERE p.status = 'published' AND p.published_at <= ? AND (b.legacy_mt_id IS NULL OR b.legacy_mt_id NOT IN ({ocultos}))
+         ORDER BY p.published_at DESC, p.id DESC LIMIT {CUANTOS}"
+    )))
+    .bind(db::now())
+    .fetch_all(db)
+    .await?;
+    let ids = filas.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(",");
+    let todos: Vec<Post> = if ids.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {} FROM posts WHERE id IN ({ids})", db::POST_COLS))).fetch_all(db).await?
+    };
+    let mut posts = Vec::new();
+    let mut cromos: Vec<Cromo> = Vec::new();
+    for (id, nombre, titulo_blog, legacy_dir) in filas {
+        let Some(p) = todos.iter().find(|p| p.id == id) else { continue };
+        let Some(fecha) = p.published_at else { continue };
+        let blog_url = cfg.blog_url(&nombre);
+        let titulo = crate::render::sin_etiquetas(&p.title);
+        let titulo = if titulo.trim().is_empty() { "[Sin Titulo]".to_string() } else { cortar(&titulo.to_lowercase(), 40) };
+        let blog = cortar(&crate::render::sin_etiquetas(&titulo_blog).to_lowercase(), 40);
+        posts.push(Fila {
+            t: fecha.and_utc().timestamp(),
+            dia: format!("{}/{}", fecha.day(), MESES[fecha.month0() as usize]),
+            url: format!("{blog_url}{}", generator::post_path(p)),
+            descripcion: cortar(&texto(&p.body_html), 140),
+            blog: if blog.trim().is_empty() { nombre.clone() } else { blog },
+            blog_url: blog_url.clone(),
+            titulo,
+        });
+        // el «cromo» (botón de 88x31) de los blogs que tenían uno
+        if cromos.len() < MAX_CROMOS && !cromos.iter().any(|c| c.url == blog_url) {
+            let antiguo = legacy_dir.map(|d| cfg.legacy_blogs_dir.join(d).join("archives/cromo.gif"));
+            if cfg.sites_dir.join(&nombre).join("archives/cromo.gif").is_file() || antiguo.is_some_and(|a| a.is_file()) {
+                cromos.push(Cromo { img: format!("{blog_url}/archives/cromo.gif"), url: blog_url, nombre });
+            }
+        }
+    }
+    let html = env().get_template("portada.html")?.render(context! {
+        posts => minijinja::value::Serde(posts), cromos => minijinja::value::Serde(cromos),
+        generada => db::now().format("%d/%m/%Y %H:%M UTC").to_string(),
+    })?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(".index.html.tmp");
+    std::fs::write(&tmp, html)?;
+    std::fs::rename(&tmp, dir.join("index.html"))?;
+    Ok(())
+}
