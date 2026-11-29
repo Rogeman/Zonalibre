@@ -15,7 +15,7 @@ use anyhow::Result;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use parse::{short, Attrs, Node};
 use serde::{Deserialize, Serialize};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -101,6 +101,11 @@ pub struct Data {
     /// todos los comentarios publicados, del más nuevo al más antiguo: (entrada, índice)
     recent_comments: Vec<(usize, usize)>,
     pub unknown: RefCell<BTreeSet<String>>,
+    /// Página de entrada hecha con una plantilla que no es de entrada (el blog no tiene):
+    /// <MTEntries> sin lastn muestra solo esa entrada.
+    solo_entrada: Cell<bool>,
+    /// La página que se está generando ha mostrado la lista de comentarios (<MTComments>)
+    comentarios_vistos: Cell<bool>,
 }
 
 /// Identificador que ven las plantillas (MTEntryID): el de MT si se importó; si no, 10.000.000 + id.
@@ -206,6 +211,8 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
         widgetsets,
         recent_comments,
         unknown: RefCell::new(BTreeSet::new()),
+        solo_entrada: Cell::new(false),
+        comentarios_vistos: Cell::new(false),
     })
 }
 
@@ -220,12 +227,25 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
         let page = render_page_vars(d, &parse::parse(&t.text), Page::Index, vars);
         out.push((format!("/{}", of.trim_start_matches('/')), finish(d, of, page)));
     }
-    if let Some(t) = find_tpl(d, "individual", d.mt.individual_template.as_deref()) {
-        let nodes = parse::parse(&t.text);
-        for (i, e) in d.entries.iter().enumerate() {
-            out.push((e.path.clone(), finish(d, &e.path, render_page_vars(d, &nodes, Page::Individual(i), &["entry_archive", "archive_template"]))));
-        }
+    // Páginas de entrada. Si el blog no tiene plantilla de entrada (comentaba en ventana emergente o
+    // nunca la tuvo), se usa la de archivo o la portada mostrando solo esa entrada; sin ninguna, una página mínima.
+    let propia = find_tpl(d, "individual", d.mt.individual_template.as_deref());
+    let prestada = propia.is_none().then(|| {
+        find_tpl(d, "archive", d.mt.monthly_template.as_deref()).or_else(|| {
+            d.templates.iter().find(|t| t.kind == "index" && t.outfile.as_deref().is_some_and(|o| o.trim_start_matches('/').to_ascii_lowercase().starts_with("index.")))
+        })
+    });
+    let nodes = propia.or(prestada.flatten()).map(|t| parse::parse(&t.text));
+    d.solo_entrada.set(propia.is_none());
+    for (i, e) in d.entries.iter().enumerate() {
+        d.comentarios_vistos.set(false);
+        let html = match &nodes {
+            Some(n) => finish(d, &e.path, render_page_vars(d, n, Page::Individual(i), &["entry_archive", "archive_template"])),
+            None => pagina_minima(d, e),
+        };
+        out.push((e.path.clone(), completar_entrada(d, e, html)));
     }
+    d.solo_entrada.set(false);
     if let Some(t) = find_tpl(d, "archive", d.mt.monthly_template.as_deref()) {
         let nodes = parse::parse(&t.text);
         for &(y, m) in &d.months {
@@ -234,6 +254,51 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// Página de entrada sin plantilla ninguna: título, fecha y texto (los comentarios los añade completar_entrada)
+fn pagina_minima(d: &Data, e: &Entry) -> String {
+    let t = render::escape(&e.title);
+    format!(
+        r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{t} · {blog}</title>
+<style>body{{font:17px/1.6 Georgia,serif;max-width:40em;margin:2em auto;padding:0 1em;color:#222;background:#fff}}a{{color:#a33}}</style></head>
+<body><p><a href="{url}/">{blog}</a></p><h1>{t}</h1><p><small>{fecha}</small></p><div>{cuerpo}</div></body></html>"#,
+        blog = render::escape(&d.blog.title),
+        url = d.blog_url,
+        fecha = e.date.format("%d/%m/%Y"),
+        cuerpo = sanitize_html_output(&e.html),
+    )
+}
+
+/// Asegura que la página de una entrada enseña sus comentarios y, si admite, el enlace para comentar:
+/// muchas plantillas antiguas los tenían en una ventana emergente que ya no existe.
+fn completar_entrada(d: &Data, e: &Entry, html: String) -> String {
+    let lista = d.comments.get(&e.id).filter(|c| !c.is_empty() && !d.comentarios_vistos.get());
+    let enlace = e.comments_enabled && !html.contains("zl-comentar");
+    if lista.is_none() && !enlace {
+        return html;
+    }
+    let mut s = String::from(r#"<div id="comments" class="zl-comentarios" style="max-width:40em;margin:2em auto;padding:0 1em;clear:both">"#);
+    if let Some(cs) = lista {
+        s.push_str(&format!("<h3>{} comentario{}</h3>", cs.len(), if cs.len() == 1 { "" } else { "s" }));
+        for c in cs {
+            let autor = render::escape(&c.author);
+            let autor = if c.url.starts_with("http://") || c.url.starts_with("https://") {
+                format!(r#"<a href="{}" rel="nofollow ugc noopener">{autor}</a>"#, render::escape(&c.url))
+            } else {
+                autor
+            };
+            s.push_str(&format!(r#"<div class="zl-comentario" id="c{:06}">{}<p><small>{autor} · {}</small></p></div>"#, c.id, c.html, c.date.format("%d/%m/%Y %H:%M")));
+        }
+    }
+    if enlace {
+        s.push_str(&format!(r#"<p class="zl-comentar"><a href="{}/comentar/{}" rel="nofollow">Escribe un comentario</a></p>"#, d.cfg.panel_url, e.id));
+    }
+    s.push_str("</div>");
+    match html.to_ascii_lowercase().rfind("</body") {
+        Some(p) => format!("{}{s}{}", &html[..p], &html[p..]),
+        None => html + &s,
+    }
 }
 
 /// Para el editor del panel: qué etiquetas de una plantilla no se reconocen.
@@ -788,6 +853,9 @@ fn entries_for(d: &Data, a: &Attrs, ctx: &Ctx) -> Vec<usize> {
     if attr(a, "category").is_some() || attr(a, "categories").is_some() || attr(a, "tag").is_some() || attr(a, "tags").is_some() {
         return Vec::new(); // aún no hay categorías ni etiquetas
     }
+    if let (true, Page::Individual(i), None) = (d.solo_entrada.get(), ctx.page, attr(a, "lastn")) {
+        return vec![i];
+    }
     let mut v: Vec<usize> = if let Some(day) = ctx.day {
         d.by_day.get(&day).cloned().unwrap_or_default()
     } else if let (Page::Monthly(y, m), None) = (ctx.page, attr(a, "lastn")) {
@@ -943,6 +1011,9 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
         }
         "comments" => {
             let Some(i) = cur_entry(ctx) else { return };
+            if matches!(ctx.page, Page::Individual(p) if p == i) {
+                d.comentarios_vistos.set(true);
+            }
             let list = d.comments.get(&d.entries[i].id).map(|v| v.len()).unwrap_or(0);
             let mut idx: Vec<usize> = (0..list).collect();
             let desc = attr(a, "sort_order").map(|s| s.eq_ignore_ascii_case("descend")).unwrap_or(d.mt.sort_comments.eq_ignore_ascii_case("descend"));
