@@ -607,9 +607,12 @@ pub(super) async fn guardar_entrada(
         }
         slug = format!("{base_slug}-{i}");
     }
-    // las imágenes sueltas que usa pasan a su carpeta (si ya estaba publicada, su slug no cambia)
+    // Una entrada publicada solo cambia de dirección si quien la edita escribe otra distinta
+    // (la vieja se queda redirigiendo a la nueva y los enlaces de zonalibre se actualizan)
+    let muda = existing.is_some_and(|p| p.published_at.is_some() && !f.slug.trim().is_empty() && f.slug.trim() != p.slug && slug != p.slug);
+    // las imágenes sueltas que usa pasan a su carpeta
     let slug_final = match existing {
-        Some(p) if p.published_at.is_some() => p.slug.clone(),
+        Some(p) if p.published_at.is_some() && !muda => p.slug.clone(),
         _ => slug.clone(),
     };
     let (texto, movidas) = super::images::ordenar_en_entrada(st, blog, existing.map(|p| p.id), &slug_final, &f.texto).await?;
@@ -625,8 +628,8 @@ pub(super) async fn guardar_entrada(
         Some(p) => {
             // la fecha de publicación (y con ella la URL) se fija la primera vez que se publica
             let published_at = if publish { p.published_at.or(Some(now)) } else { p.published_at };
-            // si ya estaba publicado, mantener el slug para no romper la URL
-            let slug = if p.published_at.is_some() { p.slug.clone() } else { slug };
+            // si ya estaba publicado, la URL solo cambia si se pidió otra dirección
+            let slug = if p.published_at.is_some() && !muda { p.slug.clone() } else { slug };
             sqlx::query(
                 "UPDATE posts SET title = ?, slug = ?, format = ?, body_source = ?, body_html = ?, body_more_html = ?, status = ?,
                  comments_enabled = ?, published_at = ?, updated_at = ? WHERE id = ?",
@@ -652,14 +655,92 @@ pub(super) async fn guardar_entrada(
     if let Some(c) = &f.categorias {
         crate::categorias::asignar(&st.db, blog.id, id, c).await?;
     }
+    let mut otros_blogs = Vec::new();
+    if let (true, Some(p)) = (muda, existing) {
+        otros_blogs = mudar_direccion(st, blog, p).await?;
+    }
     let was_published = existing.is_some_and(|p| p.status == "published");
-    if publish || was_published {
+    if publish || was_published || muda {
         rebuild(st, blog.id).await?;
+    }
+    if !otros_blogs.is_empty() {
+        let st2 = st.clone();
+        tokio::spawn(async move {
+            for b in otros_blogs {
+                if let Err(e) = generator::build_blog(&st2.cfg, &st2.db, b).await {
+                    tracing::warn!("no se pudo regenerar el blog {b} tras cambiar una dirección: {e:#}");
+                }
+            }
+        });
     }
     let ok = if publish { "publicado" } else if was_published { "despublicado" } else { "guardado" };
     let kind = match ok { "publicado" if existing.is_some() => "entrada_actualizada", "publicado" => "entrada_publicada", "despublicado" => "entrada_despublicada", _ => "borrador_guardado" };
     crate::actividad::registrar(&st.db, kind, Some(user_id), Some(blog.id), &format!("{titulo}{via}")).await;
     Ok(Ok((id, ok)))
+}
+
+/// Tras cambiar el slug de una entrada publicada: la dirección vieja redirige a la nueva y los enlaces
+/// a la vieja en entradas de zonalibre pasan a la nueva. Devuelve los otros blogs que hay que regenerar.
+async fn mudar_direccion(st: &AppState, blog: &Blog, antes: &Post) -> Result<Vec<i64>, AppError> {
+    let vieja = generator::post_path(antes);
+    // con la dirección nueva ya no vale la ruta importada de Movable Type
+    sqlx::query("UPDATE posts SET legacy_path = NULL WHERE id = ?").bind(antes.id).execute(&st.db).await?;
+    let Some(ahora) = db::post_by_id(&st.db, antes.id).await? else { return Ok(Vec::new()) };
+    let nueva = generator::post_path(&ahora);
+    if nueva == vieja {
+        return Ok(Vec::new());
+    }
+    sqlx::query("DELETE FROM post_redirects WHERE blog_id = ? AND path = ?").bind(blog.id).bind(&nueva).execute(&st.db).await?;
+    sqlx::query("INSERT INTO post_redirects (blog_id, path, post_id) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE post_id = VALUES(post_id)")
+        .bind(blog.id).bind(&vieja).bind(antes.id).execute(&st.db).await?;
+    // la vieja también pudo enlazarse como .php (blogs de Movable Type)
+    if let Some(lp) = antes.legacy_path.as_deref().filter(|l| !l.is_empty()) {
+        let lp = if lp.starts_with('/') { lp.to_string() } else { format!("/{lp}") };
+        if lp != vieja {
+            sqlx::query("INSERT INTO post_redirects (blog_id, path, post_id) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE post_id = VALUES(post_id)")
+                .bind(blog.id).bind(&lp).bind(antes.id).execute(&st.db).await?;
+        }
+    }
+    // enlaces internos: con la dirección completa (en cualquier blog) o relativa (en el mismo blog)
+    let url = st.cfg.blog_url(&blog.name);
+    let host = url.split_once("://").map(|(_, h)| h.to_string()).unwrap_or(url);
+    let mut cambios: Vec<(String, String, Option<i64>)> = vec![(format!("//{host}{vieja}"), format!("//{host}{nueva}"), None)];
+    for q in ["\"", "'"] {
+        cambios.push((format!("href={q}{vieja}"), format!("href={q}{nueva}"), Some(blog.id)));
+    }
+    if let Some(lp) = antes.legacy_path.as_deref().filter(|l| l.to_ascii_lowercase().ends_with(".php")) {
+        let lp = if lp.starts_with('/') { lp.to_string() } else { format!("/{lp}") };
+        cambios.push((format!("//{host}{lp}"), format!("//{host}{nueva}"), None));
+    }
+    let mut blogs = std::collections::BTreeSet::new();
+    for (de, a, solo) in cambios {
+        let like = format!("%{}%", de.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let filtro = if solo.is_some() { "AND blog_id = ?" } else { "" };
+        let mut q = sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(format!(
+            "SELECT DISTINCT blog_id FROM posts WHERE (body_source LIKE ? OR body_html LIKE ? OR body_more_html LIKE ?) {filtro}"
+        )))
+        .bind(&like).bind(&like).bind(&like);
+        if let Some(b) = solo {
+            q = q.bind(b);
+        }
+        let afectados = q.fetch_all(&st.db).await?;
+        if afectados.is_empty() {
+            continue;
+        }
+        let mut u = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE posts SET body_source = REPLACE(body_source, ?, ?), body_html = REPLACE(body_html, ?, ?),
+             body_more_html = REPLACE(body_more_html, ?, ?)
+             WHERE (body_source LIKE ? OR body_html LIKE ? OR body_more_html LIKE ?) {filtro}"
+        )))
+        .bind(&de).bind(&a).bind(&de).bind(&a).bind(&de).bind(&a).bind(&like).bind(&like).bind(&like);
+        if let Some(b) = solo {
+            u = u.bind(b);
+        }
+        u.execute(&st.db).await?;
+        blogs.extend(afectados.into_iter().map(|(b,)| b));
+    }
+    blogs.remove(&blog.id);
+    Ok(blogs.into_iter().collect())
 }
 
 pub async fn delete_post(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {
@@ -669,6 +750,9 @@ pub async fn delete_post(State(st): State<AppState>, Auth(s): Auth, Path((name, 
     if let Some(lp) = &post.legacy_path {
         sqlx::query("INSERT IGNORE INTO tombstones (blog_id, path) VALUES (?, ?)").bind(blog.id).bind(lp).execute(&st.db).await?;
     }
+    // sus direcciones antiguas también dan 410
+    sqlx::query("INSERT IGNORE INTO tombstones (blog_id, path) SELECT blog_id, path FROM post_redirects WHERE post_id = ?")
+        .bind(post.id).execute(&st.db).await?;
     sqlx::query("DELETE FROM posts WHERE id = ?").bind(post.id).execute(&st.db).await?;
     rebuild(&st, blog.id).await?;
     crate::actividad::registrar(&st.db, "entrada_borrada", Some(s.user.id), Some(blog.id), &post.title).await;

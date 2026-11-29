@@ -132,7 +132,7 @@ ok "Ana no borra imágenes de Roge" '[ "$(code -b $J2 -X POST $P/b/prueba/imagen
 code -b $J1 -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo="Con foto" -d formato=markdown --data-urlencode "texto=![foto]($img)" -d accion=publicar >/dev/null
 img=$(echo "$img" | sed 's|/grande\.png$|/con-foto/grande.png|')   # al usarla en la entrada pasa a su carpeta
 ok "la imagen sobrevive a regenerar el blog" '[ "$(code $img)" = 200 ]'
-ok "la entrada muestra la imagen" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<img src=\"$img\""'
+ok "la entrada muestra la imagen" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<img [^>]*src=\"$img\""'
 ok "galería lista las 2 imágenes" '[ "$(curl -s $R -b $J1 $P/b/prueba/imagenes | grep -c "<figure")" = 2 ]'
 code -b $J1 -X POST $P/b/prueba/imagenes/$IMGID/borrar -d csrf=$T >/dev/null
 ok "imagen borrada deja de servirse" '[ "$(code $img)" = 404 ]'
@@ -279,4 +279,15 @@ lurl=$(echo "$portada" | grep -o 'href="[^"]*#seguir-leyendo"' | head -1 | sed '
 ok "la entrada tiene el texto completo" 'p=$(curl -s $R "http://prueba.localhost:8080$lurl"); echo "$p" | grep -q "El gancho" && echo "$p" | grep -q "El resto escondido" && echo "$p" | grep -q "id=\"seguir-leyendo\""'
 ok "el editor conserva la marca" 'curl -s $R -b $J1 $P/b/prueba/post/$LPID | grep -q "&lt;!--more--&gt;"'
 ok "el feed lleva el texto completo" 'curl -s $R http://prueba.localhost:8080/feed.xml | grep -q "El resto escondido"'
+# 16. cambiar la dirección de una entrada publicada
+loc=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T --data-urlencode "titulo=Enlaza" -d formato=html --data-urlencode "texto=<p><a href=\"http://prueba.localhost:8080$lurl\">absoluto</a> y <a href=\"$lurl\">relativo</a></p>" -d accion=publicar)
+EPID=$(echo "$loc" | grep -o 'post/[0-9]*' | cut -d/ -f2)
+code -b $J1 -X POST $P/b/prueba/post/$LPID -d csrf=$T --data-urlencode "titulo=Post largo" -d formato=markdown --data-urlencode $'texto=El gancho del principio\n\n<!--more-->\n\nEl resto escondido' -d slug=post-mudado -d accion=publicar >/dev/null
+nurl=$(echo "$lurl" | sed 's#/[^/]*\.html$#/post-mudado.html#')
+ok "la entrada está en su dirección nueva" 'curl -s $R "http://prueba.localhost:8080$nurl" | grep -q "El resto escondido"'
+ok "la dirección vieja lleva a la nueva" 'curl -s $R "http://prueba.localhost:8080$lurl" | grep -q "url=http://prueba.localhost:8080$nurl"'
+ok "los enlaces internos se actualizan" 'e=$(curl -s $R -b $J1 $P/b/prueba/post/$EPID); echo "$e" | grep -q "prueba.localhost:8080$nurl" && ! echo "$e" | grep -q "$lurl"'
+ok "la vieja no queda en la portada" '! curl -s $R http://prueba.localhost:8080/ | grep -q "$lurl"'
+code -b $J1 -X POST $P/b/prueba/post/$LPID -d csrf=$T --data-urlencode "titulo=Post largo" -d formato=markdown -d texto=x -d accion=publicar >/dev/null
+ok "guardar sin tocar la dirección la mantiene" '[ "$(code http://prueba.localhost:8080$nurl)" = 200 ]'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

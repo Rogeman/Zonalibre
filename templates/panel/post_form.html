@@ -55,8 +55,8 @@
     <details {% if post and post.slug %}{% else %}{% endif %}>
       <summary>Opciones</summary>
       <label for="slug">Dirección de la entrada</label>
-      <input id="slug" type="text" name="slug" value="{{ post.slug }}" maxlength="80" {% if post and post.published_at %}disabled{% endif %}>
-      <p class="ayuda">{% if post and post.published_at %}Ya está publicada: la dirección no cambia para no romper enlaces.{% else %}Se genera a partir del título si lo dejas vacío.{% endif %}</p>
+      <input id="slug" type="text" name="slug" value="{{ post.slug }}" maxlength="80">
+      <p class="ayuda">{% if post and post.published_at %}Ya está publicada. Si la cambias, la dirección vieja llevará a la nueva y los enlaces desde entradas de zonalibre se actualizan solos.{% else %}Se genera a partir del título si lo dejas vacío.{% endif %}</p>
     </details>
     {% if role == "owner" %}
     <label class="check"><input type="checkbox" name="comentarios" {% if (post.comments_enabled if post else comments_default) %}checked{% endif %}> Permitir comentarios en esta entrada</label>

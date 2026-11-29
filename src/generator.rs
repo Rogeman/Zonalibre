@@ -94,6 +94,16 @@ fn safe_file(root: &Path, url_path: &str) -> Result<PathBuf> {
     Ok(root.join(p))
 }
 
+/// Página que se queda en la dirección antigua de una entrada y lleva a la nueva.
+fn pagina_mudada(url: &str, titulo: &str) -> String {
+    let u = render::escape(url);
+    let t = render::escape(&render::sin_etiquetas(titulo));
+    let js = serde_json::to_string(url).unwrap_or_default().replace('<', "\\u003c");
+    format!(
+        "<!doctype html>\n<html lang=\"es\"><head><meta charset=\"utf-8\"><title>{t}</title>\n<link rel=\"canonical\" href=\"{u}\">\n<meta name=\"robots\" content=\"noindex\">\n<meta http-equiv=\"refresh\" content=\"0; url={u}\">\n<script>location.replace({js} + location.hash)</script>\n</head><body><p>Esta entrada ha cambiado de dirección: <a href=\"{u}\">{t}</a></p></body></html>\n"
+    )
+}
+
 fn write(root: &Path, url_path: &str, content: &str) -> Result<()> {
     let f = safe_file(root, url_path)?;
     if let Some(d) = f.parent() {
@@ -346,6 +356,23 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
             .fetch_all(db)
             .await?,
     );
+    // Direcciones antiguas de entradas que cambiaron de dirección: una página que lleva a la actual
+    // (si la entrada ya no se publica, la dirección vieja da 410 como las borradas)
+    let mudadas: Vec<(String, i64)> =
+        sqlx::query_as("SELECT path, post_id FROM post_redirects WHERE blog_id = ?").bind(blog.id).fetch_all(db).await?;
+    for (vieja, post_id) in mudadas {
+        match posts.iter().find(|p| p.id == post_id) {
+            Some(p) => {
+                let nueva = post_path(p);
+                let Ok(f) = safe_file(&tmp, &vieja) else { continue };
+                if nueva == sin_php(&vieja) || f.exists() {
+                    continue;
+                }
+                write(&tmp, &vieja, &pagina_mudada(&format!("{}{}", cfg.blog_url(&blog.name), nueva), &p.title))?;
+            }
+            None => gone.push(vieja),
+        }
+    }
     for g in gone {
         if let Ok(f) = safe_file(&tmp.join(".borrados"), &g) {
             if let Some(d) = f.parent() {
