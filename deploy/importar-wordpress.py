@@ -104,11 +104,7 @@ def adaptar(p, carpeta, archivos):
     h = p["content"]
     # «Leer más» de WordPress -> el de zonalibre
     h = re.sub(r'<span id="more-\d+"></span>', "<!--more-->", h)
-    # YouTube: miniatura que enlaza al vídeo (los iframes no se permiten)
-    def yt(m):
-        vid = m.group(1)
-        return f'<a href="https://www.youtube.com/watch?v={vid}"><img src="https://img.youtube.com/vi/{vid}/hqdefault.jpg" alt="Vídeo de YouTube"></a>'
-    h = re.sub(r'<iframe[^>]*src="https://www\.youtube\.com/embed/([\w-]+)[^"]*"[^>]*>\s*</iframe>', yt, h)
+    # YouTube y Vimeo: los iframes se quedan (zonalibre los admite y los reescribe al sanear)
     # notebooks de GitHub Gist incrustados -> enlace al gist
     def nb(m):
         q = urllib.parse.parse_qs(html.unescape(m.group(1)))

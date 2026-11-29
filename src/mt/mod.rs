@@ -1484,6 +1484,10 @@ pub fn sanitize_html_output(html: &str) -> String {
     }
     ifr.replace_all(&s, |c: &regex::Captures| {
         let tag = c.get(0).unwrap().as_str();
+        // vídeos de YouTube y Vimeo: reescritos por zonalibre
+        if let Some(v) = src.captures(tag).and_then(|m| render::video_incrustado(m.get(1).unwrap().as_str())) {
+            return v;
+        }
         let ok = src.captures(tag).map(|m| {
             let u = m.get(1).unwrap().as_str().to_ascii_lowercase();
             !u.contains("://") && !u.starts_with("//") || u.starts_with("https://") && host_is_zonalibre(&u) || u.starts_with("http://") && host_is_zonalibre(&u)

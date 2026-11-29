@@ -46,7 +46,68 @@ fn markdown_to_html(src: &str) -> String {
 /// ni atributos on*. Los enlaces salen con rel="noopener nofollow ugc".
 /// Incluye el formato habitual de los blogs de 2003-2010 (<center>, <font>, <big>, align,
 /// tablas con bgcolor...) y `style` solo con propiedades inofensivas.
+/// Vídeo incrustado permitido (YouTube o Vimeo): el iframe, reescrito por zonalibre. None si la URL no es
+/// de un vídeo de esos sitios. YouTube va por youtube-nocookie y todo con sandbox (sin salir de la página).
+pub fn video_incrustado(src: &str) -> Option<String> {
+    use std::sync::OnceLock;
+    static RE: OnceLock<(regex::Regex, regex::Regex)> = OnceLock::new();
+    let (yt, vm) = RE.get_or_init(|| {
+        (
+            regex::Regex::new(r"^(?:https?:)?//(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)/embed/([A-Za-z0-9_-]{6,20})(?:[?#].*)?$").unwrap(),
+            regex::Regex::new(r"^(?:https?:)?//player\.vimeo\.com/video/([0-9]{3,12})(?:[?#].*)?$").unwrap(),
+        )
+    });
+    let src = src.trim().replace("&amp;", "&");
+    let (url, titulo) = if let Some(c) = yt.captures(&src) {
+        (format!("https://www.youtube-nocookie.com/embed/{}", &c[1]), "Vídeo de YouTube")
+    } else if let Some(c) = vm.captures(&src) {
+        (format!("https://player.vimeo.com/video/{}?dnt=1", &c[1]), "Vídeo de Vimeo")
+    } else {
+        return None;
+    };
+    Some(format!(
+        r#"<iframe src="{url}" title="{titulo}" width="560" height="315" style="max-width:100%;border:0" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>"#
+    ))
+}
+
+/// Cambia los iframes de vídeos permitidos por marcas (para que el saneador no los quite) y devuelve
+/// el HTML con las marcas y los iframes que hay que volver a poner.
+fn apartar_videos(html: &str) -> (String, Vec<String>) {
+    use std::sync::OnceLock;
+    static RE: OnceLock<(regex::Regex, regex::Regex)> = OnceLock::new();
+    let (ifr, src) = RE.get_or_init(|| {
+        (
+            regex::Regex::new(r#"(?is)<iframe\b[^>]*>.*?</iframe\s*>|<iframe\b[^>]*/?>"#).unwrap(),
+            regex::Regex::new(r#"(?is)\bsrc\s*=\s*["']?([^"'\s>]+)"#).unwrap(),
+        )
+    });
+    let mut videos = Vec::new();
+    let out = ifr.replace_all(html, |c: &regex::Captures| {
+        match src.captures(&c[0]).and_then(|m| video_incrustado(&m[1])) {
+            Some(v) => {
+                videos.push(v);
+                format!("\u{E000}zlvideo{}\u{E001}", videos.len() - 1)
+            }
+            None => String::new(),
+        }
+    });
+    (out.into_owned(), videos)
+}
+
 pub fn sanitize_html(html: &str) -> String {
+    let (html, videos) = apartar_videos(html);
+    let limpio = sanitize_html_sin_videos(&html);
+    if videos.is_empty() {
+        return limpio;
+    }
+    let mut s = limpio;
+    for (i, v) in videos.iter().enumerate() {
+        s = s.replace(&format!("\u{E000}zlvideo{i}\u{E001}"), v);
+    }
+    s
+}
+
+fn sanitize_html_sin_videos(html: &str) -> String {
     let tags: HashSet<&str> = [
         "a", "abbr", "address", "b", "big", "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd",
         "del", "div", "dl", "dt", "em", "figcaption", "figure", "font", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img",
@@ -375,5 +436,24 @@ mod tests_video {
         let h = super::sanitize_html(r#"<video controls src="https://x.org/a.mp4" onplay="mal()" autoplay></video><video src="javascript:alert(1)"></video>"#);
         assert!(h.contains(r#"<video controls="" src="https://x.org/a.mp4">"#) || h.contains(r#"<video src="https://x.org/a.mp4" controls="">"#), "{h}");
         assert!(!h.contains("onplay") && !h.contains("autoplay") && !h.contains("javascript"));
+    }
+}
+
+#[cfg(test)]
+mod tests_incrustados {
+    use super::{sanitize_html, video_incrustado};
+
+    #[test]
+    fn youtube_y_vimeo_si_lo_demas_no() {
+        let h = sanitize_html(r#"<p>a</p><iframe width="1" src="https://www.youtube.com/embed/jgJxEHwj-XU?version=3&amp;rel=1" onload="x()"></iframe><iframe src="https://evil.com/x"></iframe><iframe src="https://player.vimeo.com/video/12345678"></iframe>"#);
+        assert!(h.contains(r#"src="https://www.youtube-nocookie.com/embed/jgJxEHwj-XU""#), "{h}");
+        assert!(h.contains(r#"src="https://player.vimeo.com/video/12345678?dnt=1""#));
+        assert!(h.contains("sandbox=") && !h.contains("evil") && !h.contains("onload"));
+        assert!(video_incrustado("https://www.youtube.com/embed/x\"onload=").is_none());
+        assert!(video_incrustado("javascript:alert(1)").is_none());
+        assert!(video_incrustado("https://youtube.com.evil.com/embed/abcdefgh").is_none());
+        // la marca interna no se puede falsificar desde el texto
+        let h = sanitize_html("\u{E000}zlvideo0\u{E001}<b>x</b>");
+        assert!(!h.contains("<iframe"));
     }
 }
