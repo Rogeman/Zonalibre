@@ -72,6 +72,9 @@ enum Cmd {
     Resanitize {
         #[arg(long)]
         build: bool,
+        /// Solo las entradas de este blog
+        #[arg(long)]
+        blog: Option<String>,
     },
     /// Lee lo nuevo del log de Apache y actualiza las visitas.
     IngestLog {
@@ -190,8 +193,11 @@ async fn main() -> Result<()> {
                 println!("generados");
             }
         }
-        Cmd::Resanitize { build } => {
-            let filas: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, format, body_source FROM posts").fetch_all(&db).await?;
+        Cmd::Resanitize { build, blog } => {
+            let filas: Vec<(i64, String, String)> = match &blog {
+                Some(b) => sqlx::query_as("SELECT p.id, p.format, p.body_source FROM posts p JOIN blogs b ON b.id = p.blog_id WHERE b.name = ?").bind(b).fetch_all(&db).await?,
+                None => sqlx::query_as("SELECT id, format, body_source FROM posts").fetch_all(&db).await?,
+            };
             let mut cambiadas = 0;
             for (id, format, src) in &filas {
                 let (html, mas) = render::post_html_partido(format, src);

@@ -51,7 +51,7 @@ pub fn sanitize_html(html: &str) -> String {
         "a", "abbr", "address", "b", "big", "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd",
         "del", "div", "dl", "dt", "em", "figcaption", "figure", "font", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img",
         "ins", "kbd", "li", "mark", "ol", "p", "pre", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup",
-        "table", "tbody", "td", "tfoot", "th", "thead", "tr", "tt", "u", "ul",
+        "table", "tbody", "td", "tfoot", "th", "thead", "tr", "tt", "u", "ul", "video", "source",
     ]
     .into_iter()
     .collect();
@@ -59,6 +59,9 @@ pub fn sanitize_html(html: &str) -> String {
     attrs.insert("a", ["href", "title", "name", "target"].into_iter().collect());
     attrs.insert("img", ["src", "alt", "title", "width", "height", "align", "border", "hspace", "vspace"].into_iter().collect());
     attrs.insert("font", ["color", "size", "face"].into_iter().collect());
+    // vídeos (sin autoplay): solo el reproductor del navegador
+    attrs.insert("video", ["src", "controls", "width", "height", "poster", "loop", "muted", "playsinline", "preload"].into_iter().collect());
+    attrs.insert("source", ["src", "type"].into_iter().collect());
     attrs.insert("table", ["width", "border", "cellpadding", "cellspacing", "align", "bgcolor", "summary"].into_iter().collect());
     attrs.insert("td", ["colspan", "rowspan", "width", "height", "align", "valign", "bgcolor", "nowrap"].into_iter().collect());
     attrs.insert("th", ["colspan", "rowspan", "width", "height", "align", "valign", "bgcolor", "nowrap"].into_iter().collect());
@@ -362,5 +365,15 @@ mod tests_seguir_leyendo {
         let (a, b) = post_html_partido("markdown", "Primero **uno**\n\n<!--more-->\n\nLuego *dos*");
         assert_eq!(a.trim(), "<p>Primero <strong>uno</strong></p>");
         assert_eq!(b.unwrap().trim(), "<p>Luego <em>dos</em></p>");
+    }
+}
+
+#[cfg(test)]
+mod tests_video {
+    #[test]
+    fn video_sin_scripts() {
+        let h = super::sanitize_html(r#"<video controls src="https://x.org/a.mp4" onplay="mal()" autoplay></video><video src="javascript:alert(1)"></video>"#);
+        assert!(h.contains(r#"<video controls="" src="https://x.org/a.mp4">"#) || h.contains(r#"<video src="https://x.org/a.mp4" controls="">"#), "{h}");
+        assert!(!h.contains("onplay") && !h.contains("autoplay") && !h.contains("javascript"));
     }
 }
