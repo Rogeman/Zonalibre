@@ -103,6 +103,29 @@ pub fn sanitize_html(html: &str) -> String {
     s
 }
 
+/// <video> sin poster: preload="metadata" y src con #t=0.001, para que Safari en iOS cargue y muestre el
+/// primer fotograma (si no, solo enseña el botón de play sobre negro).
+fn video_con_portada(t: &str) -> String {
+    let bajo = t.to_ascii_lowercase();
+    if bajo.contains(" poster=") {
+        return t.to_string();
+    }
+    let mut t = t.to_string();
+    if !bajo.contains(" preload=") {
+        t = t.replacen("<video", "<video preload=\"metadata\"", 1);
+    }
+    if let Some(i) = t.find(" src=\"") {
+        let ini = i + 6;
+        if let Some(fin) = t[ini..].find('"') {
+            let src = &t[ini..ini + fin];
+            if !src.contains('#') {
+                t = format!("{}{src}#t=0.001{}", &t[..ini], &t[ini + fin..]);
+            }
+        }
+    }
+    t
+}
+
 /// Imágenes y vídeos de las entradas: nunca más anchos que su columna y sin deformarse, aunque
 /// traigan width/height fijos (WordPress pone el tamaño real, p. ej. 3024x4032).
 fn ajustar_al_ancho(html: &str) -> String {
@@ -112,6 +135,8 @@ fn ajustar_al_ancho(html: &str) -> String {
     const AJUSTE: &str = "max-width:100%;height:auto";
     re.replace_all(html, |c: &regex::Captures| {
         let t = &c[0];
+        // vídeos: que el iPhone enseñe el primer fotograma antes de darle al play (si no hay póster)
+        let t = &if c[1].eq_ignore_ascii_case("video") { video_con_portada(t) } else { t.to_string() };
         if t.contains(AJUSTE) {
             t.to_string()
         } else if let Some(i) = t.find(" style=\"") {
@@ -450,7 +475,7 @@ mod tests_video {
     #[test]
     fn video_sin_scripts() {
         let h = super::sanitize_html(r#"<video controls src="https://x.org/a.mp4" onplay="mal()" autoplay></video><video src="javascript:alert(1)"></video>"#);
-        assert!(h.contains(r#"controls="" src="https://x.org/a.mp4""#) || h.contains(r#"src="https://x.org/a.mp4" controls="""#), "{h}");
+        assert!(h.contains(r#"src="https://x.org/a.mp4#t=0.001""#) && h.contains("controls"), "{h}");
         assert!(!h.contains("onplay") && !h.contains("autoplay") && !h.contains("javascript"));
     }
 }
@@ -481,5 +506,18 @@ mod tests_ajuste {
         let h = super::sanitize_html(r#"<img src="https://x.org/a.jpg" width="3024" height="4032"><img src="https://x.org/b.jpg" style="border:1px solid red"><video controls src="https://x.org/v.mp4" width="1280" height="720"></video>"#);
         assert_eq!(h.matches("max-width:100%;height:auto").count(), 3, "{h}");
         assert!(h.contains(r#"style="max-width:100%;height:auto;border:1px solid red""#), "{h}");
+    }
+}
+
+#[cfg(test)]
+mod tests_portada_video {
+    #[test]
+    fn primer_fotograma() {
+        let h = super::sanitize_html(r#"<video controls src="https://x.org/v.mp4"></video>"#);
+        assert!(h.contains(r#"src="https://x.org/v.mp4#t=0.001""#) && h.contains(r#"preload="metadata""#), "{h}");
+        let h2 = super::sanitize_html(&h);
+        assert_eq!(h2.matches("#t=").count(), 1, "{h2}");
+        let p = super::sanitize_html(r#"<video controls poster="https://x.org/p.jpg" src="https://x.org/v.mp4"></video>"#);
+        assert!(!p.contains("#t="));
     }
 }
