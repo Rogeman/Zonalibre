@@ -77,7 +77,11 @@ fn ruta_de_baliza(query: &str) -> Option<String> {
     if !r.starts_with('/') || r.len() > 255 {
         return None;
     }
-    Some(r)
+    // «/x/index.html» y «/x/» son la misma página
+    Some(match r.strip_suffix("index.html") {
+        Some(d) if d.ends_with('/') => d.to_string(),
+        _ => r,
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -360,6 +364,8 @@ mod tests {
         assert_eq!(l.ruta, BALIZA);
         assert_eq!(ruta_de_baliza(&l.query).as_deref(), Some("/2026/11/señal.html"));
         assert_eq!(ruta_de_baliza("p=http://evil"), None);
+        assert_eq!(ruta_de_baliza("p=/index.html").as_deref(), Some("/"));
+        assert_eq!(ruta_de_baliza("p=/archives/index.html").as_deref(), Some("/archives/"));
         // solo cuenta la baliza; la página da el «de dónde viene» si hubo baliza
         let mut t = Totales::default();
         let pag = parse_linea(r#"roge.zonalibre.org 83.1.2.3 [28/Nov/2026:19:02:00 +0100] "GET /2026/11/x.html HTTP/1.1" 200 900 "https://www.google.com/" "Mozilla/5.0 (Macintosh)""#).unwrap();
