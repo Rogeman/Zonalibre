@@ -1,0 +1,79 @@
+{% extends "layout.html" %}
+{% block title %}Agentes de IA · {{ blog.title }}{% endblock %}
+{% block main %}
+<h1>{{ blog.title }}</h1>
+<nav class="subnav">
+  <a href="/b/{{ blog.name }}">Entradas</a>
+  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
+  {% if role == "owner" %}
+  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
+  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
+  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
+  {% endif %}
+  <a class="activo" href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
+</nav>
+
+{% if nuevo %}
+<div class="carta">
+  <h2 style="margin-top:0">Tu token nuevo</h2>
+  <p class="flash">Cópialo ahora: <b>no se volverá a mostrar</b>. Quien lo tenga puede trabajar con tu blog con los permisos que le has dado.</p>
+  <p><code id="token" style="font-size:16px;user-select:all">{{ nuevo }}</code></p>
+  <h3>Claude Code</h3>
+  <pre style="white-space:pre-wrap;user-select:all">claude mcp add --transport http zonalibre {{ mcp_url }} --header "Authorization: Bearer {{ nuevo }}"</pre>
+  <h3>Otros agentes (Claude Desktop, Cursor, VS Code…)</h3>
+  <p class="ayuda">En la configuración de servidores MCP del agente:</p>
+  <pre style="white-space:pre-wrap;user-select:all">{
+  "mcpServers": {
+    "zonalibre": {
+      "type": "http",
+      "url": "{{ mcp_url }}",
+      "headers": { "Authorization": "Bearer {{ nuevo }}" }
+    }
+  }
+}</pre>
+</div>
+{% endif %}
+
+<div class="carta">
+  <h2 style="margin-top:0">Agentes de IA</h2>
+  <p>Con un token, tu agente de IA (Claude, Cursor, ChatGPT…) puede trabajar con <b>{{ blog.title }}</b> por ti: escribir y publicar entradas, moderar comentarios, cambiar el aspecto… según los permisos que le des. Se conecta al servidor MCP de zonalibre: <code>{{ mcp_url }}</code></p>
+  <p class="ayuda">Los agentes no pueden borrar el blog, ni entradas, ni tocar tu cuenta. Todo lo que hacen queda apuntado abajo. Si pierdes el control de un token, revócalo.</p>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/b/{{ blog.name }}/agentes">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="n">Nombre del token</label>
+    <input id="n" type="text" name="nombre" maxlength="80" placeholder="Claude en mi portátil" required>
+    <p><b>Qué puede hacer</b></p>
+    {% for p in permisos %}
+    <label class="check"><input type="checkbox" name="p_{{ p.id }}" {% if p.id == "entradas" %}checked{% endif %}> {{ p.texto }}</label>
+    {% endfor %}
+    {% if role != "owner" %}<p class="ayuda">Como autor, tu agente solo puede trabajar con tus entradas.</p>{% endif %}
+    <div class="acciones"><button>Crear token</button></div>
+  </form>
+</div>
+
+{% if tokens %}
+<div class="carta">
+  <h2 style="margin-top:0">Tus tokens para este blog</h2>
+  <table class="lista">
+    {% for t in tokens %}
+    <tr>
+      <td><b>{{ t.name }}</b><br><span class="ayuda"><code>{{ t.prefix }}…</code> · {{ t.scopes|replace(",", ", ") }}</span></td>
+      <td class="ayuda">Creado {{ t.created_at[:10] }}<br>{% if t.last_used_at %}Usado {{ t.last_used_at[:16]|replace("T", " ") }}{% else %}Sin usar{% endif %}</td>
+      <td><form method="post" action="/b/{{ blog.name }}/agentes/{{ t.id }}/revocar"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Revocar</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+{% if acciones %}
+<div class="carta">
+  <h2 style="margin-top:0">Lo último que han hecho tus agentes</h2>
+  <table class="mini">
+    {% for a in acciones %}<tr><td class="ayuda">{{ a.cuando }}</td><td>{{ a.kind|replace("_", " ") }}</td><td class="corta">{{ a.detail }}</td></tr>{% endfor %}
+  </table>
+</div>
+{% endif %}
+{% endblock %}

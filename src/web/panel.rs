@@ -66,7 +66,7 @@ async fn owner_access(st: &AppState, s: &Session, name: &str) -> Result<Blog, Ap
     Ok(b)
 }
 
-async fn rebuild(st: &AppState, blog_id: i64) -> Result<(), AppError> {
+pub(super) async fn rebuild(st: &AppState, blog_id: i64) -> Result<(), AppError> {
     generator::build_blog(&st.cfg, &st.db, blog_id).await?;
     Ok(())
 }
@@ -511,20 +511,58 @@ pub async fn save_post(State(st): State<AppState>, Auth(s): Auth, Path((name, id
 }
 
 async fn store_post(st: &AppState, s: &Session, blog: &Blog, role: &str, existing: Option<Post>, f: PostForm) -> R {
+    let datos = DatosEntrada {
+        titulo: f.titulo,
+        slug: f.slug,
+        formato: f.formato,
+        texto: f.texto,
+        comentarios: Some(f.comentarios.is_some()),
+        publicar: f.accion == "publicar",
+    };
+    match guardar_entrada(st, s.user.id, blog, role, existing.as_ref(), datos, "").await? {
+        Ok((id, ok)) => Ok(Redirect::to(&format!("/b/{}/post/{id}?ok={ok}", blog.name)).into_response()),
+        Err(msg) => post_form_page(st, s, blog, role, existing.as_ref(), Some(msg), "").await,
+    }
+}
+
+/// Datos de una entrada nueva o editada (panel y agentes de IA)
+pub(super) struct DatosEntrada {
+    pub titulo: String,
+    pub slug: String,
+    pub formato: String,
+    pub texto: String,
+    /// Solo cuenta si quien guarda es dueño del blog; None = el valor que ya tenía o el del blog
+    pub comentarios: Option<bool>,
+    pub publicar: bool,
+}
+
+/// Guarda (y si toca, publica y regenera) una entrada. Devuelve (id, "publicado"|"despublicado"|"guardado")
+/// o el mensaje de error para quien la escribe. `via` se añade al registro de actividad.
+pub(super) async fn guardar_entrada(
+    st: &AppState,
+    user_id: i64,
+    blog: &Blog,
+    role: &str,
+    existing: Option<&Post>,
+    f: DatosEntrada,
+    via: &str,
+) -> Result<Result<(i64, &'static str), String>, AppError> {
     let titulo = f.titulo.trim().to_string();
     let formato = if f.formato == "html" { "html" } else { "markdown" };
     if titulo.is_empty() || titulo.chars().count() > 200 || f.texto.len() > 1_000_000 {
-        let msg = "El título es obligatorio (máximo 200 caracteres) y el texto no puede pasar de 1 MB.".to_string();
-        return post_form_page(st, s, blog, role, existing.as_ref(), Some(msg), "").await;
+        return Ok(Err("El título es obligatorio (máximo 200 caracteres) y el texto no puede pasar de 1 MB.".to_string()));
     }
     let mut slug = render::slugify(if f.slug.trim().is_empty() { &titulo } else { f.slug.trim() });
+    if slug.is_empty() {
+        slug = "entrada".into();
+    }
     // slug único dentro del blog
     let base_slug = slug.clone();
     for i in 2.. {
         let clash: Option<i64> = sqlx::query_scalar("SELECT id FROM posts WHERE blog_id = ? AND slug = ? AND id != ?")
             .bind(blog.id)
             .bind(&slug)
-            .bind(existing.as_ref().map(|p| p.id).unwrap_or(0))
+            .bind(existing.map(|p| p.id).unwrap_or(0))
             .fetch_optional(&st.db)
             .await?;
         if clash.is_none() {
@@ -533,16 +571,13 @@ async fn store_post(st: &AppState, s: &Session, blog: &Blog, role: &str, existin
         slug = format!("{base_slug}-{i}");
     }
     let html = render::post_html(formato, &f.texto);
-    let publish = f.accion == "publicar";
+    let publish = f.publicar;
     let status = if publish { "published" } else { "draft" };
     // Solo el dueño decide si hay comentarios; los autores heredan el valor por defecto del blog.
-    let comments = if role == "owner" {
-        f.comentarios.is_some()
-    } else {
-        existing.as_ref().map(|p| p.comments_enabled).unwrap_or(blog.comments_default)
-    };
+    let anterior = existing.map(|p| p.comments_enabled).unwrap_or(blog.comments_default);
+    let comments = if role == "owner" { f.comentarios.unwrap_or(anterior) } else { anterior };
     let now = db::now();
-    let id = match &existing {
+    let id = match existing {
         Some(p) => {
             // la fecha de publicación (y con ella la URL) se fija la primera vez que se publica
             let published_at = if publish { p.published_at.or(Some(now)) } else { p.published_at };
@@ -562,19 +597,19 @@ async fn store_post(st: &AppState, s: &Session, blog: &Blog, role: &str, existin
             "INSERT INTO posts (blog_id, author_id, title, slug, format, body_source, body_html, status, comments_enabled, published_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
-        .bind(blog.id).bind(s.user.id).bind(&titulo).bind(&slug).bind(formato).bind(&f.texto).bind(&html)
+        .bind(blog.id).bind(user_id).bind(&titulo).bind(&slug).bind(formato).bind(&f.texto).bind(&html)
         .bind(status).bind(comments).bind(if publish { Some(now) } else { None })
         .fetch_one(&st.db)
         .await?,
     };
-    let was_published = existing.as_ref().is_some_and(|p| p.status == "published");
+    let was_published = existing.is_some_and(|p| p.status == "published");
     if publish || was_published {
         rebuild(st, blog.id).await?;
     }
     let ok = if publish { "publicado" } else if was_published { "despublicado" } else { "guardado" };
     let kind = match ok { "publicado" if existing.is_some() => "entrada_actualizada", "publicado" => "entrada_publicada", "despublicado" => "entrada_despublicada", _ => "borrador_guardado" };
-    crate::actividad::registrar(&st.db, kind, Some(s.user.id), Some(blog.id), &titulo).await;
-    Ok(Redirect::to(&format!("/b/{}/post/{id}?ok={ok}", blog.name)).into_response())
+    crate::actividad::registrar(&st.db, kind, Some(user_id), Some(blog.id), &format!("{titulo}{via}")).await;
+    Ok(Ok((id, ok)))
 }
 
 pub async fn delete_post(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {

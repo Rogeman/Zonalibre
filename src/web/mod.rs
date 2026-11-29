@@ -1,8 +1,10 @@
 //! Servidor HTTP: el panel (dinámico) y, en desarrollo, también los blogs estáticos.
 
 mod admin;
+mod agentes;
 mod comments;
 mod images;
+mod mcp;
 mod monitor;
 mod panel;
 mod plantillas;
@@ -54,6 +56,10 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/miembros", post(panel::add_member))
         .route("/b/{blog}/miembros/{uid}/quitar", post(panel::remove_member))
         .route("/b/{blog}/borrar", post(panel::delete_blog))
+        .route("/b/{blog}/agentes", get(agentes::lista).post(agentes::crear))
+        .route("/b/{blog}/agentes/{id}/revocar", post(agentes::revocar))
+        // servidor MCP para los agentes de IA (las imágenes llegan en base64: hasta ~14 MB)
+        .route("/mcp", get(mcp::get_mcp).post(mcp::mcp).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/b/{blog}/comentarios", get(panel::comments_list))
         .route("/b/{blog}/comentarios/{id}/{accion}", post(panel::moderate_comment))
         .route("/b/{blog}/imagenes", get(images::list).post(images::upload).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD + 64 * 1024)))
@@ -173,7 +179,7 @@ pub fn panel_env() -> &'static Environment<'static> {
             "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html",
-            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html"
+            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html"
         );
         e
     })

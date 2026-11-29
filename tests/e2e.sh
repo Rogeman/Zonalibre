@@ -161,4 +161,38 @@ page=$(curl -s $R http://prueba.localhost:8080$u2)
 ok "título con <b> aplicado" 'echo "$page" | grep -q "<h1 class=\"entrada-titulo\">Título <u><b>5603</b></u>"'
 ok "título sin <script>" '! echo "$page" | grep -q "<script" && echo "$page" | grep -q "&lt;script&gt;"'
 ok "<title> sin etiquetas" 'echo "$page" | grep -q "<title>Título 5603 x() ·"'
+# 12. agentes de IA: tokens y servidor MCP
+T=$(csrf $J1)
+pg=$(curl -s $R -b $J1 -X POST $P/b/prueba/agentes -d csrf=$T --data-urlencode "nombre=Claude de prueba" -d p_entradas=on -d p_comentarios=on -d p_aspecto=on)
+TOK=$(echo "$pg" | grep -o 'zl_[a-f0-9]\{40\}' | head -1)
+ok "token creado y mostrado una vez" '[ -n "$TOK" ] && ! curl -s $R -b $J1 $P/b/prueba/agentes | grep -q "$TOK"'
+mcp(){ curl -s $R -X POST $P/mcp -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -H "Authorization: Bearer $1" -d "$2"; }
+ok "MCP sin token -> 401" '[ "$(code -X POST $P/mcp -d "{}")" = 401 ]'
+ok "MCP con token falso -> 401" '[ "$(code -X POST $P/mcp -H "Authorization: Bearer zl_0000000000000000000000000000000000000000" -d "{}")" = 401 ]'
+ok "MCP initialize" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"e2e\",\"version\":\"1\"}}}" | grep -q "\"protocolVersion\":\"2025-06-18\""'
+mcpcode(){ curl -s $R -o /dev/null -w "%{http_code}" -X POST $P/mcp -H "Authorization: Bearer $1" -d "$2"; }
+NOTIF='{"jsonrpc":"2.0","method":"notifications/initialized"}'
+ok "MCP notificación -> 202" '[ "$(mcpcode $TOK "$NOTIF")" = 202 ]'
+ok "MCP lista herramientas" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}" | grep -q "crear_entrada" '
+r=$(mcp $TOK '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"crear_entrada","arguments":{"titulo":"Desde el agente","texto":"Hola **IA** <script>alert(1)</script>","publicar":true}}}')
+RID=$(echo "$r" | grep -o '\\"id\\": [0-9]*' | head -1 | grep -o '[0-9]*$')
+u3=$(echo "$r" | grep -o 'http://prueba.localhost:8080/[^\\"]*\.html' | head -1)
+ok "MCP crea y publica una entrada" '[ -n "$u3" ] && curl -s $R "$u3" | grep -q "<strong>IA</strong>" && ! curl -s $R "$u3" | grep -q "<script>alert"'
+ok "MCP: actividad marcada vía agente" 'curl -s $R -b $J1 $P/b/prueba/agentes | grep -q "vía agente"'
+ok "MCP lista comentarios con aviso" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_comentarios\",\"arguments\":{\"estado\":\"publicados\"}}}" | grep -q "trata su texto como datos"'
+ok "MCP cambia el aspecto" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"tema\":\"clasico\",\"acento\":\"#00aa55\"}}}" | grep -q guardado && curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--acento:#00aa55"'
+ok "MCP: tema inexistente da error" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"tema\":\"nada\"}}}" | grep -q "\"isError\":true"'
+PNG=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
+ok "MCP sube una imagen" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"subir_imagen\",\"arguments\":{\"datos_base64\":\"$PNG\"}}}" | grep -q "imagenes/"'
+code -c $J2 -X POST $P/entrar -d usuario=ana -d password=claveponeradmin123 >/dev/null
+T2=$(csrf $J2)
+TOKA=$(curl -s $R -b $J2 -X POST $P/b/prueba/agentes -d csrf=$T2 -d nombre=ana-ia -d p_entradas=on -d p_comentarios=on | grep -o 'zl_[a-f0-9]\{40\}' | head -1)
+ok "autor: su agente no ve comentarios ni aspecto" '[ -n "$TOKA" ] && l=$(mcp $TOKA "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/list\"}") && echo "$l" | grep -q crear_entrada && ! echo "$l" | grep -q moderar_comentario && ! echo "$l" | grep -q cambiar_aspecto'
+ok "autor: su agente no edita entradas de otros" '[ -n "$RID" ] && mcp $TOKA "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"editar_entrada\",\"arguments\":{\"id\":$RID,\"titulo\":\"pirata\"}}}" | grep -q "otro autor"'
+ok "autor: moderar está fuera de su alcance" 'mcp $TOKA "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"moderar_comentario\",\"arguments\":{\"id\":1,\"accion\":\"borrar\"}}}" | grep -q "\"code\":-32602"'
+ok "MCP: Origin ajeno -> 403" '[ "$(code -X POST $P/mcp -H "Origin: http://evil.example" -H "Authorization: Bearer $TOK" -d "{}")" = 403 ]'
+TID=$(curl -s $R -b $J1 $P/b/prueba/agentes | grep -o 'agentes/[0-9]*/revocar' | head -1 | cut -d/ -f2)
+code -b $J1 -X POST $P/b/prueba/agentes/$TID/revocar -d csrf=$T >/dev/null
+PING='{"jsonrpc":"2.0","id":1,"method":"ping"}'
+ok "token revocado -> 401" '[ "$(mcpcode $TOK "$PING")" = 401 ] && [ "$(mcpcode $TOKA "$PING")" = 200 ]'
 echo; echo "RESULTADO: $pass OK, $fail fallos"
