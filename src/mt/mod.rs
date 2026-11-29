@@ -265,6 +265,17 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
     out
 }
 
+/// Las imágenes sin tamaño fijo (las de las entradas nuevas) no se salen de su columna.
+/// Las que llevan height se dejan: muchas plantillas antiguas usan gifs de relleno con tamaño a mano.
+fn imagenes_a_su_ancho(html: &str) -> String {
+    const CSS: &str = "<style>img:not([height]){max-width:100%}</style>";
+    let bajo = html.to_ascii_lowercase();
+    match bajo.find("</head") {
+        Some(p) => format!("{}{CSS}{}", &html[..p], &html[p..]),
+        None => html.to_string(),
+    }
+}
+
 /// En <title> no se ven las etiquetas: se quitan (los títulos con <b>, <u>... de las entradas)
 fn titulo_sin_etiquetas(html: &str) -> String {
     use std::sync::OnceLock;
@@ -400,7 +411,7 @@ fn finish(d: &Data, path: &str, body: String) -> String {
         body
     } else {
         let html = formularios_comentarios(&d.cfg.panel_url, |id| d.entries.iter().find(|e| e.out_id == id).map(|e| (e.id, e.comments_enabled)), &sanitize_html_output(&body));
-        titulo_sin_etiquetas(&html)
+        imagenes_a_su_ancho(&titulo_sin_etiquetas(&html))
     }
 }
 
