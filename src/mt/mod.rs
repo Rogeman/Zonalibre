@@ -323,6 +323,25 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
     out
 }
 
+/// Plantillas antiguas en móviles y tablets: la etiqueta viewport y unas reglas que, solo en pantallas
+/// de hasta 820 px, pasan la página a una columna (lateral debajo, nada más ancho que la pantalla, letra
+/// legible, sin fondos pensados para columnas de escritorio). En ordenador se ve igual que siempre.
+/// Si la plantilla ya trae su viewport, se entiende que ya es adaptable y no se toca.
+fn adaptar_a_pantalla(html: &str) -> String {
+    const CSS: &str = include_str!("../../templates/themes/movil-mt.css");
+    let bajo = html.to_ascii_lowercase();
+    if bajo.contains("name=\"viewport\"") || bajo.contains("name=viewport") || bajo.contains("name='viewport'") {
+        return html.to_string();
+    }
+    let Some(p) = bajo.find("</head") else { return html.to_string() };
+    format!(
+        "{}<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>{}</style>{}",
+        &html[..p],
+        CSS.split_whitespace().collect::<Vec<_>>().join(" "),
+        &html[p..]
+    )
+}
+
 /// Las imágenes sin tamaño fijo (las de las entradas nuevas) no se salen de su columna.
 /// Las que llevan height se dejan: muchas plantillas antiguas usan gifs de relleno con tamaño a mano.
 fn imagenes_a_su_ancho(html: &str) -> String {
@@ -478,7 +497,7 @@ fn finish(d: &Data, path: &str, body: String) -> String {
         body
     } else {
         let html = formularios_comentarios(&d.cfg.panel_url, |id| d.entries.iter().find(|e| e.out_id == id).map(|e| (e.id, e.comments_enabled)), &sanitize_html_output(&body));
-        imagenes_a_su_ancho(&titulo_sin_etiquetas(&html))
+        adaptar_a_pantalla(&imagenes_a_su_ancho(&titulo_sin_etiquetas(&html)))
     }
 }
 
