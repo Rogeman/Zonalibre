@@ -54,7 +54,11 @@ fn fallo<T>(m: impl Into<String>) -> Result<T, Fallo> {
 fn no_autorizado(st: &AppState, msg: &str) -> Response {
     let mut r = (StatusCode::UNAUTHORIZED, axum::Json(json!({ "error": msg }))).into_response();
     // resource_metadata: así los clientes encuentran solos el OAuth (RFC 9728)
-    let v = format!("Bearer realm=\"zonalibre\", error=\"invalid_token\", error_description=\"{msg}\", resource_metadata=\"{}\"", super::oauth::metadatos_url(st));
+    // (las cabeceras, en ASCII: el mensaje en español va en el cuerpo)
+    let v = format!(
+        "Bearer realm=\"zonalibre\", error=\"invalid_token\", error_description=\"Missing, expired or invalid token\", resource_metadata=\"{}\"",
+        super::oauth::metadatos_url(st)
+    );
     if let Ok(v) = v.parse() {
         r.headers_mut().insert(header::WWW_AUTHENTICATE, v);
     }
