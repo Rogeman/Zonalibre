@@ -1,0 +1,3 @@
+# Portada de www: se rehace cada noche para que los posts de hace más de un año vayan saliendo
+# (además se rehace cada vez que alguien publica). Instalar en /etc/cron.d/zonalibre-portada
+15 3 * * * zonalibre cd /var/lib/zonalibre && set -a && . /etc/zonalibre/zonalibre.env && /usr/local/bin/zonalibre portada
