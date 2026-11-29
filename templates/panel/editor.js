@@ -187,4 +187,16 @@
   window.addEventListener("beforeunload", function (e) {
     if (sucio) { e.preventDefault(); e.returnValue = ""; }
   });
+  // categorías: un clic en una del blog la añade (o la quita) del campo
+  var campoCat = document.getElementById("categorias");
+  document.querySelectorAll(".chip-categoria").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var nombre = b.getAttribute("data-categoria");
+      var lista = campoCat.value.split(",").map(function (x) { return x.trim(); }).filter(function (x) { return x; });
+      var i = lista.map(function (x) { return x.toLowerCase(); }).indexOf(nombre.toLowerCase());
+      if (i >= 0) lista.splice(i, 1); else lista.push(nombre);
+      campoCat.value = lista.join(", ");
+      sucio = true;
+    });
+  });
 })();

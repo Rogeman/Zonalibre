@@ -232,4 +232,22 @@ ok "OAuth: la conexión aparece en Agentes de IA" 'curl -s $R -b $J1 $P/b/prueba
 OTID=$(curl -s $R -b $J1 $P/b/prueba/agentes | grep -o 'agentes/[0-9]*/revocar' | head -1 | cut -d/ -f2)
 code -b $J1 -X POST $P/b/prueba/agentes/$OTID/revocar -d csrf=$T >/dev/null
 ok "OAuth: desconectar corta el acceso y la renovación" '[ "$(mcpcode $AT2 "$PING")" = 401 ]'
+# 14. categorías
+T=$(csrf $J1)
+loc=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T --data-urlencode "titulo=Entreno del martes" -d formato=markdown -d texto=patadas --data-urlencode "categorias=Kung fu, Personal" -d accion=publicar)
+CPID=$(echo "$loc" | grep -o 'post/[0-9]*' | cut -d/ -f2)
+ok "categorías guardadas en el editor" 'curl -s $R -b $J1 $P/b/prueba/post/$CPID | grep -q "value=\"Kung fu, Personal\""'
+ok "página de la categoría" 'curl -s $R http://prueba.localhost:8080/categoria/kung-fu/ | grep -q "Entreno del martes"'
+ok "la entrada enlaza su categoría" 'curl -s $R http://prueba.localhost:8080/ | grep -q "href=\"/categoria/personal/\""'
+ok "lista de categorías en el lateral" 'curl -s $R http://prueba.localhost:8080/ | grep -A3 "<h3>Categorías</h3>" | grep -q "Kung fu"'
+ok "otra entrada no sale en la categoría" '! curl -s $R http://prueba.localhost:8080/categoria/kung-fu/ | grep -q "Primera entrada"'
+CATID=$(curl -s $R -b $J1 $P/b/prueba/ajustes | grep -o 'categorias/[0-9]*/renombrar' | head -1 | cut -d/ -f2)
+code -b $J1 -X POST $P/b/prueba/categorias/$CATID/renombrar -d csrf=$T --data-urlencode "nombre=Artes marciales" >/dev/null
+ok "renombrar categoría cambia su página" '[ "$(code http://prueba.localhost:8080/categoria/artes-marciales/)" = 200 ] && [ "$(code http://prueba.localhost:8080/categoria/kung-fu/)" = 404 ]'
+code -b $J1 -X POST $P/b/prueba/categorias/$CATID/borrar -d csrf=$T >/dev/null
+ok "borrar categoría no borra la entrada" '[ "$(code http://prueba.localhost:8080/categoria/artes-marciales/)" = 404 ] && curl -s $R http://prueba.localhost:8080/ | grep -q "Entreno del martes"'
+pg=$(curl -s $R -b $J1 -X POST $P/b/prueba/agentes -d csrf=$T -d nombre=cat -d p_entradas=on)
+TOKC=$(echo "$pg" | grep -o 'zl_[a-f0-9]\{40\}' | head -1)
+ok "MCP crea entrada con categorías" 'mcp $TOKC "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"crear_entrada\",\"arguments\":{\"titulo\":\"Lledias avanza\",\"texto\":\"x\",\"publicar\":true,\"categorias\":[\"Lledias\"]}}}" | grep -q publicado && curl -s $R http://prueba.localhost:8080/categoria/lledias/ | grep -q "Lledias avanza"'
+ok "MCP lista categorías y filtra" 'mcp $TOKC "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_categorias\"}}" | grep -q "Lledias" && l=$(mcp $TOKC "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_entradas\",\"arguments\":{\"categoria\":\"lledias\"}}}") && echo "$l" | grep -q "Lledias avanza" && ! echo "$l" | grep -q "Entreno"'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

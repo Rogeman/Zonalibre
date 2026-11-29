@@ -46,6 +46,11 @@
     <p id="estado-subida" class="ayuda"></p>
     <textarea name="texto" id="texto" class="oculto"></textarea>
 
+    <label for="categorias">Categorías</label>
+    <input id="categorias" type="text" name="categorias" value="{{ categorias_entrada|join(", ") }}" maxlength="1100" placeholder="Por ejemplo: Kung fu, Personal" autocomplete="off">
+    <p class="ayuda">Separadas por comas; la primera es la principal. Las que no existan se crean.{% if categorias_blog %} Las del blog:
+      {% for c in categorias_blog %}<button type="button" class="enlace chip-categoria" data-categoria="{{ c.name }}">{{ c.name }}</button>{% if not loop.last %} · {% endif %}{% endfor %}{% endif %}</p>
+
     <details {% if post and post.slug %}{% else %}{% endif %}>
       <summary>Opciones</summary>
       <label for="slug">Dirección de la entrada</label>

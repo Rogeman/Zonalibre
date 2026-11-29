@@ -54,6 +54,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/plantillas", get(plantillas::lista))
         .route("/b/{blog}/plantillas/{id}", post(plantillas::guardar).layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024)))
         .route("/b/{blog}/ajustes", get(panel::settings_form).post(panel::settings))
+        .route("/b/{blog}/categorias/{id}/{accion}", post(panel::categoria))
         .route("/b/{blog}/miembros", post(panel::add_member))
         .route("/b/{blog}/miembros/{uid}/quitar", post(panel::remove_member))
         .route("/b/{blog}/borrar", post(panel::delete_blog))

@@ -1,6 +1,7 @@
 mod actividad;
 mod antispam;
 mod auth;
+mod categorias;
 mod config;
 mod db;
 mod generator;
@@ -38,6 +39,12 @@ enum Cmd {
     },
     /// Regenera la portada de www (últimos posts)
     Portada,
+    /// Importa las categorías de Movable Type de los blogs ya importados
+    ImportarCategorias {
+        /// URL de la base antigua: mysql://usuario:clave@127.0.0.1/ZL_MT_37
+        #[arg(long)]
+        source: String,
+    },
     /// Importa las plantillas propias de Movable Type y pasa esos blogs al modo "plantilla propia".
     ImportMtTemplates {
         #[arg(long)]
@@ -104,6 +111,10 @@ async fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Serve => web::serve(cfg, db).await?,
         Cmd::Portada => portada::generar(&cfg, &db).await?,
+        Cmd::ImportarCategorias { source } => {
+            let (c, a) = import_mt::categorias(&db, &source).await?;
+            println!("{c} categorías nuevas, {a} asignaciones a entradas");
+        }
         Cmd::Build { blog } => {
             let ids: Vec<i64> = match blog {
                 Some(name) => vec![db::blog_by_name(&db, &name).await?.context("ese blog no existe")?.id],

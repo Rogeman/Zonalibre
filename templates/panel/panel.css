@@ -84,3 +84,4 @@ table.mini{width:100%;border-collapse:collapse;font-size:14px}
 .mini .n{text-align:right;white-space:nowrap}
 .mini .corta{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .actividad td:first-child{white-space:nowrap}
+.en-linea{display:flex;gap:8px;align-items:center;margin:0}.en-linea input{margin:0}

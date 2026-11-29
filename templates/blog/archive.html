@@ -2,6 +2,12 @@
 {% block title %}Archivo · {{ blog.title }}{% endblock %}
 {% block main %}
 <h1>Archivo</h1>
+{% if categorias %}
+<section class="mes">
+  <h2>Por categorías</h2>
+  <ul>{% for c in categorias %}<li><a href="{{ c.url }}">{{ c.name }}</a> <span class="fecha">{{ c.n }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
 {% for m in months %}
 <section class="mes">
   <h2>{{ m.label }}</h2>

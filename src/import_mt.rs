@@ -763,3 +763,60 @@ mod tests {
         assert!(!valid_email("a b@c.es"));
     }
 }
+
+// ------------------------------------------------------------ categorías
+
+/// Importa las categorías de Movable Type (mt_category) y sus entradas (mt_placement) de los blogs
+/// ya importados. Se puede repetir: lo ya importado se reaprovecha. Devuelve (categorías, asignaciones).
+pub async fn categorias(db: &Db, source: &str) -> Result<(usize, usize)> {
+    let src = sqlx::mysql::MySqlPoolOptions::new().max_connections(2).connect_with(MySqlConnectOptions::from_str(source)?).await?;
+    let blogs: HashMap<i64, i64> = sqlx::query_as::<_, (i64, i64)>("SELECT legacy_mt_id, id FROM blogs WHERE legacy_mt_id IS NOT NULL").fetch_all(db).await?.into_iter().collect();
+    let filas: Vec<(i64, i64, Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT CAST(category_id AS SIGNED), CAST(category_blog_id AS SIGNED), CAST(category_label AS BINARY), CAST(category_description AS BINARY) FROM mt_category
+         WHERE category_class = 'category' OR category_class IS NULL ORDER BY category_id",
+    )
+    .fetch_all(&src)
+    .await?;
+    let mut mapa: HashMap<i64, i64> = HashMap::new();
+    let mut nuevas = 0;
+    for (mt_id, mt_blog, label, desc) in filas {
+        let Some(&blog_id) = blogs.get(&mt_blog) else { continue };
+        let nombre: String = dec(&label).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(crate::categorias::MAX_NOMBRE).collect();
+        let Some(slug) = crate::categorias::slug(&nombre) else { continue };
+        let ya: Option<i64> = sqlx::query_scalar("SELECT id FROM categories WHERE (blog_id = ? AND slug = ?) OR legacy_mt_id = ? LIMIT 1")
+            .bind(blog_id)
+            .bind(&slug)
+            .bind(mt_id)
+            .fetch_optional(db)
+            .await?;
+        let id = match ya {
+            Some(i) => i,
+            None => {
+                nuevas += 1;
+                let d = desc.as_deref().map(dec).filter(|d| !d.trim().is_empty());
+                sqlx::query_scalar("INSERT INTO categories (blog_id, name, slug, description, legacy_mt_id) VALUES (?, ?, ?, ?, ?) RETURNING id")
+                    .bind(blog_id)
+                    .bind(&nombre)
+                    .bind(&slug)
+                    .bind(d)
+                    .bind(mt_id)
+                    .fetch_one(db)
+                    .await?
+            }
+        };
+        mapa.insert(mt_id, id);
+    }
+    let posts: HashMap<i64, i64> = sqlx::query_as::<_, (i64, i64)>("SELECT legacy_mt_id, id FROM posts WHERE legacy_mt_id IS NOT NULL").fetch_all(db).await?.into_iter().collect();
+    let lugares: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT CAST(placement_entry_id AS SIGNED), CAST(placement_category_id AS SIGNED), CAST(placement_is_primary AS SIGNED) FROM mt_placement ORDER BY placement_id",
+    )
+    .fetch_all(&src)
+    .await?;
+    let mut asignadas = 0;
+    for (entrada, cat, principal) in lugares {
+        let (Some(&post), Some(&c)) = (posts.get(&entrada), mapa.get(&cat)) else { continue };
+        let r = sqlx::query("INSERT IGNORE INTO post_categories (post_id, category_id, is_primary) VALUES (?, ?, ?)").bind(post).bind(c).bind(principal != 0).execute(db).await?;
+        asignadas += r.rows_affected() as usize;
+    }
+    Ok((nuevas, asignadas))
+}

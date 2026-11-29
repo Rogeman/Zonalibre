@@ -27,6 +27,35 @@
   <div class="acciones"><button>Guardar</button></div>
 </form>
 
+<div class="carta" id="categorias">
+  <h2 style="margin-top:0">Categorías</h2>
+  <p class="ayuda">Las categorías agrupan las entradas (por ejemplo «Personal», «Kung fu», «Lledias»). Se ponen al escribir cada entrada; en el blog cada una tiene su página. Borrar una categoría no borra sus entradas.</p>
+  {% if categorias %}
+  <table class="lista">
+    {% for c in categorias %}
+    <tr>
+      <td>
+        <form method="post" action="/b/{{ blog.name }}/categorias/{{ c.id }}/renombrar" class="en-linea">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="text" name="nombre" value="{{ c.name }}" maxlength="100" required style="width:14em">
+          <button class="secundario">Renombrar</button>
+        </form>
+      </td>
+      <td class="ayuda">{{ c.n }} entrada{% if c.n != 1 %}s{% endif %}</td>
+      <td>
+        <form method="post" action="/b/{{ blog.name }}/categorias/{{ c.id }}/borrar" data-confirmar="¿Borrar la categoría «{{ c.name }}»? Sus entradas no se borran.">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="nombre" value="{{ c.name }}">
+          <button class="enlace">Borrar</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p>Todavía no hay categorías. Añádelas al escribir una entrada, en el campo «Categorías».</p>
+  {% endif %}
+</div>
+
 <div class="carta">
   <h2 style="margin-top:0">Autores</h2>
   <p class="ayuda">Los autores pueden escribir y editar sus propias entradas. Solo el dueño cambia el aspecto, los ajustes y los comentarios.</p>

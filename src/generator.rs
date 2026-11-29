@@ -108,6 +108,19 @@ struct PostView {
     excerpt: String,
     comments_enabled: bool,
     comment_count: i64,
+    categorias: Vec<CatLink>,
+}
+
+#[derive(Serialize, Clone)]
+struct CatLink {
+    name: String,
+    url: String,
+    n: i64,
+}
+
+/// /categoria/<slug>/ (página de una categoría en los blogs con tema de zonalibre)
+pub fn categoria_path(slug: &str) -> String {
+    format!("/categoria/{slug}/")
 }
 
 #[derive(Serialize)]
@@ -155,6 +168,9 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     .into_iter()
     .collect();
 
+    let cats = crate::categorias::del_blog(db, blog.id).await?;
+    let cats_de = crate::categorias::por_entrada(db, blog.id).await?;
+    let enlace = |id: i64| cats.iter().find(|c| c.id == id).map(|c| CatLink { name: c.name.clone(), url: categoria_path(&c.slug), n: c.n });
     let settings = Settings::parse(&blog.settings);
     let views: Vec<PostView> = posts
         .iter()
@@ -171,6 +187,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
                 excerpt: excerpt(&p.body_html),
                 comments_enabled: db::comentarios_abiertos(&blog, p.comments_enabled, p.published_at),
                 comment_count: *counts.get(&p.id).unwrap_or(&0),
+                categorias: cats_de.get(&p.id).map(|v| v.iter().filter_map(|&c| enlace(c)).collect()).unwrap_or_default(),
             }
         })
         .collect();
@@ -217,6 +234,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         about_html => about_html,
         recent => Serde(recent),
         home_url => home_url,
+        categorias => Serde(cats.iter().filter(|c| c.n > 0).map(|c| CatLink { name: c.name.clone(), url: categoria_path(&c.slug), n: c.n }).collect::<Vec<_>>()),
     };
 
     // Portada y paginación
@@ -234,6 +252,25 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
             }
         })?;
         write(&tmp, &page_url(i), &html)?;
+    }
+
+    // Una página por categoría (con sus páginas, como la portada)
+    for c in cats.iter().filter(|c| c.n > 0) {
+        let suyas: Vec<&PostView> = views.iter().filter(|v| v.categorias.iter().any(|x| x.name == c.name)).collect();
+        let trozos: Vec<&[&PostView]> = suyas.chunks(per_page).collect();
+        let base = categoria_path(&c.slug);
+        let url = |i: usize| if i == 0 { base.clone() } else { format!("{base}pagina/{}/", i + 1) };
+        for (i, chunk) in trozos.iter().enumerate() {
+            let html = env().get_template("index.html")?.render(context! {
+                ..base_ctx.clone(),
+                ..context! {
+                    posts => Serde(chunk), categoria => &c.name, categoria_desc => &c.description,
+                    prev_url => if i > 0 { Some(url(i - 1)) } else { None },
+                    next_url => if i + 1 < trozos.len() { Some(url(i + 1)) } else { None },
+                }
+            })?;
+            write(&tmp, &url(i), &html)?;
+        }
     }
 
     // Una página por entrada

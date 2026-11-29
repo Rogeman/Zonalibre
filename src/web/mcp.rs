@@ -203,9 +203,11 @@ fn herramientas(a: &Agente) -> Vec<Value> {
         v.push(h("listar_entradas", "Listar entradas", "Entradas del blog, de la más nueva a la más antigua.", json!({
             "estado": { "type": "string", "enum": ["todas", "publicadas", "borradores"], "description": "Por defecto, todas" },
             "buscar": { "type": "string", "description": "Texto que debe aparecer en el título" },
+            "categoria": { "type": "string", "description": "Solo las de esta categoría (por nombre)" },
             "limite": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Por defecto 20" },
             "desde": { "type": "integer", "minimum": 0, "description": "Saltar las N primeras (para paginar)" }
         }), &[], true));
+        v.push(h("listar_categorias", "Listar categorías", "Categorías del blog con cuántas entradas publicadas tiene cada una y la URL de su página.", json!({}), &[], true));
         v.push(h("leer_entrada", "Leer una entrada", "Una entrada completa, con su texto original (markdown o HTML).", json!({
             "id": { "type": "integer" }
         }), &["id"], true));
@@ -215,7 +217,8 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "formato": { "type": "string", "enum": ["markdown", "html"], "description": "Por defecto markdown" },
             "publicar": { "type": "boolean", "description": "Por defecto false (borrador)" },
             "comentarios": { "type": "boolean", "description": "Si admite comentarios (solo si eres dueño del blog)" },
-            "slug": { "type": "string", "description": "Parte final de la URL; por defecto sale del título" }
+            "slug": { "type": "string", "description": "Parte final de la URL; por defecto sale del título" },
+            "categorias": { "type": "array", "items": { "type": "string" }, "maxItems": 10, "description": "Categorías (por nombre; la primera es la principal). Las que no existan se crean." }
         }), &["titulo", "texto"], false));
         v.push(h("editar_entrada", "Editar una entrada", "Cambia una entrada. Solo se cambia lo que se indica. publicar=true la publica; publicar=false la pasa a borrador (deja de verse en el blog). Al editar una publicada, su URL no cambia.", json!({
             "id": { "type": "integer" },
@@ -223,7 +226,8 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "texto": { "type": "string" },
             "formato": { "type": "string", "enum": ["markdown", "html"] },
             "publicar": { "type": "boolean" },
-            "comentarios": { "type": "boolean" }
+            "comentarios": { "type": "boolean" },
+            "categorias": { "type": "array", "items": { "type": "string" }, "maxItems": 10, "description": "Sustituye las categorías de la entrada ([] = ninguna)" }
         }), &["id"], false));
         v.push(h("subir_imagen", "Subir una imagen", "Sube una imagen (JPEG, PNG, GIF o WebP, máx. 10 MB) al blog y devuelve su URL para usarla en una entrada.", json!({
             "datos_base64": { "type": "string", "description": "El fichero de la imagen en base64" }
@@ -295,7 +299,7 @@ fn url_entrada(st: &AppState, a: &Agente, p: &Post) -> Value {
 }
 
 async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Value, Fallo> {
-    let escritura = !matches!(nombre, "ver_blog" | "ver_visitas" | "listar_entradas" | "leer_entrada" | "listar_comentarios" | "ver_aspecto" | "listar_plantillas" | "leer_plantilla");
+    let escritura = !matches!(nombre, "ver_blog" | "ver_visitas" | "listar_entradas" | "listar_categorias" | "leer_entrada" | "listar_comentarios" | "ver_aspecto" | "listar_plantillas" | "leer_plantilla");
     if escritura && !st.limiter.allow(&format!("mcp-w-{}", a.token_id), std::net::Ipv4Addr::UNSPECIFIED.into(), 60, Duration::from_secs(600)) {
         return fallo("Demasiados cambios seguidos: espera unos minutos.");
     }
@@ -349,11 +353,22 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             let desde = n(x, "desde").unwrap_or(0).max(0);
             let estado = match s(x, "estado") { Some("publicadas") => "AND p.status = 'published'", Some("borradores") => "AND p.status = 'draft'", _ => "" };
             let mio = if a.role == "owner" { String::new() } else { format!("AND (p.status = 'published' OR p.author_id = {})", a.user.id) };
+            let cat = match s(x, "categoria").filter(|c| !c.trim().is_empty()) {
+                Some(c) => match crate::categorias::slug(c) {
+                    Some(sl) => format!(
+                        "AND p.id IN (SELECT pc.post_id FROM post_categories pc JOIN categories c ON c.id = pc.category_id WHERE c.blog_id = {} AND c.slug = '{}')",
+                        blog.id,
+                        sl.replace('\'', "")
+                    ),
+                    None => return fallo("Esa categoría no existe."),
+                },
+                None => String::new(),
+            };
             let buscar = format!("%{}%", s(x, "buscar").unwrap_or("").replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
             let filas: Vec<(i64, String, String, Option<chrono::NaiveDateTime>, chrono::NaiveDateTime, Option<String>, Option<i64>, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT p.id, p.title, p.status, p.published_at, p.updated_at, u.display_name, p.author_id, p.comments_enabled
                  FROM posts p LEFT JOIN users u ON u.id = p.author_id
-                 WHERE p.blog_id = ? AND p.title LIKE ? {estado} {mio}
+                 WHERE p.blog_id = ? AND p.title LIKE ? {estado} {mio} {cat}
                  ORDER BY (p.status = 'draft') DESC, p.published_at DESC, p.id DESC LIMIT {limite} OFFSET {desde}"
             )))
             .bind(blog.id)
@@ -371,6 +386,14 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             }
             Ok(json!({ "entradas": v, "desde": desde, "limite": limite }))
         }
+        "listar_categorias" => {
+            let cats = crate::categorias::del_blog(&st.db, blog.id).await?;
+            let base = st.cfg.blog_url(&blog.name);
+            Ok(json!({ "categorias": cats.iter().map(|c| json!({
+                "nombre": c.name, "entradas_publicadas": c.n,
+                "url": if blog.design == "mt" { Value::Null } else { json!(format!("{base}{}", generator::categoria_path(&c.slug))) },
+            })).collect::<Vec<_>>() }))
+        }
         "leer_entrada" => {
             let id = n(x, "id").unwrap_or(0);
             let Some(p) = db::post_by_id(&st.db, id).await?.filter(|p| p.blog_id == blog.id) else { return fallo(format!("No existe la entrada {id} en este blog.")) };
@@ -381,6 +404,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 "id": p.id, "titulo": p.title, "slug": p.slug, "formato": p.format, "texto": p.body_source,
                 "estado": if p.status == "published" { "publicada" } else { "borrador" }, "publicada": fecha(p.published_at),
                 "url": url_entrada(st, a, &p), "admite_comentarios": p.comments_enabled,
+                "categorias": crate::categorias::de_entrada(&st.db, p.id).await?,
                 "nota": if p.body_source.is_empty() && !p.body_html.is_empty() { "Entrada importada de Movable Type: su texto está en html" } else { "" },
                 "html": if p.body_source.is_empty() { p.body_html.clone() } else { String::new() },
             }))
@@ -397,6 +421,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 formato: s(x, "formato").map(String::from).or(formato_actual).unwrap_or_else(|| "markdown".into()),
                 texto: s(x, "texto").map(String::from).or(texto_actual).unwrap_or_default(),
                 comentarios: b(x, "comentarios"),
+                categorias: x.get("categorias").and_then(Value::as_array).map(|a| crate::categorias::separar(&a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","))),
                 publicar: b(x, "publicar").unwrap_or(e.is_some_and(|p| p.status == "published")),
             };
             match guardar_entrada(st, a.user.id, blog, &a.role, e, datos, &a.via()).await.map_err(|_| Fallo("Error interno del servidor.".into()))? {

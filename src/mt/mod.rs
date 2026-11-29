@@ -78,6 +78,17 @@ struct Entry {
     slug: String,
 }
 
+/// Categoría del blog en el intérprete
+struct MCat {
+    id: i64,
+    label: String,
+    /// como el dirify de MT: «Kung fu» -> «kung_fu» (rutas de los archivos de categoría)
+    base: String,
+    description: String,
+    /// entradas (índices en Data::entries), de la más nueva a la más antigua
+    entries: Vec<usize>,
+}
+
 struct Cmt {
     id: i64,
     author: String,
@@ -99,6 +110,9 @@ pub struct Data {
     templates: Vec<Tpl>,
     modules: HashMap<String, Rc<Vec<Node>>>,
     widgetsets: HashMap<String, Vec<String>>,
+    /// categorías del blog (por nombre) y las de cada entrada (índices en cats; la principal primero)
+    cats: Vec<MCat>,
+    entry_cats: Vec<Vec<usize>>,
     /// todos los comentarios publicados, del más nuevo al más antiguo: (entrada, índice)
     recent_comments: Vec<(usize, usize)>,
     pub unknown: RefCell<BTreeSet<String>>,
@@ -122,6 +136,9 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
         .fetch_all(db)
         .await?;
     let posts = db::published_posts(db, blog.id).await?;
+    // (antes de crear nada con Rc: el futuro tiene que ser Send)
+    let del_blog = crate::categorias::del_blog(db, blog.id).await?;
+    let por_entrada = crate::categorias::por_entrada(db, blog.id).await?;
     let authors: HashMap<i64, String> =
         sqlx::query_as::<_, (i64, String)>("SELECT u.id, u.display_name FROM users u JOIN posts p ON p.author_id = u.id WHERE p.blog_id = ? GROUP BY u.id, u.display_name")
             .bind(blog.id)
@@ -198,6 +215,19 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
         }
     }
     recent_comments.sort_by(|a, b| b.2.cmp(&a.2));
+    let mut cats: Vec<MCat> = del_blog
+        .iter()
+        .map(|c| MCat { id: c.id, label: c.name.clone(), base: dirify(&c.name), description: c.description.clone().unwrap_or_default(), entries: Vec::new() })
+        .collect();
+    let mut entry_cats: Vec<Vec<usize>> = vec![Vec::new(); entries.len()];
+    for (i, e) in entries.iter().enumerate() {
+        for cid in por_entrada.get(&e.id).into_iter().flatten() {
+            if let Some(ci) = cats.iter().position(|c| c.id == *cid) {
+                entry_cats[i].push(ci);
+                cats[ci].entries.push(i);
+            }
+        }
+    }
     let recent_comments = recent_comments.into_iter().map(|(i, j, _)| (i, j)).collect();
     Ok(Data {
         cfg: cfg.clone(),
@@ -213,6 +243,8 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
         modules,
         widgetsets,
         recent_comments,
+        cats,
+        entry_cats,
         unknown: RefCell::new(BTreeSet::new()),
         solo_entrada: Cell::new(false),
         comentarios_vistos: Cell::new(false),
@@ -254,6 +286,19 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
         out.push((e.path.clone(), completar_entrada(d, e, html)));
     }
     d.solo_entrada.set(false);
+    // Archivos de categoría: su plantilla, o la de archivo/portada (mostrando las entradas de la categoría)
+    if d.cats.iter().any(|c| !c.entries.is_empty()) {
+        let tpl = find_tpl(d, "category", None).or_else(|| find_tpl(d, "archive", d.mt.monthly_template.as_deref())).or_else(|| {
+            d.templates.iter().find(|t| t.kind == "index" && t.outfile.as_deref().is_some_and(|o| o.trim_start_matches('/').to_ascii_lowercase().starts_with("index.")))
+        });
+        if let Some(t) = tpl {
+            let nodes = parse::parse(&t.text);
+            for c in (0..d.cats.len()).filter(|&c| !d.cats[c].entries.is_empty()) {
+                let path = category_path(d, c);
+                out.push((path.clone(), finish(d, &path, render_page_vars(d, &nodes, Page::Category(c), &["archive_template", "category_archive", "archive_listing"]))));
+            }
+        }
+    }
     if let Some(t) = find_tpl(d, "archive", d.mt.monthly_template.as_deref()) {
         let nodes = parse::parse(&t.text);
         for &(y, m) in &d.months {
@@ -512,6 +557,22 @@ fn file_tpl(fmt: &str, date: NaiveDateTime, id: i64, base: &str, ext: &str) -> S
     if o.contains('<') { re.replace_all(&o, "").to_string() } else { o }
 }
 
+/// «Kung fu» -> «kung_fu», como el dirify de MT
+fn dirify(s: &str) -> String {
+    render::slugify(s).replace('-', "_")
+}
+
+/// Ruta del archivo de una categoría: la del mapa "Category" del blog o la de MT por defecto (cat_<nombre>)
+fn category_path(d: &Data, c: usize) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex_lite::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex_lite::Regex::new(r"(?i)<\$?mt(categorylabel|categorybasename|subcategorypath|categorypath)[^>]*>").unwrap());
+    let fmt = d.mt.maps.get("Category").filter(|f| !f.trim().is_empty()).cloned().unwrap_or_else(|| "cat_<MTCategoryLabel dirify=\"1\">%x".into());
+    let fmt = re.replace_all(&fmt, d.cats[c].base.as_str()).to_string();
+    let fecha = NaiveDate::from_ymd_opt(2000, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
+    generator::sin_php(&format!("/{}{}", d.mt.archive_path.trim_start_matches('/'), file_tpl(&fmt, fecha, 0, &d.cats[c].base, &d.mt.ext())))
+}
+
 fn monthly_path(d: &Data, y: i32, m: u32) -> String {
     let fmt = d.mt.maps.get("Monthly").cloned().unwrap_or_else(|| "%y/%m/%i".into());
     let date = NaiveDate::from_ymd_opt(y, m, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
@@ -574,6 +635,7 @@ enum Page {
     Index,
     Individual(usize),
     Monthly(i32, u32),
+    Category(usize),
 }
 
 #[derive(Clone)]
@@ -588,6 +650,10 @@ struct Ctx {
     arch_entry: Option<usize>,
     day: Option<NaiveDate>,
     cal_cell: usize,
+    /// categoría actual (página de categoría, o dentro de <MTCategories>/<MTEntryCategories>)
+    category: Option<usize>,
+    /// dentro de un bucle de categorías: <MTEntries> lista las de esa categoría aunque lleve lastn
+    cat_loop: bool,
     vars: Rc<RefCell<HashMap<String, String>>>,
     depth: usize,
 }
@@ -613,6 +679,8 @@ fn render_page_with(d: &Data, nodes: &[Node], page: Page, pre: HashMap<String, S
         arch_entry: match page { Page::Individual(i) => Some(i), _ => None },
         day: None,
         cal_cell: 0,
+        category: match page { Page::Category(c) => Some(c), _ => None },
+        cat_loop: false,
         vars: Rc::new(RefCell::new(pre)),
         depth: 0,
     };
@@ -729,9 +797,21 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
         "staticwebpath" | "publishurl" => "/MT/".into(),
         "searchstring" | "cclicenserdf" | "blogcclicenseurl" | "blogcclicenseimage" | "usersessionstate"
         | "entrytrackbackdata" | "entrytrackbacklink" | "commentemail" | "commentauthoridentity" | "commentparentid"
-        | "entrycategory" | "entrykeywords" | "entrymore" | "signinlink" | "signoutlink" | "remotesigninlink"
-        | "commenternamethunk" | "commenterusernamethunk" | "entrytags" | "categorylabel" | "categorydescription"
-        | "categoryarchivelink" | "trackbackscripturl" | "blogtimezone" | "pagetitle" => String::new(),
+        | "entrykeywords" | "entrymore" | "signinlink" | "signoutlink" | "remotesigninlink"
+        | "commenternamethunk" | "commenterusernamethunk" | "entrytags" | "trackbackscripturl" | "blogtimezone" | "pagetitle" => String::new(),
+        // categorías
+        "categorylabel" | "categorybasename" | "categorydescription" | "categoryarchivelink" | "categoryarchiveurl" | "categorycount" | "categoryid" => {
+            let Some(c) = ctx.category.map(|c| &d.cats[c]) else { return Some(String::new()) };
+            match name {
+                "categorylabel" => render::escape(&c.label),
+                "categorybasename" => c.base.clone(),
+                "categorydescription" => render::escape(&c.description),
+                "categorycount" => c.entries.len().to_string(),
+                "categoryid" => c.id.to_string(),
+                _ => format!("{}{}", d.blog_url, category_path(d, ctx.category.unwrap())),
+            }
+        }
+        "entrycategory" => cur_entry(ctx).and_then(|i| d.entry_cats[i].first()).map(|&c| render::escape(&d.cats[c].label)).unwrap_or_default(),
         "searchmaxresults" => "20".into(),
         "searchincludeblogs" => d.blog.id.to_string(),
         "entrytrackbackcount" | "entrytrackbackcounts" => "0".into(),
@@ -860,6 +940,8 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
                 titulo(d, &d.entries[i].title)
             } else if let Some((y, m)) = ctx.month {
                 fmt_date(NaiveDate::from_ymd_opt(y, m, 1)?.and_hms_opt(0, 0, 0)?, "%B %Y", es)
+            } else if let Some(c) = ctx.category {
+                render::escape(&d.cats[c].label)
             } else {
                 titulo(d, &d.blog.title)
             }
@@ -869,16 +951,23 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
                 d.entries[i].url.clone()
             } else if let Some((y, m)) = ctx.month {
                 format!("{}{}", d.blog_url, monthly_path(d, y, m))
+            } else if let Some(c) = ctx.category {
+                format!("{}{}", d.blog_url, category_path(d, c))
             } else {
                 format!("{}/", d.blog_url)
             }
         }
-        "archivecount" => ctx.month.and_then(|k| d.by_month.get(&k)).map(|v| v.len()).unwrap_or(0).to_string(),
+        "archivecount" => match (ctx.month, ctx.category) {
+            (Some(k), _) => d.by_month.get(&k).map(|v| v.len()).unwrap_or(0).to_string(),
+            (None, Some(c)) => d.cats[c].entries.len().to_string(),
+            _ => "0".into(),
+        },
         "archivedate" => date_fmt(ref_date(d, ctx)),
         "archivetype" | "archivetypelabel" => match ctx.page {
             Page::Monthly(..) => "Monthly".into(),
             Page::Individual(_) => "Individual".into(),
             Page::Index => "Index".into(),
+            Page::Category(_) => "Category".into(),
         },
         // calendario
         "calendarday" => ctx.day.map(|x| x.day().to_string())?,
@@ -944,8 +1033,30 @@ fn modifiers(mut v: String, a: &Attrs) -> String {
 // ------------------------------------------------------------ bloques
 
 fn entries_for(d: &Data, a: &Attrs, ctx: &Ctx) -> Vec<usize> {
-    if attr(a, "category").is_some() || attr(a, "categories").is_some() || attr(a, "tag").is_some() || attr(a, "tags").is_some() {
-        return Vec::new(); // aún no hay categorías ni etiquetas
+    if attr(a, "tag").is_some() || attr(a, "tags").is_some() {
+        return Vec::new(); // aún no hay etiquetas
+    }
+    // categoría: la indicada (category="A" o categories="A OR B"), la de la página o la del bucle
+    let por_nombre = attr(a, "category").or(attr(a, "categories")).map(|l| {
+        let nombres: Vec<String> = l.split(" OR ").flat_map(|x| x.split(" or ")).map(|x| x.trim().to_lowercase()).collect();
+        (0..d.cats.len()).filter(|&c| nombres.contains(&d.cats[c].label.to_lowercase())).collect::<Vec<_>>()
+    });
+    let de_categoria = match (por_nombre, ctx.category) {
+        (Some(cs), _) => Some(cs),
+        (None, Some(c)) if ctx.cat_loop || attr(a, "lastn").is_none() => Some(vec![c]),
+        _ => None,
+    };
+    if let Some(cs) = de_categoria {
+        let mut v: Vec<usize> = cs.iter().flat_map(|&c| d.cats[c].entries.iter().copied()).collect();
+        v.sort();
+        v.dedup();
+        let off: usize = attr(a, "offset").and_then(|x| x.parse().ok()).unwrap_or(0);
+        let n: usize = attr(a, "lastn").and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
+        let mut v: Vec<usize> = v.into_iter().skip(off).take(n).collect();
+        if attr(a, "sort_order").is_some_and(|s| s.eq_ignore_ascii_case("ascend")) {
+            v.reverse();
+        }
+        return v;
     }
     if let (true, Page::Individual(i), None) = (d.solo_entrada.get(), ctx.page, attr(a, "lastn")) {
         return vec![i];
@@ -1017,7 +1128,7 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
         }
         "entryifextended" | "entryifallowpings" | "ifpingsactive" | "ifpingsallowed" | "blogifcclicense" | "ifregistrationallowed"
         | "ifallowcommenthtml" | "entryiftagged" | "iftagsearch" | "ifcommentparent" | "ifregistrationrequired" | "ifexternaluserregistrationallowed"
-        | "ifcommenterregistrationallowed" | "ifnonempty_tags" | "entryifcategory" | "ifcategory" | "ifisancestor" | "ifstraightsearch"
+        | "ifcommenterregistrationallowed" | "ifnonempty_tags" | "ifisancestor" | "ifstraightsearch"
         | "ifdynamic" | "ifloggedin" | "ifcommentsmoderated" | "ifneedemail" | "blogifcommentsmoderated" | "iftypekeytoken" | "pageifnotvisible" => cond(false, out),
         "blogifcommentsopen" | "ifcommentsactive" | "ifcommentsallowed" | "ifcommentsaccepted" | "ifblog" => cond(true, out),
         "entryifallowcomments" => {
@@ -1027,13 +1138,30 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
         "entryifcommentsopen" => cond(cur_entry(ctx).map(|i| d.entries[i].comments_enabled).unwrap_or(false), out),
         "ifarchivetypeenabled" => {
             let t = attr(a, "archive_type").or(attr(a, "type")).unwrap_or("");
-            cond(t.eq_ignore_ascii_case("Individual") || t.eq_ignore_ascii_case("Monthly"), out)
+            cond(t.eq_ignore_ascii_case("Individual") || t.eq_ignore_ascii_case("Monthly") || (t.eq_ignore_ascii_case("Category") && !d.cats.is_empty()), out)
+        }
+        "entryifcategory" | "ifcategory" => {
+            let etiqueta = attr(a, "label").or(attr(a, "category")).or(attr(a, "name"));
+            let ok = if name == "entryifcategory" {
+                cur_entry(ctx).is_some_and(|i| match etiqueta {
+                    Some(l) => d.entry_cats[i].iter().any(|&c| d.cats[c].label.eq_ignore_ascii_case(l)),
+                    None => !d.entry_cats[i].is_empty(),
+                })
+            } else {
+                match (etiqueta, ctx.category) {
+                    (Some(l), Some(c)) => d.cats[c].label.eq_ignore_ascii_case(l),
+                    (Some(l), None) => cur_entry(ctx).is_some_and(|i| d.entry_cats[i].iter().any(|&c| d.cats[c].label.eq_ignore_ascii_case(l))),
+                    (None, c) => c.is_some(),
+                }
+            };
+            cond(ok, out)
         }
         "ifarchivetype" => {
             let t = attr(a, "archive_type").or(attr(a, "type")).unwrap_or("").to_ascii_lowercase();
             let ok = match ctx.page {
                 Page::Monthly(..) => t == "monthly",
                 Page::Individual(_) => t == "individual",
+                Page::Category(_) => t == "category",
                 Page::Index => false,
             };
             cond(ok, out)
@@ -1072,8 +1200,33 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
                 out.push_str(&v);
             }
         }
-        "else" | "ignore" | "widgetmanager" | "categories" | "toplevelcategories" | "subcategories" | "subcatsrecurse"
-        | "entrycategories" | "pages" | "folders" | "toplevelfolders" | "tags" | "entrytags" | "assets" | "entryassets" | "pings"
+        "categories" | "toplevelcategories" => {
+            let mostrar_vacias = truthy(a, "show_empty");
+            let lista: Vec<usize> = (0..d.cats.len()).filter(|&c| mostrar_vacias || !d.cats[c].entries.is_empty()).collect();
+            let total = lista.len();
+            for (pos, c) in lista.into_iter().enumerate() {
+                let mut x = ctx.clone();
+                x.category = Some(c);
+                x.cat_loop = true;
+                x.cpos = (pos, total);
+                render(d, body, &x, out);
+            }
+        }
+        "entrycategories" => {
+            let Some(i) = cur_entry(ctx) else { return };
+            let glue = attr(a, "glue").unwrap_or("");
+            for (pos, &c) in d.entry_cats[i].iter().enumerate() {
+                if pos > 0 {
+                    out.push_str(glue);
+                }
+                let mut x = ctx.clone();
+                x.category = Some(c);
+                x.cat_loop = true;
+                render(d, body, &x, out);
+            }
+        }
+        "else" | "ignore" | "widgetmanager" | "subcategories" | "subcatsrecurse"
+        | "pages" | "folders" | "toplevelfolders" | "tags" | "entrytags" | "assets" | "entryassets" | "pings"
         | "pingsentry" | "commentreplies" | "authors" | "entryauthorlinkif" | "blogs" | "otherblog" | "multiblog" => {}
         "setvarblock" => {
             if let Some(n) = attr(a, "name").or(attr(a, "var")) {
@@ -1158,6 +1311,19 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
                         render(d, body, &c, out);
                     }
                 }
+                "category" => {
+                    let lista: Vec<usize> = (0..d.cats.len()).filter(|&c| !d.cats[c].entries.is_empty()).take(n).collect();
+                    let total = lista.len();
+                    for (pos, c) in lista.into_iter().enumerate() {
+                        let mut x = ctx.clone();
+                        x.category = Some(c);
+                        x.month = None;
+                        x.arch_entry = None;
+                        x.entry = None;
+                        x.cpos = (pos, total);
+                        render(d, body, &x, out);
+                    }
+                }
                 "individual" => {
                     let mut es: Vec<usize> = (0..d.entries.len()).take(n).collect();
                     if asc {
@@ -1190,7 +1356,7 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
             let cur = match ctx.page {
                 Page::Monthly(y, m) => Some((y, m)),
                 Page::Individual(i) => Some((d.entries[i].date.year(), d.entries[i].date.month())),
-                Page::Index => None,
+                Page::Index | Page::Category(_) => None,
             };
             let Some(cur) = cur else { return };
             let Some(p) = d.months.iter().position(|&m| m == cur) else { return };

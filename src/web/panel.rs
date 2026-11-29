@@ -480,13 +480,21 @@ pub struct PostForm {
     texto: String,
     #[serde(default)]
     comentarios: Option<String>,
+    #[serde(default)]
+    categorias: Option<String>,
     accion: String, // "borrador" | "publicar"
 }
 
 async fn post_form_page(st: &AppState, s: &Session, blog: &Blog, role: &str, post: Option<&Post>, error: Option<String>, ok: &str) -> R {
     let url = post.filter(|p| p.status == "published").map(|p| format!("{}{}", st.cfg.blog_url(&blog.name), generator::post_path(p)));
+    let categorias_entrada = match post {
+        Some(p) => crate::categorias::de_entrada(&st.db, p.id).await?,
+        None => Vec::new(),
+    };
+    let categorias_blog = crate::categorias::del_blog(&st.db, blog.id).await?;
     page("post_form.html", context! {
         blog => Serde(blog), role => role, post => Serde(post), error => error, post_url => url, ok => ok,
+        categorias_entrada => categorias_entrada, categorias_blog => Serde(categorias_blog),
         comments_default => blog.comments_default,
         ..base(st, s).await?
     })
@@ -531,6 +539,7 @@ async fn store_post(st: &AppState, s: &Session, blog: &Blog, role: &str, existin
         formato: f.formato,
         texto: f.texto,
         comentarios: Some(f.comentarios.is_some()),
+        categorias: f.categorias.as_deref().map(crate::categorias::separar),
         publicar: f.accion == "publicar",
     };
     match guardar_entrada(st, s.user.id, blog, role, existing.as_ref(), datos, "").await? {
@@ -547,6 +556,8 @@ pub(super) struct DatosEntrada {
     pub texto: String,
     /// Solo cuenta si quien guarda es dueño del blog; None = el valor que ya tenía o el del blog
     pub comentarios: Option<bool>,
+    /// None = no se tocan
+    pub categorias: Option<Vec<String>>,
     pub publicar: bool,
 }
 
@@ -616,6 +627,9 @@ pub(super) async fn guardar_entrada(
         .fetch_one(&st.db)
         .await?,
     };
+    if let Some(c) = &f.categorias {
+        crate::categorias::asignar(&st.db, blog.id, id, c).await?;
+    }
     let was_published = existing.is_some_and(|p| p.status == "published");
     if publish || was_published {
         rebuild(st, blog.id).await?;
@@ -741,7 +755,46 @@ pub async fn settings_form(State(st): State<AppState>, Auth(s): Auth, Path(name)
     .bind(blog.id)
     .fetch_all(&st.db)
     .await?;
-    page("settings.html", context! { blog => Serde(&blog), members => Serde(members), ok => f.ok, ..base(&st, &s).await? })
+    let categorias = crate::categorias::del_blog(&st.db, blog.id).await?;
+    page("settings.html", context! {
+        blog => Serde(&blog), members => Serde(members), ok => f.ok, categorias => Serde(categorias),
+        blog_url => st.cfg.blog_url(&blog.name), ..base(&st, &s).await?
+    })
+}
+
+#[derive(Deserialize)]
+pub struct CategoriaForm {
+    csrf: String,
+    #[serde(default)]
+    nombre: String,
+}
+
+/// POST /b/{blog}/categorias/{id}/{renombrar|borrar}
+pub async fn categoria(
+    State(st): State<AppState>,
+    Auth(s): Auth,
+    Path((name, id, accion)): Path<(String, i64, String)>,
+    headers: HeaderMap,
+    Form(f): Form<CategoriaForm>,
+) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let blog = owner_access(&st, &s, &name).await?;
+    let ok = match accion.as_str() {
+        "renombrar" => match crate::categorias::renombrar(&st.db, blog.id, id, &f.nombre).await? {
+            Ok(()) => "categoria-renombrada",
+            Err(m) => return Err(AppError::BadRequest(m)),
+        },
+        "borrar" => {
+            if !crate::categorias::borrar(&st.db, blog.id, id).await? {
+                return Err(AppError::NotFound);
+            }
+            "categoria-borrada"
+        }
+        _ => return Err(AppError::NotFound),
+    };
+    rebuild(&st, blog.id).await?;
+    crate::actividad::registrar(&st.db, ok, Some(s.user.id), Some(blog.id), &f.nombre).await;
+    Ok(Redirect::to(&format!("/b/{}/ajustes?ok={ok}#categorias", blog.name)).into_response())
 }
 
 #[derive(Deserialize)]
