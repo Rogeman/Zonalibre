@@ -1,5 +1,6 @@
 //! Visitas a los blogs a partir del log de Apache (formato "zonalibre", ver deploy/):
-//!   %{Host}i %a %t "%r" %>s %O "%{Referer}i" "%{User-Agent}i"
+//!   %{Host}i %a %t "%r" %>s %O "%{Referer}i" "%{User-Agent}i" "%{Accept-Language}i"
+//! (el idioma se añadió después: las líneas antiguas no lo llevan).
 //! Se lee solo lo nuevo desde la última vez (posición e inodo guardados), también tras la
 //! rotación diaria del log. Se ejecuta cada pocos minutos con `zonalibre ingest-log`.
 //! De cada visitante se guarda la huella de su IP y su localización (ver geo.rs), nunca la IP.
@@ -7,7 +8,13 @@
 //! Una página vista cuenta cuando el navegador pide la «baliza»: una imagen invisible de 1 píxel
 //! (/zl-visita.gif?p=<ruta de la página>) que el generador pone en cada página. Los rastreadores
 //! que solo bajan el HTML (muchos se hacen pasar por un Chrome) no la piden, así que no cuentan.
-//! Los blogs no admiten JavaScript, por eso es una imagen.
+//! Los blogs no admiten JavaScript, por eso es una imagen. Es un <picture>: según el tamaño de
+//! pantalla y si el lector usa modo oscuro, el navegador pide una URL u otra (parámetros s y t).
+//!
+//! De cada página vista se saca: dispositivo, navegador y sistema (del User-Agent), idioma
+//! (Accept-Language), pantalla y modo oscuro (de la baliza) y su visita: páginas seguidas del
+//! mismo visitante con menos de 30 minutos entre una y otra (página de entrada, cuántas lee y
+//! cuánto tiempo pasa en cada una, medido hasta la siguiente). Sin cookies ni IPs guardadas.
 
 use crate::db::Db;
 use anyhow::Result;
@@ -56,23 +63,43 @@ fn decodificar(s: &str) -> String {
     String::from_utf8_lossy(&o).into_owned()
 }
 
+/// Marcado de la baliza de una página: un <picture> que pide una URL según pantalla y tema
+pub fn baliza_html(ruta: &str) -> String {
+    let p = codificar(ruta);
+    let url = |s: &str, t: &str| format!("{BALIZA}?p={p}&amp;s={s}&amp;t={t}");
+    let mut h = String::from("<picture>");
+    for (s, ancho) in [("m", "(max-width:600px)"), ("t", "(max-width:1024px)"), ("o", "")] {
+        for (t, tema) in [("o", "(prefers-color-scheme:dark)"), ("c", "")] {
+            if s == "o" && t == "c" {
+                continue; // es el <img> de abajo
+            }
+            let media = [ancho, tema].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" and ");
+            h.push_str(&format!("<source media=\"{media}\" srcset=\"{}\">", url(s, t)));
+        }
+    }
+    h.push_str(&format!(
+        "<img src=\"{}\" alt=\"\" width=\"1\" height=\"1\" style=\"position:absolute;left:-9999px;width:1px;height:1px;border:0\"></picture>",
+        url("o", "c")
+    ));
+    h
+}
+
 /// Pone la baliza de visitas al final del <body> de una página (si no la tiene ya)
 pub fn con_baliza(html: &str, ruta: &str) -> String {
     if html.contains(BALIZA) {
         return html.to_string();
     }
     let Some(p) = html.to_ascii_lowercase().rfind("</body") else { return html.to_string() };
-    format!(
-        "{}<img src=\"{BALIZA}?p={}\" alt=\"\" width=\"1\" height=\"1\" style=\"position:absolute;left:-9999px;width:1px;height:1px;border:0\">{}",
-        &html[..p],
-        codificar(ruta),
-        &html[p..]
-    )
+    format!("{}{}{}", &html[..p], baliza_html(ruta), &html[p..])
+}
+
+fn parametro<'a>(query: &'a str, nombre: &str) -> Option<&'a str> {
+    query.split('&').find_map(|kv| kv.strip_prefix(nombre).and_then(|r| r.strip_prefix('=')))
 }
 
 /// Ruta de la página de una petición a la baliza (parámetro p)
 fn ruta_de_baliza(query: &str) -> Option<String> {
-    let v = query.split('&').find_map(|kv| kv.strip_prefix("p="))?;
+    let v = parametro(query, "p")?;
     let r = decodificar(v);
     if !r.starts_with('/') || r.len() > 255 {
         return None;
@@ -95,12 +122,13 @@ pub struct Linea {
     pub estado: u16,
     pub referer: String,
     pub ua: String,
+    pub idioma: String,
 }
 
 fn re_linea() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        regex::Regex::new(r#"^(\S+) (\S+) \[([^\]]+)\] "([^"]*)" (\d{3}) \S+ "([^"]*)" "([^"]*)""#).unwrap()
+        regex::Regex::new(r#"^(\S+) (\S+) \[([^\]]+)\] "([^"]*)" (\d{3}) \S+ "([^"]*)" "([^"]*)"(?: "([^"]*)")?"#).unwrap()
     })
 }
 
@@ -117,6 +145,127 @@ fn re_bot() -> &'static regex::Regex {
 pub fn es_bot(ua: &str) -> bool {
     let ua = ua.trim();
     ua.is_empty() || ua == "-" || re_bot().is_match(ua)
+}
+
+/// (dispositivo, navegador, sistema) de un navegador, a partir de su User-Agent
+pub fn clasificar(ua: &str) -> (&'static str, &'static str, &'static str) {
+    let tiene = |x: &str| ua.contains(x);
+    let sistema = if tiene("iPhone") || tiene("iPod") {
+        "iPhone"
+    } else if tiene("iPad") {
+        "iPad"
+    } else if tiene("Android") {
+        "Android"
+    } else if tiene("Windows") {
+        "Windows"
+    } else if tiene("CrOS") {
+        "ChromeOS"
+    } else if tiene("Mac OS X") || tiene("Macintosh") {
+        "Mac"
+    } else if tiene("Linux") {
+        "Linux"
+    } else {
+        "Otro"
+    };
+    let dispositivo = if tiene("iPad") || tiene("Tablet") || (tiene("Android") && !tiene("Mobile")) {
+        "Tableta"
+    } else if tiene("iPhone") || tiene("iPod") || tiene("Mobile") || tiene("Mobi") {
+        "Móvil"
+    } else {
+        "Ordenador"
+    };
+    let navegador = if tiene("Edg/") || tiene("EdgA/") || tiene("EdgiOS/") {
+        "Edge"
+    } else if tiene("OPR/") || tiene("Opera") {
+        "Opera"
+    } else if tiene("SamsungBrowser") {
+        "Samsung Internet"
+    } else if tiene("Firefox/") || tiene("FxiOS/") {
+        "Firefox"
+    } else if tiene("CriOS/") || tiene("Chrome/") {
+        "Chrome"
+    } else if tiene("Safari/") {
+        "Safari"
+    } else {
+        "Otro"
+    };
+    (dispositivo, navegador, sistema)
+}
+
+/// Idioma principal del lector: "es-ES,es;q=0.9,en;q=0.8" -> "es-ES"
+pub fn idioma(accept_language: &str) -> Option<String> {
+    let t = accept_language.split(',').next()?.split(';').next()?.trim();
+    let mut partes = t.split('-');
+    let lengua = partes.next()?.to_ascii_lowercase();
+    if lengua.len() < 2 || lengua.len() > 3 || !lengua.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    match partes.next() {
+        Some(r) if r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic()) => Some(format!("{lengua}-{}", r.to_ascii_uppercase())),
+        _ => Some(lengua),
+    }
+}
+
+/// Nombre del robot (o del servicio) de un User-Agent de robot
+pub fn robot(ua: &str) -> &'static str {
+    let u = ua.to_ascii_lowercase();
+    const ROBOTS: &[(&str, &str)] = &[
+        ("googlebot", "Google"), ("google-inspectiontool", "Google"), ("googleother", "Google"), ("google-extended", "Google"),
+        ("adsbot-google", "Google"), ("mediapartners-google", "Google"), ("bingbot", "Bing"), ("bingpreview", "Bing"),
+        ("gptbot", "OpenAI (ChatGPT)"), ("chatgpt-user", "OpenAI (ChatGPT)"), ("oai-searchbot", "OpenAI (ChatGPT)"),
+        ("claudebot", "Anthropic (Claude)"), ("claude-user", "Anthropic (Claude)"), ("claude-searchbot", "Anthropic (Claude)"), ("anthropic", "Anthropic (Claude)"),
+        ("perplexity", "Perplexity"), ("applebot", "Apple"), ("duckduckbot", "DuckDuckGo"), ("duckassistbot", "DuckDuckGo"),
+        ("yandex", "Yandex"), ("baiduspider", "Baidu"), ("bytespider", "ByteDance (TikTok)"), ("ccbot", "Common Crawl"),
+        ("amazonbot", "Amazon"), ("meta-externalagent", "Meta"), ("facebookexternalhit", "Meta"), ("facebookbot", "Meta"),
+        ("twitterbot", "X (Twitter)"), ("linkedinbot", "LinkedIn"), ("whatsapp", "WhatsApp"), ("telegrambot", "Telegram"),
+        ("ahrefsbot", "Ahrefs"), ("semrushbot", "Semrush"), ("mj12bot", "Majestic"), ("dotbot", "Moz"), ("petalbot", "Huawei (Petal)"),
+        ("seznambot", "Seznam"), ("qwantbot", "Qwant"), ("ia_archiver", "Internet Archive"), ("archive.org_bot", "Internet Archive"),
+        ("feedly", "Lectores de feeds"), ("inoreader", "Lectores de feeds"), ("newsblur", "Lectores de feeds"), ("feedbin", "Lectores de feeds"),
+        ("theoldreader", "Lectores de feeds"), ("feed", "Lectores de feeds"), ("rss", "Lectores de feeds"),
+        ("curl", "Programas (curl, Python...)"), ("wget", "Programas (curl, Python...)"), ("python", "Programas (curl, Python...)"),
+        ("go-http", "Programas (curl, Python...)"), ("java/", "Programas (curl, Python...)"), ("libwww", "Programas (curl, Python...)"),
+        ("httpclient", "Programas (curl, Python...)"),
+    ];
+    if u.trim().is_empty() || u.trim() == "-" {
+        return "Sin identificar";
+    }
+    ROBOTS.iter().find(|(k, _)| u.contains(k)).map(|(_, n)| *n).unwrap_or("Otros robots")
+}
+
+/// Campaña de un enlace con parámetros UTM: "origen / campaña"
+fn campana(query: &str) -> Option<String> {
+    let limpio = |x: &str| decodificar(x).trim().chars().take(45).collect::<String>();
+    let origen = parametro(query, "utm_source").map(limpio).filter(|x| !x.is_empty());
+    let nombre = parametro(query, "utm_campaign").map(limpio).filter(|x| !x.is_empty());
+    match (origen, nombre) {
+        (Some(o), Some(n)) => Some(format!("{o} / {n}")),
+        (Some(x), None) | (None, Some(x)) => Some(x),
+        _ => None,
+    }
+}
+
+/// ¿Es el feed de un blog?
+fn es_feed(ruta: &str) -> bool {
+    let r = ruta.to_ascii_lowercase();
+    r.ends_with(".xml") || r.ends_with(".rdf") || r.ends_with("/feed") || r.ends_with("/feed/") || r.ends_with("/rss") || r.ends_with("/atom")
+}
+
+/// Lectores de feeds que dicen cuántos suscriptores tienen: (servicio, suscriptores)
+pub fn suscriptores(ua: &str) -> Option<(String, i64)> {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)(\d+)\s+(?:subscribers?|readers?)").unwrap());
+    let n: i64 = re.captures(ua)?[1].parse().ok()?;
+    let servicio: String = ua.split(['/', ' ', '(', ';']).find(|x| !x.is_empty()).unwrap_or("Otro").chars().take(60).collect();
+    Some((servicio, n))
+}
+
+/// Dirección exacta desde la que se llegó (sin http(s):// ni #), si es de fuera de zonalibre
+fn url_referer(r: &str) -> Option<String> {
+    host_referer(r)?;
+    let resto = r.split("://").nth(1)?;
+    let sin_ancla = resto.split('#').next()?;
+    let u = sin_ancla.trim_start_matches("www.");
+    Some(u.chars().take(255).collect())
 }
 
 /// Subdominio del blog ("www" para la portada); None si no es de zonalibre.org
@@ -151,6 +300,7 @@ pub fn parse_linea(l: &str) -> Option<Linea> {
         estado: c[5].parse().ok()?,
         referer: c[6].to_string(),
         ua: c[7].to_string(),
+        idioma: c.get(8).map(|m| m.as_str().to_string()).unwrap_or_default(),
     })
 }
 
@@ -183,14 +333,27 @@ struct Totales {
     horas: HashMap<(NaiveDateTime, String), (i64, i64)>,
     dias: HashMap<(NaiveDate, String), i64>,
     paginas: HashMap<(NaiveDate, String, String), i64>,
-    /// (día, IP, blog) -> webs de fuera desde las que llegó a una página; solo cuentan si
-    /// esa IP pidió alguna baliza (es decir, si era una persona con navegador)
-    refs: HashMap<(NaiveDate, String, String), Vec<String>>,
+    /// (día, blog, dimensión, valor) -> páginas vistas (o peticiones, para "robot")
+    dims: HashMap<(NaiveDate, String, &'static str, String), i64>,
+    /// (día, IP, blog) -> (web, dirección exacta) desde las que llegó a una página; solo cuentan
+    /// si esa IP pidió alguna baliza (es decir, si era una persona con navegador)
+    refs: HashMap<(NaiveDate, String, String), Vec<(String, String)>>,
+    /// (día, IP, blog) -> campañas (utm_source / utm_campaign) con las que abrió una página;
+    /// como refs, solo cuentan si esa IP pidió alguna baliza
+    campanas: HashMap<(NaiveDate, String, String), Vec<String>>,
+    /// páginas vistas en orden: (cuándo, blog, IP, ruta), para las visitas
+    vistas: Vec<(NaiveDateTime, String, String, String)>,
+    /// (día, blog, servicio) -> suscriptores que dice tener el lector de feeds
+    feeds: HashMap<(NaiveDate, String, String), i64>,
     /// (día, IP, blog) -> (páginas, robots, navegador). La IP solo vive en memoria: se guarda su huella.
     ips: HashMap<(NaiveDate, String, String), (i64, i64, String)>,
 }
 
 impl Totales {
+    fn dim(&mut self, dia: NaiveDate, blog: &str, d: &'static str, v: &str) {
+        *self.dims.entry((dia, blog.to_string(), d, v.chars().take(100).collect())).or_default() += 1;
+    }
+
     fn sumar(&mut self, l: &Linea) {
         if l.metodo != "GET" && l.metodo != "HEAD" {
             return;
@@ -198,12 +361,24 @@ impl Totales {
         let hora = l.cuando.with_minute(0).and_then(|h| h.with_second(0)).unwrap_or(l.cuando);
         let dia = l.cuando.date();
         let bot = es_bot(&l.ua);
-        let h = self.horas.entry((hora, l.blog.clone())).or_default();
-        let ip = self.ips.entry((dia, l.ip.clone(), l.blog.clone())).or_default();
-        ip.2 = l.ua.chars().take(255).collect();
+        // lectores de feeds que dicen cuántos suscriptores tienen
+        if es_feed(&l.ruta) && matches!(l.estado, 200 | 304) {
+            if let Some((servicio, n)) = suscriptores(&l.ua) {
+                let e = self.feeds.entry((dia, l.blog.clone(), servicio)).or_default();
+                *e = (*e).max(n);
+            }
+        }
+        {
+            let h = self.horas.entry((hora, l.blog.clone())).or_default();
+            let ip = self.ips.entry((dia, l.ip.clone(), l.blog.clone())).or_default();
+            ip.2 = l.ua.chars().take(255).collect();
+            if bot {
+                h.1 += 1;
+                ip.1 += 1;
+            }
+        }
         if bot {
-            h.1 += 1;
-            ip.1 += 1;
+            self.dim(dia, &l.blog, "robot", robot(&l.ua));
             return;
         }
         // una página vista = una petición a la baliza (lleva la ruta de la página)
@@ -212,16 +387,38 @@ impl Totales {
                 return;
             }
             let Some(ruta) = ruta_de_baliza(&l.query) else { return };
-            h.0 += 1;
-            ip.0 += 1;
+            self.horas.entry((hora, l.blog.clone())).or_default().0 += 1;
+            self.ips.entry((dia, l.ip.clone(), l.blog.clone())).or_default().0 += 1;
             *self.dias.entry((dia, l.blog.clone())).or_default() += 1;
-            *self.paginas.entry((dia, l.blog.clone(), ruta)).or_default() += 1;
+            *self.paginas.entry((dia, l.blog.clone(), ruta.clone())).or_default() += 1;
+            let (dispositivo, navegador, sistema) = clasificar(&l.ua);
+            self.dim(dia, &l.blog, "dispositivo", dispositivo);
+            self.dim(dia, &l.blog, "navegador", navegador);
+            self.dim(dia, &l.blog, "sistema", sistema);
+            if let Some(i) = idioma(&l.idioma) {
+                self.dim(dia, &l.blog, "idioma", &i);
+            }
+            match parametro(&l.query, "s") {
+                Some("m") => self.dim(dia, &l.blog, "pantalla", "Pequeña (hasta 600 px)"),
+                Some("t") => self.dim(dia, &l.blog, "pantalla", "Mediana (601 a 1024 px)"),
+                Some("o") => self.dim(dia, &l.blog, "pantalla", "Grande (más de 1024 px)"),
+                _ => {}
+            }
+            match parametro(&l.query, "t") {
+                Some("o") => self.dim(dia, &l.blog, "tema", "Oscuro"),
+                Some("c") => self.dim(dia, &l.blog, "tema", "Claro"),
+                _ => {}
+            }
+            self.vistas.push((l.cuando, l.blog.clone(), l.ip.clone(), ruta));
             return;
         }
         // la página en sí: solo para saber de dónde viene
         if l.estado == 200 && es_pagina(&l.ruta) {
-            if let Some(r) = host_referer(&l.referer) {
-                self.refs.entry((dia, l.ip.clone(), l.blog.clone())).or_default().push(r);
+            if let (Some(h), Some(u)) = (host_referer(&l.referer), url_referer(&l.referer)) {
+                self.refs.entry((dia, l.ip.clone(), l.blog.clone())).or_default().push((h, u));
+            }
+            if let Some(c) = campana(&l.query) {
+                self.campanas.entry((dia, l.ip.clone(), l.blog.clone())).or_default().push(c);
             }
         }
     }
@@ -241,10 +438,12 @@ impl Totales {
                 .bind(dia).bind(blog).bind(ruta).bind(v).execute(&mut *tx).await?;
         }
         let mut refs: HashMap<(NaiveDate, String, String), i64> = HashMap::new();
+        let mut urls: HashMap<(NaiveDate, String, String), i64> = HashMap::new();
         for ((dia, ip, blog), hosts) in &self.refs {
             if self.ips.get(&(*dia, ip.clone(), blog.clone())).is_some_and(|i| i.0 > 0) {
-                for h in hosts {
+                for (h, u) in hosts {
                     *refs.entry((*dia, blog.clone(), h.clone())).or_default() += 1;
+                    *urls.entry((*dia, blog.clone(), u.clone())).or_default() += 1;
                 }
             }
         }
@@ -254,6 +453,26 @@ impl Totales {
             sqlx::query("INSERT INTO visit_blog_refs (day, blog, host, views) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE views = views + VALUES(views)")
                 .bind(dia).bind(blog).bind(host).bind(v).execute(&mut *tx).await?;
         }
+        for ((dia, blog, url), v) in &urls {
+            sqlx::query("INSERT INTO visit_ref_urls (day, blog, url, views) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE views = views + VALUES(views)")
+                .bind(dia).bind(blog).bind(url).bind(v).execute(&mut *tx).await?;
+        }
+        let mut dims = self.dims;
+        for ((dia, ip, blog), cs) in &self.campanas {
+            if self.ips.get(&(*dia, ip.clone(), blog.clone())).is_some_and(|i| i.0 > 0) {
+                for c in cs {
+                    *dims.entry((*dia, blog.clone(), "campana", c.clone())).or_default() += 1;
+                }
+            }
+        }
+        for ((dia, blog, d, v), n) in &dims {
+            sqlx::query("INSERT INTO visit_dims (day, blog, dim, value, views) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE views = views + VALUES(views)")
+                .bind(dia).bind(blog).bind(d).bind(v).bind(n).execute(&mut *tx).await?;
+        }
+        for ((dia, blog, servicio), n) in &self.feeds {
+            sqlx::query("INSERT INTO visit_feeds (day, blog, service, subscribers) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE subscribers = GREATEST(subscribers, VALUES(subscribers))")
+                .bind(dia).bind(blog).bind(servicio).bind(n).execute(&mut *tx).await?;
+        }
         let mut huellas: HashMap<&str, crate::geo::Huella> = HashMap::new();
         for ((dia, ip, blog), (v, b, ua)) in &self.ips {
             let h = huellas.entry(ip.as_str()).or_insert_with(|| crate::geo::huella(ip));
@@ -262,6 +481,48 @@ impl Totales {
             }
             sqlx::query("INSERT INTO visit_visitors (day, vhash, blog, views, bots, ua, country, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE views = views + VALUES(views), bots = bots + VALUES(bots), ua = VALUES(ua)")
                 .bind(dia).bind(&h.hash).bind(blog).bind(v).bind(b).bind(ua).bind(&h.pais).bind(&h.ciudad).execute(&mut *tx).await?;
+        }
+        // visitas: páginas seguidas del mismo visitante con menos de 30 minutos entre ellas
+        let mut vistas = self.vistas;
+        vistas.sort_by_key(|v| v.0);
+        // (blog, huella) -> (id, última, ruta de la última)
+        let mut abiertas: HashMap<(String, String), Option<(i64, NaiveDateTime, String)>> = HashMap::new();
+        let mut huellas_vistas: HashMap<String, crate::geo::Huella> = HashMap::new();
+        for (cuando, blog, ip, ruta) in vistas {
+            let h = huellas_vistas.entry(ip.clone()).or_insert_with(|| crate::geo::huella(&ip));
+            if h.hash.is_empty() {
+                continue;
+            }
+            let clave = (blog.clone(), h.hash.clone());
+            if !abiertas.contains_key(&clave) {
+                let ultima: Option<(i64, NaiveDateTime, String)> =
+                    sqlx::query_as("SELECT id, last_at, exit_path FROM visit_sessions WHERE blog = ? AND vhash = ? ORDER BY last_at DESC LIMIT 1")
+                        .bind(&blog).bind(&h.hash).fetch_optional(&mut *tx).await?;
+                abiertas.insert(clave.clone(), ultima);
+            }
+            let sigue = abiertas[&clave].as_ref().filter(|(_, ultima, _)| cuando >= *ultima && cuando - *ultima <= chrono::Duration::minutes(30)).cloned();
+            match sigue {
+                Some((id, ultima, anterior)) => {
+                    // el tiempo en la página anterior: hasta que abrió esta
+                    let segundos = (cuando - ultima).num_seconds();
+                    if segundos > 0 {
+                        sqlx::query("INSERT INTO visit_pages (day, blog, path, views, secs, timed) VALUES (?, ?, ?, 0, ?, 1) ON DUPLICATE KEY UPDATE secs = secs + VALUES(secs), timed = timed + 1")
+                            .bind(ultima.date()).bind(&blog).bind(&anterior).bind(segundos).execute(&mut *tx).await?;
+                    }
+                    sqlx::query("UPDATE visit_sessions SET last_at = ?, pages = pages + 1, exit_path = ? WHERE id = ?")
+                        .bind(cuando).bind(&ruta).bind(id).execute(&mut *tx).await?;
+                    abiertas.insert(clave, Some((id, cuando, ruta)));
+                }
+                None => {
+                    let id: i64 = sqlx::query_scalar(
+                        "INSERT INTO visit_sessions (blog, vhash, day, started_at, last_at, pages, entry_path, exit_path) VALUES (?, ?, ?, ?, ?, 1, ?, ?) RETURNING id",
+                    )
+                    .bind(&blog).bind(&h.hash).bind(cuando.date()).bind(cuando).bind(cuando).bind(&ruta).bind(&ruta)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    abiertas.insert(clave, Some((id, cuando, ruta)));
+                }
+            }
         }
         // visitantes únicos = huellas distintas con alguna página vista
         let dias: BTreeSet<NaiveDate> = self.dias.keys().map(|(d, _)| *d).collect();
@@ -357,10 +618,14 @@ mod tests {
     #[test]
     fn baliza() {
         let h = con_baliza("<html><body><p>hola</p></BODY></html>", "/2026/11/señal.html");
-        assert!(h.contains(r#"<img src="/zl-visita.gif?p=/2026/11/se%C3%B1al.html""#) && h.ends_with("</BODY></html>"));
+        assert!(h.contains(r#"<img src="/zl-visita.gif?p=/2026/11/se%C3%B1al.html&amp;s=o&amp;t=c""#) && h.ends_with("</picture></BODY></html>"));
+        assert!(h.contains(r#"<source media="(max-width:600px) and (prefers-color-scheme:dark)" srcset="/zl-visita.gif?p=/2026/11/se%C3%B1al.html&amp;s=m&amp;t=o">"#));
+        assert!(h.contains(r#"<source media="(prefers-color-scheme:dark)" srcset="/zl-visita.gif?p=/2026/11/se%C3%B1al.html&amp;s=o&amp;t=o">"#));
+        assert_eq!(h.matches("<source").count(), 5);
         assert_eq!(con_baliza(&h, "/otra"), h);
         assert_eq!(con_baliza("sin cuerpo", "/"), "sin cuerpo");
-        let l = parse_linea(r#"roge.zonalibre.org 83.1.2.3 [28/Nov/2026:19:02:01 +0100] "GET /zl-visita.gif?p=/2026/11/se%C3%B1al.html HTTP/1.1" 200 43 "https://roge.zonalibre.org/2026/11/x.html" "Mozilla/5.0 (Macintosh)""#).unwrap();
+        let l = parse_linea(r#"roge.zonalibre.org 83.1.2.3 [28/Nov/2026:19:02:01 +0100] "GET /zl-visita.gif?p=/2026/11/se%C3%B1al.html&s=m&t=o HTTP/1.1" 200 43 "https://roge.zonalibre.org/2026/11/x.html" "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1" "es-ES,es;q=0.9""#).unwrap();
+        assert_eq!(l.idioma, "es-ES,es;q=0.9");
         assert_eq!(l.ruta, BALIZA);
         assert_eq!(ruta_de_baliza(&l.query).as_deref(), Some("/2026/11/señal.html"));
         assert_eq!(ruta_de_baliza("p=http://evil"), None);
@@ -376,6 +641,38 @@ mod tests {
         assert_eq!(t.dias.values().sum::<i64>(), 1);
         assert_eq!(t.paginas.keys().next().map(|k| k.2.as_str()), Some("/2026/11/señal.html"));
         assert_eq!(t.ips.values().filter(|v| v.0 > 0).count(), 1);
+        let dim = |d: &str, v: &str| t.dims.iter().any(|(k, n)| k.2 == d && k.3 == v && *n == 1);
+        assert!(dim("dispositivo", "Móvil") && dim("navegador", "Safari") && dim("sistema", "iPhone") && dim("idioma", "es-ES"));
+        assert!(dim("pantalla", "Pequeña (hasta 600 px)") && dim("tema", "Oscuro"));
+        assert_eq!(t.vistas.len(), 1);
+        // el «de dónde viene» con la dirección exacta, solo del que pidió la baliza
+        let refs: Vec<_> = t.refs.iter().filter(|(k, _)| k.1 == "83.1.2.3").flat_map(|(_, v)| v.clone()).collect();
+        assert_eq!(refs, vec![("google.com".to_string(), "google.com/".to_string())]);
+    }
+
+    #[test]
+    fn clasificadores() {
+        assert_eq!(clasificar("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"), ("Ordenador", "Chrome", "Windows"));
+        assert_eq!(clasificar("Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36"), ("Móvil", "Chrome", "Android"));
+        assert_eq!(clasificar("Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1"), ("Tableta", "Safari", "iPad"));
+        assert_eq!(clasificar("Mozilla/5.0 (Macintosh; Intel Mac OS X 14.1; rv:132.0) Gecko/20100101 Firefox/132.0"), ("Ordenador", "Firefox", "Mac"));
+        assert_eq!(clasificar("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36 Edg/130.0"), ("Ordenador", "Edge", "Windows"));
+        assert_eq!(idioma("es-es,es;q=0.9").as_deref(), Some("es-ES"));
+        assert_eq!(idioma("ca").as_deref(), Some("ca"));
+        assert_eq!(idioma("*"), None);
+        assert_eq!(idioma(""), None);
+        assert_eq!(robot("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"), "Google");
+        assert_eq!(robot("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"), "Anthropic (Claude)");
+        assert_eq!(robot("Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)"), "OpenAI (ChatGPT)");
+        assert_eq!(robot("-"), "Sin identificar");
+        assert_eq!(suscriptores("Feedly/1.0 (+http://www.feedly.com/fetcher.html; 12 subscribers; )"), Some(("Feedly".into(), 12)));
+        assert_eq!(suscriptores("Mozilla/5.0 (compatible; Inoreader/1.0; +https://www.inoreader.com; 3 subscribers)").map(|x| x.1), Some(3));
+        assert_eq!(suscriptores("Mozilla/5.0 (Windows)"), None);
+        assert_eq!(campana("utm_source=newsletter&utm_campaign=lanzamiento%20lledias").as_deref(), Some("newsletter / lanzamiento lledias"));
+        assert_eq!(campana("fbclid=x"), None);
+        assert!(es_feed("/feed.xml") && es_feed("/index.rdf") && !es_feed("/a.html"));
+        assert_eq!(url_referer("https://www.forocoches.com/foro/showthread.php?t=123#post9").as_deref(), Some("forocoches.com/foro/showthread.php?t=123"));
+        assert_eq!(url_referer("https://roge.zonalibre.org/x"), None);
     }
 
     #[test]

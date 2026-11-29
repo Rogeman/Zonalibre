@@ -88,3 +88,11 @@ table.mini{width:100%;border-collapse:collapse;font-size:14px}
 
 .visual hr#seguir-leyendo{border:0;border-top:2px dashed var(--acento);margin:1.6em 0;overflow:visible;text-align:center;height:0}
 .visual hr#seguir-leyendo::after{content:"✂ Seguir leyendo: lo de encima se ve en la portada";position:relative;top:-.75em;padding:0 .6em;background:var(--carta);color:var(--acento);font-size:13px}
+/* estadísticas de un blog */
+.periodos{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 14px}
+.periodos a{padding:4px 10px;border:1px solid var(--linea);border-radius:999px;text-decoration:none;font-size:14px}
+.periodos a.activo{background:var(--acento);border-color:var(--acento);color:#fff}
+.dos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media (max-width:860px){.dos{grid-template-columns:1fr}}
+.pct td.t{position:relative}
+.pct .bar{position:absolute;left:0;top:3px;bottom:3px;background:var(--acento);opacity:.14;border-radius:3px;pointer-events:none}

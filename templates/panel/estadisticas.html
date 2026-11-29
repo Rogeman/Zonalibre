@@ -1,6 +1,15 @@
 {% extends "layout.html" %}
 {% block title %}Estadísticas · {{ blog.title }}{% endblock %}
 {% block main %}
+{% macro lista(titulo, fs, vacio, extra="") %}
+  <div class="carta">
+    <h2 style="margin-top:0">{{ titulo }}</h2>
+    <table class="mini pct">
+      {% if extra %}<tr><th></th><th class="n">{{ extra }}</th><th class="n"></th></tr>{% endif %}
+      {% for f in fs %}<tr><td class="corta t"><span class="bar" style="width:{{ f.pct }}%"></span>{% if f.url %}<a href="{{ f.url }}" target="_blank" rel="noopener noreferrer">{{ f.t }}</a>{% else %}{{ f.t }}{% endif %}</td>{% if extra %}<td class="n ayuda">{{ f.extra }}</td>{% endif %}<td class="n" title="{{ f.pct }} %">{{ f.n }}</td></tr>{% else %}<tr><td class="vacio">{{ vacio }}</td></tr>{% endfor %}
+    </table>
+  </div>
+{% endmacro %}
 <div class="cabecera-blog">
   <h1>{{ blog.title }}</h1>
   <a href="{{ blog_url }}/" target="_blank" rel="noopener">Ver el blog ↗</a>
@@ -18,10 +27,19 @@
   <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
 </nav>
 
+<p class="periodos">
+  {% for d, t in [(7, "7 días"), (30, "30 días"), (90, "90 días"), (365, "Un año")] %}<a href="?dias={{ d }}"{% if d == dias_periodo %} class="activo" aria-current="page"{% endif %}>{{ t }}</a>{% endfor %}
+  <span class="ayuda">desde el {{ inicio }}</span>
+</p>
+
 <div class="cifras">
-  <div class="carta"><span class="ayuda">Hoy</span><b>{{ vistas_hoy }}</b><span class="ayuda">páginas vistas · {{ vis_hoy }} {% if vis_hoy == 1 %}visitante{% else %}visitantes{% endif %}</span></div>
-  <div class="carta"><span class="ayuda">Últimos 7 días</span><b>{{ vistas_7 }}</b><span class="ayuda">páginas vistas · {{ vis_7 }} {% if vis_7 == 1 %}visitante{% else %}visitantes{% endif %}</span></div>
-  <div class="carta"><span class="ayuda">Últimos 30 días</span><b>{{ vistas_30 }}</b><span class="ayuda">páginas vistas · {{ vis_30 }} {% if vis_30 == 1 %}visitante{% else %}visitantes{% endif %}</span></div>
+  <div class="carta"><span class="ayuda">Ahora mismo</span><b>{{ ahora_mismo }}</b><span class="ayuda">{% if ahora_mismo == 1 %}persona leyendo{% else %}personas leyendo{% endif %} (últimos 30 min)</span></div>
+  <div class="carta"><span class="ayuda">Páginas vistas</span><b>{{ vistas }}</b><span class="ayuda">{{ vistas_var or "&nbsp;"|safe }}{% if vistas_var %} que el periodo anterior{% endif %}</span></div>
+  <div class="carta"><span class="ayuda">Visitantes</span><b>{{ visitantes }}</b><span class="ayuda">{{ visitantes_var }}{% if visitantes_var %} · {% endif %}{{ vuelven_pct }} % vuelven</span></div>
+  <div class="carta"><span class="ayuda">Visitas</span><b>{{ visitas }}</b><span class="ayuda">{{ visitas_var }}{% if visitas_var %} · {% endif %}{{ por_visita }} páginas por visita</span></div>
+  <div class="carta"><span class="ayuda">Rebote</span><b>{{ rebote }}</b><span class="ayuda">leen una página y se van</span></div>
+  <div class="carta"><span class="ayuda">Tiempo de lectura</span><b>{{ lectura }}</b><span class="ayuda">por página, de media</span></div>
+  {% if suscriptores %}<div class="carta"><span class="ayuda">Suscriptores del feed</span><b>{{ suscriptores }}</b><span class="ayuda">{% for f in feeds %}{{ f.t }} {{ f.n }}{% if not loop.last %} · {% endif %}{% endfor %}</span></div>{% endif %}
 </div>
 
 <div class="carta">
@@ -33,20 +51,39 @@
       {% if loop.first or loop.last or n_dias <= 10 or loop.index0 % 7 == 0 %}<text x="{{ b.x }}" y="132" class="g-texto">{{ b.etiqueta }}</text>{% endif %}
     {% endfor %}
   </svg>
+  <div class="dos">
+    <div>
+      <h2>A qué hora leen <span class="ayuda">hora de España</span></h2>
+      <svg class="grafico" viewBox="0 0 960 135" preserveAspectRatio="none" role="img" aria-label="Páginas vistas por hora">
+        {% for b in horas %}<rect class="g-vistas" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.etiqueta }}:00: {{ b.valor }} páginas vistas</title></rect>{% if b.marca %}<text x="{{ b.x }}" y="132" class="g-texto">{{ b.etiqueta }} h</text>{% endif %}{% endfor %}
+      </svg>
+    </div>
+    <div>
+      <h2>Qué días</h2>
+      <svg class="grafico" viewBox="0 0 960 135" preserveAspectRatio="none" role="img" aria-label="Páginas vistas por día de la semana">
+        {% for b in semana %}<rect class="g-vistas" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.etiqueta }}: {{ b.valor }} páginas vistas</title></rect><text x="{{ b.x + 4 }}" y="132" class="g-texto">{{ b.etiqueta[:3] }}</text>{% endfor %}
+      </svg>
+    </div>
+  </div>
 </div>
 
 <div class="tres">
-  <div class="carta" style="grid-column:span 2">
-    <h2 style="margin-top:0">Lo más leído <span class="ayuda">últimos 30 días</span></h2>
-    <table class="mini">{% for p in paginas %}<tr><td class="corta"><a href="{{ p[0] }}" target="_blank" rel="noopener">{{ p[1] }}</a></td><td class="n">{{ p[2] }}</td></tr>{% else %}<tr><td class="vacio">Todavía no hay visitas.</td></tr>{% endfor %}</table>
-  </div>
-  <div class="carta">
-    <h2 style="margin-top:0">De dónde llegan</h2>
-    <table class="mini">{% for r in refs %}<tr><td class="corta">{{ r[0] }}</td><td class="n">{{ r[1] }}</td></tr>{% else %}<tr><td class="vacio">Nadie todavía desde otras webs.</td></tr>{% endfor %}</table>
-    <h2>Países</h2>
-    <table class="mini">{% for p in paises %}<tr><td>{{ p[0] }}</td><td class="n">{{ p[1] }}</td></tr>{% else %}<tr><td class="vacio">Sin datos todavía.</td></tr>{% endfor %}</table>
-  </div>
+  <div style="grid-column:span 2">{{ lista("Lo más leído", paginas, "Todavía no hay visitas.", "lectura") }}</div>
+  {{ lista("Países", paises, "Sin datos todavía.") }}
+  {{ lista("Por dónde entran", entradas, "Sin datos todavía.") }}
+  {{ lista("Dónde lo dejan", salidas, "Sin datos todavía.") }}
+  {{ lista("Ciudades", ciudades, "Sin datos todavía.") }}
+  {{ lista("De qué webs llegan", webs, "Nadie todavía desde otras webs.") }}
+  <div style="grid-column:span 2">{{ lista("Enlaces exactos desde otras webs", enlaces, "Nadie todavía desde otras webs.") }}</div>
+  {{ lista("Idiomas", idiomas, "Sin datos todavía.") }}
+  {{ lista("Dispositivos", dispositivos, "Sin datos todavía.") }}
+  {{ lista("Tamaño de pantalla", pantallas, "Sin datos todavía.") }}
+  {{ lista("Navegadores", navegadores, "Sin datos todavía.") }}
+  {{ lista("Sistemas", sistemas, "Sin datos todavía.") }}
+  {{ lista("Modo claro u oscuro", temas, "Sin datos todavía.") }}
+  {{ lista("Campañas (enlaces con utm_source / utm_campaign)", campanas, "Ninguna todavía.") }}
+  <div style="grid-column:span 2">{{ lista("Robots que pasan por el blog (peticiones, no cuentan como visitas)", robots, "Ninguno todavía.") }}</div>
 </div>
 
-<p class="ayuda">Contamos las páginas que abren personas con un navegador; los buscadores y demás robots no cuentan, y tampoco quien lee por el feed. Un visitante es una conexión distinta: no guardamos direcciones IP ni ponemos cookies. Datos desde el {{ desde }}{% if ultima %}, actualizados el {{ ultima }} UTC (cada pocos minutos){% endif %}.</p>
+<p class="ayuda">Contamos las páginas que abren personas con un navegador; los buscadores, los lectores de feeds y demás robots no cuentan como visitas. Una <b>visita</b> son las páginas que lee alguien seguidas, con menos de 30 minutos entre una y otra; el <b>tiempo de lectura</b> se mide hasta que abre la siguiente página, así que la última de cada visita no cuenta. Un <b>visitante</b> es una conexión distinta (y «vuelven» los que ya vinieron otro día), así que es aproximado: no guardamos direcciones IP ni ponemos cookies. Datos desde el {{ desde }}{% if ultima %}, actualizados el {{ ultima }} UTC (cada pocos minutos){% endif %}.</p>
 {% endblock %}
