@@ -59,6 +59,22 @@ struct Evento {
     city: String,
 }
 
+/// Motivos de rechazo del antispam de comentarios, legibles
+fn motivo(r: &str) -> &str {
+    match r {
+        "formulario_viejo" => "formulario viejo",
+        "sin_token" => "sin token",
+        "firma" => "token falso u otra IP",
+        "otra_entrada" => "token de otra entrada",
+        "rapido" => "demasiado rápido",
+        "caducado" => "caducado",
+        "trabajo" => "sin prueba de trabajo",
+        "repetido" => "token repetido",
+        "trampa" => "campo trampa",
+        x => x,
+    }
+}
+
 pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<MonitorQ>) -> R {
     if !s.user.is_admin {
         return Err(AppError::Forbidden);
@@ -83,6 +99,8 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     .bind(hace(24 * 7))
     .fetch_one(dbp)
     .await?;
+    let rechazos: Vec<(String, i64)> =
+        sqlx::query_as("SELECT reason, CAST(n AS SIGNED) FROM comment_rejects WHERE day = ? ORDER BY n DESC").bind(hoy).fetch_all(dbp).await?;
     let ultima_lectura: Option<NaiveDateTime> = sqlx::query_scalar("SELECT updated_at FROM ingest_state WHERE id = 1").fetch_one(dbp).await?;
 
     // --- gráficos
@@ -157,6 +175,8 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
         vistas_7 => n(vistas_7), visitantes_7 => n(visitantes_7),
         comentarios_24 => cuenta("comentario_approved") + cuenta("comentario_pending") + cuenta("comentario_spam"),
         spam_24 => cuenta("comentario_spam"), pendientes => pendientes,
+        rechazos_hoy => rechazos.iter().map(|r| r.1).sum::<i64>(),
+        rechazos => rechazos.iter().map(|(r, n)| format!("{} {n}", motivo(r))).collect::<Vec<_>>().join(" · "),
         logins_24 => cuenta("login"), fallidos_24 => cuenta("login_fallido"), registros_24 => cuenta("registro"),
         publicadas_24 => cuenta("entrada_publicada"), editores_7 => editores_7,
         ultima_lectura => ultima_lectura.map(|t| t.format("%d/%m/%Y %H:%M").to_string()),

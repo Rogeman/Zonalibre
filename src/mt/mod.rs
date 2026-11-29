@@ -257,14 +257,17 @@ fn finish(d: &Data, path: &str, body: String) -> String {
     } else if p.ends_with(".xml") || p.ends_with(".rdf") || p.ends_with(".js") {
         body
     } else {
-        quitar_formularios_cerrados(d, &sanitize_html_output(&body))
+        formularios_comentarios(&d.cfg.panel_url, |id| d.entries.iter().find(|e| e.out_id == id).map(|e| (e.id, e.comments_enabled)), &sanitize_html_output(&body))
     }
 }
 
-/// Quita los formularios de comentarios (POST a mt-comments.cgi o /comentar/) de las entradas que
-/// no los admiten ahora. Muchas plantillas de MT4 los ponen dentro de MTEntryIfAllowComments, que
+/// Cambia los formularios de comentarios de las plantillas (POST a mt-comments.cgi o /comentar/)
+/// por un enlace al formulario del panel (con antispam), o los quita si la entrada no admite
+/// comentarios ahora. Muchas plantillas de MT4 los ponen dentro de MTEntryIfAllowComments, que
 /// solo mira si la entrada los tuvo activados, no si siguen abiertos.
-fn quitar_formularios_cerrados(d: &Data, html: &str) -> String {
+/// `entrada(MTEntryID)` -> (id de la entrada, ¿admite comentarios?)
+fn formularios_comentarios(panel_url: &str, entrada: impl Fn(i64) -> Option<(i64, bool)>, html: &str) -> String {
+    let enlace = |id: i64| format!(r#"<p class="zl-comentar"><a href="{panel_url}/comentar/{id}" rel="nofollow">Escribe un comentario</a></p>"#);
     use std::sync::OnceLock;
     static RE: OnceLock<(regex_lite::Regex, regex_lite::Regex)> = OnceLock::new();
     let (form, entry) = RE.get_or_init(|| {
@@ -282,16 +285,19 @@ fn quitar_formularios_cerrados(d: &Data, html: &str) -> String {
         if !(cabecera.contains("mt-comments.cgi") || cabecera.contains("/comentar/")) {
             return f.to_string();
         }
-        let abierta = entry
+        match entry
             .captures(f)
             .and_then(|m| m.get(1).or(m.get(2)))
             .and_then(|v| v.as_str().parse::<i64>().ok())
-            .and_then(|id| d.entries.iter().find(|e| e.out_id == id))
-            .is_some_and(|e| e.comments_enabled);
-        if abierta { f.to_string() } else { String::new() }
+            .and_then(&entrada)
+        {
+            Some((id, true)) => enlace(id),
+            _ => String::new(),
+        }
     })
     .to_string();
-    // Plantillas a las que les falta el </form>: se oculta el formulario y se le quita el destino
+    // Plantillas a las que les falta el </form>: se oculta el formulario, se le quita el destino y,
+    // si la entrada admite comentarios, se pone delante el enlace
     static ABRE: OnceLock<regex_lite::Regex> = OnceLock::new();
     let abre = ABRE.get_or_init(|| regex_lite::Regex::new(r#"(?is)<form\b[^>]*(mt-comments\.cgi|/comentar/)[^>]*>"#).unwrap());
     let mut res = String::with_capacity(out.len());
@@ -303,10 +309,13 @@ fn quitar_formularios_cerrados(d: &Data, html: &str) -> String {
             .captures(resto)
             .and_then(|c| c.get(1).or(c.get(2)))
             .and_then(|v| v.as_str().parse::<i64>().ok())
-            .and_then(|id| d.entries.iter().find(|e| e.out_id == id))
-            .is_some_and(|e| e.comments_enabled);
+            .and_then(&entrada)
+            .filter(|e| e.1);
         res.push_str(&out[ultimo..m.start()]);
-        res.push_str(if abierta { m.as_str() } else { r##"<form hidden style="display:none" action="#">"## });
+        if let Some((id, _)) = abierta {
+            res.push_str(&enlace(id));
+        }
+        res.push_str(r##"<form hidden style="display:none" action="#">"##);
         ultimo = m.end();
     }
     res.push_str(&out[ultimo..]);
@@ -1154,6 +1163,26 @@ mod tests {
         assert_eq!(file_tpl("%e%x", d, 123, "", "php"), "000123.php");
         assert_eq!(file_tpl("%y/%m/%i", d, 0, "", "html"), "2005/08/index.html");
         assert_eq!(file_tpl("cat_<MTCategoryLabel dirify=\"1\">%x", d, 0, "", "html"), "cat_.html");
+    }
+
+    #[test]
+    fn formularios_de_comentarios() {
+        let entrada = |id: i64| match id {
+            100 => Some((1, true)),
+            200 => Some((2, false)),
+            _ => None,
+        };
+        let f = |id: i64| format!(r#"<form method="post" action="https://panel.x/mt-comments.cgi"><input type="hidden" name="entry_id" value="{id}"><textarea name="text"></textarea></form>"#);
+        let abierta = formularios_comentarios("https://panel.x", entrada, &format!("<div>{}</div>", f(100)));
+        assert_eq!(abierta, r#"<div><p class="zl-comentar"><a href="https://panel.x/comentar/1" rel="nofollow">Escribe un comentario</a></p></div>"#);
+        assert_eq!(formularios_comentarios("https://panel.x", entrada, &format!("<div>{}</div>", f(200))), "<div></div>");
+        assert_eq!(formularios_comentarios("https://panel.x", entrada, &f(999)), "");
+        let buscar = r#"<form action="/buscar"><input name="q"></form>"#;
+        assert_eq!(formularios_comentarios("https://panel.x", entrada, buscar), buscar);
+        // sin </form>
+        let sin_cierre = formularios_comentarios("https://panel.x", entrada, r#"<form action="mt-comments.cgi" method="post"><input name="entry_id" value="100"><textarea></textarea>"#);
+        assert!(sin_cierre.starts_with(r#"<p class="zl-comentar"><a href="https://panel.x/comentar/1""#));
+        assert!(sin_cierre.contains(r##"<form hidden style="display:none" action="#">"##) && !sin_cierre.contains("mt-comments"));
     }
 
     #[test]

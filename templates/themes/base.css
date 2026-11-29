@@ -30,6 +30,7 @@ img{max-width:100%;height:auto}
 .comentario-autor .fecha{font-weight:400;margin-left:6px}
 .form-comentario input,.form-comentario textarea{width:100%;max-width:520px;padding:8px;font:inherit;border:1px solid rgba(127,127,127,.5);border-radius:4px;background:transparent;color:inherit}
 .form-comentario button{font:inherit;padding:8px 18px;border:0;border-radius:4px;background:var(--acento);color:var(--fondo);cursor:pointer}
+.boton-comentar{display:inline-block;padding:8px 18px;border-radius:4px;background:var(--acento);color:var(--fondo);text-decoration:none}
 .trampa{position:absolute;left:-9999px;height:0;overflow:hidden}
 .aviso,.vacio{opacity:.75;font-style:italic}
 .pie{padding:24px 0;font-size:.85em;opacity:.7;border-top:1px solid rgba(127,127,127,.25)}

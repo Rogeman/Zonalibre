@@ -62,11 +62,12 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/admin/usuarios", get(admin::usuarios))
         .route("/admin/monitor", get(monitor::monitor))
         .route("/admin/usuarios/{id}/enlace", post(admin::enlace_clave))
-        .route("/comentar/{post_id}", post(comments::submit))
+        .route("/comentar/{post_id}", get(comments::form).post(comments::submit))
         // compatibilidad con los formularios de las plantillas de Movable Type
         .route("/mt-comments.cgi", get(comments::mt_comments_get).post(comments::mt_submit))
         .route("/mt-search.cgi", get(comments::mt_search))
         .route("/static/panel.css", get(|| async { static_file("text/css", include_str!("../../templates/panel/panel.css")) }))
+        .route("/static/comentar.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/comentar.js")) }))
         .route("/static/editor.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/editor.js")) }))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
 
@@ -163,7 +164,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         // en formularios vacíos `form.x` no debe romper la página
         e.set_undefined_behavior(minijinja::UndefinedBehavior::Chainable);
         // versión de los ficheros estáticos: cambia cuando cambia su contenido (evita cachés viejas)
-        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js")));
+        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/comentar.js")));
         e.add_global("asset_v", v[..10].to_string());
         macro_rules! t {
             ($($n:literal),*) => { $( e.add_template($n, include_str!(concat!("../../templates/panel/", $n))).unwrap(); )* };
@@ -172,7 +173,7 @@ pub fn panel_env() -> &'static Environment<'static> {
             "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html",
-            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html"
+            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html"
         );
         e
     })

@@ -19,16 +19,8 @@
   {% endfor %}
 
   {% if post.comments_enabled %}
-  <form class="form-comentario" method="post" action="{{ comment_action }}">
-    <h3>Deja un comentario</h3>
-    <p><label>Nombre<br><input name="nombre" required maxlength="60"></label></p>
-    <p><label>Email (no se publica)<br><input name="email" type="email" maxlength="120"></label></p>
-    <p><label>Web<br><input name="web" type="url" maxlength="200"></label></p>
-    <p class="trampa" aria-hidden="true"><label>No rellenes esto<input name="sitio" tabindex="-1" autocomplete="off"></label></p>
-    <p><label>Comentario<br><textarea name="texto" rows="6" required maxlength="5000"></textarea></label></p>
-    <p><button type="submit">Enviar</button></p>
-    {% if moderated %}<p class="aviso">Los comentarios se revisan antes de publicarse.</p>{% endif %}
-  </form>
+  <p class="form-comentario"><a class="boton-comentar" href="{{ comment_action }}" rel="nofollow">Escribe un comentario</a></p>
+  {% if moderated %}<p class="aviso">Los comentarios se revisan antes de publicarse.</p>{% endif %}
   {% else %}
   <p class="aviso">Los comentarios están cerrados.</p>
   {% endif %}

@@ -41,16 +41,31 @@ ok "página del post tiene el texto" 'echo "$page" | grep -q "<strong>mundo</str
 ok "sin <script>" '! echo "$page" | grep -q "<script"'
 ok "sin onerror" '! echo "$page" | grep -q "onerror"'
 ok "sin javascript:" '! echo "$page" | grep -q "javascript:"'
-ok "formulario de comentarios presente" 'echo "$page" | grep -q "form-comentario"'
+ok "enlace para comentar en el panel" 'echo "$page" | grep -q "href=\"$P/comentar/$PID\"" && ! echo "$page" | grep -q "<form"'
 ok "feed atom" 'curl -s $R http://prueba.localhost:8080/feed.xml | grep -q "<entry>"'
 ok "archivo" 'curl -s $R http://prueba.localhost:8080/archivo/ | grep -q "Primera entrada"'
 ok "404 propio" '[ "$(code http://prueba.localhost:8080/no-existe.html)" = 404 ]'
 ok "path traversal bloqueado" '[ "$(code --path-as-is http://prueba.localhost:8080/../../Cargo.toml)" != 200 ]'
-# 5. comentario (moderado por defecto)
-c=$(curl -s $R -X POST "$P/comentar/$PID" -H "Origin: http://prueba.localhost:8080" -d nombre=Lector -d email=l@example.com --data-urlencode "texto=<b>Gran</b> post" )
+# 5. comentario (moderado por defecto), con token firmado y prueba de trabajo
+tok(){ curl -s $R "$P/comentar/$PID" | grep -o 'name="token" value="[^"]*"' | sed 's/.*value="//;s/"//'; }
+pow(){ python3 -c "import hashlib,sys
+t=sys.argv[1]; n=0
+while int.from_bytes(hashlib.sha256(f'{t}:{n}'.encode()).digest()[:4],'big')>>(32-18): n+=1
+print(n)" "$1"; }
+O="Origin: http://panel.localhost:8080"
+T1=$(tok); T2=$(tok); T3=$(tok)
+ok "formulario de comentar con token" '[ -n "$T1" ] && [ "$T1" != "$T2" ]'
+ok "sin token no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d nombre=x -d texto=y | grep -q "no es válido"'
+ok "demasiado deprisa no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T3 -d pow=0 -d nombre=x -d texto=y | grep -q "deprisa"'
+W1=$(pow $T1); sleep 5
+ok "sin prueba de trabajo no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T2 -d pow=0 -d nombre=x -d texto=y | grep -q "preparar el envío"'
+c=$(curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T1 -d pow=$W1 -d nombre=Lector -d email=l@example.com --data-urlencode "texto=<b>Gran</b> post" )
 ok "comentario queda pendiente" 'echo "$c" | grep -q "cuando lo apruebe"'
+ok "token repetido no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T1 -d pow=$W1 -d nombre=Lector -d texto=otra | grep -q "ya se envió"'
 ok "comentario de bot (trampa) no se guarda" '[ "$(code -X POST "$P/comentar/$PID" -d nombre=bot -d texto=spam -d sitio=x)" = 303 ]'
-ok "comentario desde otro origen -> 403" '[ "$(code -X POST "$P/comentar/$PID" -H "Origin: http://otro.localhost:8080" -d nombre=x -d texto=y)" = 403 ]'
+ok "comentario desde otro origen -> 403" '[ "$(code -X POST "$P/comentar/$PID" -H "Origin: http://prueba.localhost:8080" -d nombre=x -d texto=y)" = 403 ]'
+ok "formulario viejo de MT -> 410" '[ "$(code -X POST "$P/mt-comments.cgi" -d entry_id=$((10000000+PID)) -d author=x -d text=y)" = 410 ]'
+ok "el monitor cuenta los rechazos" 'curl -s $R -b $J1 $P/admin/monitor | grep -A1 "frenados por el antispam" | grep -q "<b>[1-9]"'
 ok "pendiente no se ve en el blog" '! curl -s $R http://prueba.localhost:8080$url | grep -q "Gran"'
 CID=$(curl -s $R -b $J1 $P/b/prueba/comentarios | grep -o 'comentarios/[0-9]*/aprobar' | head -1 | cut -d/ -f2)
 ok "solo 1 pendiente (el bot no entró)" '[ "$(curl -s $R -b $J1 $P/b/prueba/comentarios | grep -c "comentarios/[0-9]*/aprobar")" = 1 ]'
@@ -61,9 +76,9 @@ ok "contador de comentarios en portada" 'curl -s $R http://prueba.localhost:8080
 # 6. desactivar comentarios en el post
 code -b $J1 -X POST $P/b/prueba/post/$PID -d csrf=$T --data-urlencode "titulo=¡Primera entrada, señores!" -d formato=markdown --data-urlencode "texto=$body" -d accion=publicar >/dev/null
 page=$(curl -s $R http://prueba.localhost:8080$url)
-ok "comentarios cerrados: sin formulario" '! echo "$page" | grep -q "form-comentario" && echo "$page" | grep -q "cerrados"'
+ok "comentarios cerrados: sin enlace" '! echo "$page" | grep -q "/comentar/" && echo "$page" | grep -q "cerrados"'
 ok "comentario antiguo sigue visible" 'echo "$page" | grep -q "Gran"'
-ok "comentar en post cerrado no se guarda" 'curl -s $R -X POST "$P/comentar/$PID" -d nombre=x -d texto=y | grep -q "cerrados"'
+ok "comentar en post cerrado no se guarda" 'curl -s $R -X POST "$P/comentar/$PID" -d nombre=x -d texto=y | grep -q "cerrados" && curl -s $R "$P/comentar/$PID" | grep -q "cerrados"'
 ok "la URL no cambia al editar" '[ "$(curl -s $R http://prueba.localhost:8080/ | grep -o "href=\"/[0-9]\{4\}/[0-9]\{2\}/[^\"]*\.html\"" | head -1 | sed "s/href=\"//;s/\"//")" = "$url" ]'
 # 7. aspecto
 code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=nocturno -d acento=%23ff0066 -d fuente=mono -d tamano=19 -d ancho=900 -d lateral=on --data-urlencode "sobre=Soy *yo*" --data-urlencode "css=.x{color:red} </style><script>@import url(evil)" >/dev/null

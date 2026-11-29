@@ -25,6 +25,7 @@
   <div class="carta"><span class="ayuda">Visitantes hoy</span><b>{{ visitantes_hoy }}</b><span class="ayuda">{{ visitantes_7 }} en 7 días</span></div>
   <div class="carta"><span class="ayuda">Peticiones de robots hoy</span><b>{{ bots_hoy }}</b></div>
   <div class="carta"><span class="ayuda">Comentarios (24 h)</span><b>{{ comentarios_24 }}</b><span class="ayuda">{{ spam_24 }} spam · {{ pendientes }} pendientes</span></div>
+  <div class="carta"><span class="ayuda">Envíos frenados por el antispam hoy</span><b>{{ rechazos_hoy }}</b>{% if rechazos %}<span class="ayuda">{{ rechazos }}</span>{% endif %}</div>
   <div class="carta"><span class="ayuda">Entradas publicadas (24 h)</span><b>{{ publicadas_24 }}</b><span class="ayuda">{{ editores_7 }} editores activos en 7 días</span></div>
   <div class="carta"><span class="ayuda">Accesos al panel (24 h)</span><b>{{ logins_24 }}</b><span class="ayuda">{{ fallidos_24 }} fallidos · {{ registros_24 }} cuentas nuevas</span></div>
 </div>

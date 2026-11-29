@@ -1,4 +1,5 @@
 mod actividad;
+mod antispam;
 mod auth;
 mod config;
 mod db;
