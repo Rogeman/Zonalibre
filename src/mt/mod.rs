@@ -334,12 +334,30 @@ pub fn adaptar_a_pantalla(html: &str) -> String {
         return html.to_string();
     }
     let Some(p) = bajo.find("</head") else { return html.to_string() };
-    format!(
+    let html = format!(
         "{}<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>{}</style>{}",
         &html[..p],
         CSS.split_whitespace().collect::<Vec<_>>().join(" "),
         &html[p..]
-    )
+    );
+    // tablas que ya caben en un móvil (marcos de imágenes troceadas, widgets): se quedan como están
+    use std::sync::OnceLock;
+    static RE: OnceLock<(regex::Regex, regex::Regex)> = OnceLock::new();
+    let (tabla, ancho) = RE.get_or_init(|| {
+        (
+            regex::Regex::new(r"(?i)<table\b[^>]*>").unwrap(),
+            regex::Regex::new(r#"(?i)\bwidth\s*=\s*["']?(\d+)(?:px)?["'\s>]"#).unwrap(),
+        )
+    });
+    tabla
+        .replace_all(&html, |c: &regex::Captures| {
+            let t = &c[0];
+            match ancho.captures(t).and_then(|m| m[1].parse::<u32>().ok()) {
+                Some(w) if w <= 420 => format!("<table data-zl=\"fija\"{}", &t[6..]),
+                _ => t.to_string(),
+            }
+        })
+        .into_owned()
 }
 
 /// Las imágenes sin tamaño fijo (las de las entradas nuevas) no se salen de su columna.
@@ -1136,6 +1154,12 @@ fn entries_for(d: &Data, a: &Attrs, ctx: &Ctx) -> Vec<usize> {
     };
     let asc = attr(a, "sort_order").map(|s| s.eq_ignore_ascii_case("ascend")).unwrap_or(d.mt.sort_posts.eq_ignore_ascii_case("ascend") && ctx.day.is_none());
     v.sort();
+    // en el calendario (un día) también cuenta lastn: <MTEntries lastn="1"> enlaza una sola entrada
+    if ctx.day.is_some() {
+        if let Some(n) = attr(a, "lastn").and_then(|x| x.parse::<usize>().ok()) {
+            v.truncate(n);
+        }
+    }
     if asc {
         v.reverse();
     }
