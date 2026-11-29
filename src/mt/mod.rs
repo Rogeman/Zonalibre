@@ -847,8 +847,9 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
         "blogcommentcount" => d.comments.values().map(|v| v.len()).sum::<usize>().to_string(),
         "publishcharset" => "UTF-8".into(),
         "defaultlanguage" => "es".into(),
-        "version" | "productversion" => "4.23".into(),
-        "productname" => "Movable Type".into(),
+        // los blogs los genera zonalibre, no Movable Type
+        "version" | "productversion" => String::new(),
+        "productname" => "zonalibre.org".into(),
         "cgipath" | "admincgipath" => format!("{}/", d.cfg.panel_url),
         "commentscript" => "mt-comments.cgi".into(),
         "trackbackscript" => "mt-tb.cgi".into(),
