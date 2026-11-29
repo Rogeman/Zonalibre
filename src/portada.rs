@@ -43,6 +43,7 @@ fn env() -> &'static Environment<'static> {
         let mut e = Environment::new();
         e.set_formatter(crate::render::template_formatter);
         e.add_template("portada.html", include_str!("../templates/www/portada.html")).unwrap();
+        e.add_template("blogs.html", include_str!("../templates/www/blogs.html")).unwrap();
         e
     })
 }
@@ -110,8 +111,79 @@ pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
     // la portada de siempre es una tabla de 750 px: en el móvil, a una columna
     let html = crate::mt::adaptar_a_pantalla(&html);
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".index.html.{}.tmp", &crate::auth::random_token()[..12]));
-    std::fs::write(&tmp, html)?;
-    std::fs::rename(&tmp, dir.join("index.html"))?;
+    escribir(dir, "index.html", &html)?;
+    escribir(dir, "blogs.html", &listado(cfg, db).await?)?;
     Ok(())
+}
+
+fn escribir(dir: &std::path::Path, nombre: &str, html: &str) -> Result<()> {
+    let tmp = dir.join(format!(".{nombre}.{}.tmp", &crate::auth::random_token()[..12]));
+    std::fs::write(&tmp, html)?;
+    std::fs::rename(&tmp, dir.join(nombre))?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct BlogListado {
+    nombre: String,
+    titulo: String,
+    url: String,
+    entradas: i64,
+    desde: i32,
+    hasta: i32,
+    vivo: bool,
+}
+
+#[derive(Serialize)]
+struct Anio {
+    anio: i32,
+    blogs: Vec<BlogListado>,
+}
+
+/// «Listado de blogs» de www: todos los blogs con algo publicado, por el año en que empezaron.
+async fn listado(cfg: &Config, db: &Db) -> Result<String> {
+    let ocultos = OCULTOS.map(|i| i.to_string()).join(",");
+    let ahora = db::now();
+    let filas: Vec<(String, String, i64, chrono::NaiveDateTime, chrono::NaiveDateTime)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT b.name, b.title, COUNT(*), MIN(p.published_at), MAX(p.published_at) FROM blogs b JOIN posts p ON p.blog_id = b.id
+         WHERE p.status = 'published' AND p.published_at <= ? AND (b.legacy_mt_id IS NULL OR b.legacy_mt_id NOT IN ({ocultos}))
+         GROUP BY b.id, b.name, b.title ORDER BY MIN(p.published_at), b.id"
+    )))
+    .bind(ahora)
+    .fetch_all(db)
+    .await?;
+    let total = filas.len();
+    let entradas: i64 = filas.iter().map(|f| f.2).sum();
+    let mut anios: Vec<Anio> = Vec::new();
+    for (nombre, titulo, n, desde, hasta) in filas {
+        let titulo = crate::render::sin_etiquetas(&titulo);
+        let b = BlogListado {
+            url: cfg.blog_url(&nombre),
+            titulo: if titulo.trim().is_empty() { nombre.clone() } else { cortar(titulo.trim(), 70) },
+            nombre,
+            entradas: n,
+            desde: desde.year(),
+            hasta: hasta.year(),
+            vivo: hasta > ahora - chrono::Duration::days(DIAS),
+        };
+        match anios.last_mut() {
+            Some(a) if a.anio == b.desde => a.blogs.push(b),
+            _ => anios.push(Anio { anio: b.desde, blogs: vec![b] }),
+        }
+    }
+    let miles = |n: i64| {
+        let s = n.to_string();
+        let mut out = String::new();
+        for (i, c) in s.chars().enumerate() {
+            if i > 0 && (s.len() - i) % 3 == 0 {
+                out.push('.');
+            }
+            out.push(c);
+        }
+        out
+    };
+    Ok(env().get_template("blogs.html")?.render(context! {
+        anios => minijinja::value::Serde(anios), total => total, entradas => miles(entradas),
+        generada => ahora.format("%d/%m/%Y a las %H:%M UTC").to_string(),
+    })?)
 }
