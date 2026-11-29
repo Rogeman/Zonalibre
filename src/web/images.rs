@@ -22,10 +22,14 @@ pub async fn upload(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
     let (blog, _role) = access(&st, &s, &name).await?;
     let mut csrf = String::new();
     let mut data: Option<Vec<u8>> = None;
+    let mut nombre: Option<String> = None;
     while let Some(field) = mp.next_field().await.map_err(|_| bad("Subida incompleta."))? {
         match field.name() {
             Some("csrf") => csrf = field.text().await.map_err(|_| bad("Subida incompleta."))?,
-            Some("archivo") => data = Some(field.bytes().await.map_err(|_| bad("La imagen pasa de 15 MB."))?.to_vec()),
+            Some("archivo") => {
+                nombre = field.file_name().map(String::from);
+                data = Some(field.bytes().await.map_err(|_| bad("La imagen pasa de 15 MB."))?.to_vec());
+            }
             _ => {}
         }
     }
@@ -34,13 +38,27 @@ pub async fn upload(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
         return Err(AppError::TooMany);
     }
     let data = data.ok_or_else(|| bad("No has elegido ninguna imagen."))?;
-    // decodificar y recodificar fuera del hilo del servidor
-    let processed = tokio::task::spawn_blocking(move || media::process(&data))
-        .await
-        .map_err(|e| AppError::Internal(e.into()))?
-        .map_err(|e| bad(e.to_string()))?;
+    let g = guardar(&st, &blog, s.user.id, data, nombre.as_deref(), "").await?.map_err(bad)?;
+    Ok(Json(serde_json::json!({ "url": g.url, "width": g.ancho, "height": g.alto })).into_response())
+}
 
-    let rel = media::new_rel_path(processed.ext);
+/// Imagen ya guardada en un blog.
+pub struct Guardada {
+    pub url: String,
+    pub ancho: u32,
+    pub alto: u32,
+}
+
+/// Procesa y guarda una imagen en el blog (panel, MCP y enlaces de subida).
+/// Error de fuera: fallo interno. Error de dentro: la imagen no vale (mensaje para el usuario).
+/// `nombre` es el nombre original del fichero: de él sale el de la imagen (imagenes/AAAA/MM/<nombre>.<ext>).
+pub async fn guardar(st: &AppState, blog: &crate::db::Blog, user_id: i64, data: Vec<u8>, nombre: Option<&str>, via: &str) -> anyhow::Result<Result<Guardada, String>> {
+    // decodificar y recodificar fuera del hilo del servidor
+    let processed = match tokio::task::spawn_blocking(move || media::process(&data)).await? {
+        Ok(p) => p,
+        Err(e) => return Ok(Err(e.to_string())),
+    };
+    let rel = ruta_libre(st, blog, &media::carpeta_del_mes(), &media::nombre_base(nombre), processed.ext).await?;
     let file = st.cfg.uploads_dir.join(&blog.name).join(media::safe_rel(&rel)?);
     std::fs::create_dir_all(file.parent().unwrap())?;
     std::fs::write(&file, &processed.bytes)?;
@@ -54,16 +72,15 @@ pub async fn upload(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
     }
     sqlx::query("INSERT INTO media (blog_id, user_id, path, width, height, bytes) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(blog.id)
-        .bind(s.user.id)
+        .bind(user_id)
         .bind(&rel)
         .bind(processed.width as i32)
         .bind(processed.height as i32)
         .bind(processed.bytes.len() as i64)
         .execute(&st.db)
         .await?;
-    crate::actividad::registrar(&st.db, "imagen_subida", Some(s.user.id), Some(blog.id), &rel).await;
-    let url = format!("{}/{rel}", st.cfg.blog_url(&blog.name));
-    Ok(Json(serde_json::json!({ "url": url, "width": processed.width, "height": processed.height })).into_response())
+    crate::actividad::registrar(&st.db, "imagen_subida", Some(user_id), Some(blog.id), &format!("{rel}{via}")).await;
+    Ok(Ok(Guardada { url: format!("{}/{rel}", st.cfg.blog_url(&blog.name)), ancho: processed.width, alto: processed.height }))
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -125,4 +142,69 @@ pub async fn delete(State(st): State<AppState>, Auth(s): Auth, Path((name, id)):
     }
     sqlx::query("DELETE FROM media WHERE id = ?").bind(id).execute(&st.db).await?;
     Ok(Redirect::to(&format!("/b/{}/imagenes?ok=imagen-borrada", blog.name)).into_response())
+}
+
+/// carpeta/nombre.ext, o carpeta/nombre-2.ext... si ya existe (en la base o en disco).
+async fn ruta_libre(st: &AppState, blog: &crate::db::Blog, carpeta: &str, nombre: &str, ext: &str) -> anyhow::Result<String> {
+    for i in 1..1000 {
+        let rel = if i == 1 { format!("{carpeta}/{nombre}.{ext}") } else { format!("{carpeta}/{nombre}-{i}.{ext}") };
+        let en_base: Option<i64> = sqlx::query_scalar("SELECT id FROM media WHERE blog_id = ? AND path = ?").bind(blog.id).bind(&rel).fetch_optional(&st.db).await?;
+        let en_disco = [&st.cfg.uploads_dir, &st.cfg.sites_dir].iter().any(|r| r.join(&blog.name).join(&rel).exists());
+        if en_base.is_none() && !en_disco {
+            return Ok(rel);
+        }
+    }
+    anyhow::bail!("no hay nombre libre para {carpeta}/{nombre}.{ext}")
+}
+
+/// Ordena las imágenes de una entrada al guardarla: las imágenes sueltas del blog (sin entrada)
+/// que aparecen en su texto pasan a imagenes/AAAA/MM/<slug>/ (AAAA/MM: el mes en que se subieron),
+/// y el texto se corrige con sus nuevas rutas. No se mueve ninguna que use ya otra entrada o el
+/// aspecto del blog, para no romperlas. Devuelve el texto corregido y los ids de las movidas,
+/// que hay que asociar a la entrada cuando se sepa su id.
+pub async fn ordenar_en_entrada(st: &AppState, blog: &crate::db::Blog, post_id: Option<i64>, slug: &str, texto: &str) -> anyhow::Result<(String, Vec<i64>)> {
+    let mut texto = texto.to_string();
+    let mut movidas = Vec::new();
+    if !texto.contains("/imagenes/") {
+        return Ok((texto, movidas));
+    }
+    let sueltas: Vec<(i64, String)> = sqlx::query_as("SELECT id, path FROM media WHERE blog_id = ? AND post_id IS NULL").bind(blog.id).fetch_all(&st.db).await?;
+    for (id, rel) in sueltas {
+        let viejo = format!("/{rel}");
+        if !texto.contains(&viejo) {
+            continue;
+        }
+        let patron = format!("%{rel}%");
+        let en_otra: Option<i64> = sqlx::query_scalar("SELECT id FROM posts WHERE blog_id = ? AND id != ? AND body_source LIKE ? LIMIT 1")
+            .bind(blog.id).bind(post_id.unwrap_or(0)).bind(&patron).fetch_optional(&st.db).await?;
+        let en_aspecto: Option<i64> = sqlx::query_scalar("SELECT id FROM blogs WHERE id = ? AND settings LIKE ?").bind(blog.id).bind(&patron).fetch_optional(&st.db).await?;
+        if en_otra.is_some() || en_aspecto.is_some() {
+            continue;
+        }
+        // imagenes/AAAA/MM/fichero.ext -> imagenes/AAAA/MM/<slug>/fichero.ext
+        let partes: Vec<&str> = rel.split('/').collect();
+        let [raiz, anio, mes, fichero] = partes.as_slice() else { continue };
+        let Some((tallo, ext)) = fichero.rsplit_once('.') else { continue };
+        let nuevo = ruta_libre(st, blog, &format!("{raiz}/{anio}/{mes}/{slug}"), tallo, ext).await?;
+        let origen = st.cfg.uploads_dir.join(&blog.name).join(media::safe_rel(&rel)?);
+        let destino = st.cfg.uploads_dir.join(&blog.name).join(media::safe_rel(&nuevo)?);
+        if !origen.exists() {
+            continue;
+        }
+        std::fs::create_dir_all(destino.parent().unwrap())?;
+        std::fs::rename(&origen, &destino)?;
+        let sitio = st.cfg.sites_dir.join(&blog.name);
+        if sitio.exists() {
+            let _ = std::fs::remove_file(sitio.join(&rel));
+            let vivo = sitio.join(&nuevo);
+            std::fs::create_dir_all(vivo.parent().unwrap())?;
+            if std::fs::hard_link(&destino, &vivo).is_err() {
+                std::fs::copy(&destino, &vivo)?;
+            }
+        }
+        sqlx::query("UPDATE media SET path = ? WHERE id = ?").bind(&nuevo).bind(id).execute(&st.db).await?;
+        texto = texto.replace(&viejo, &format!("/{nuevo}"));
+        movidas.push(id);
+    }
+    Ok((texto, movidas))
 }

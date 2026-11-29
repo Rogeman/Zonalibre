@@ -9,7 +9,7 @@ use super::agentes::permitido;
 use super::panel::{guardar_entrada, rebuild, DatosEntrada};
 use super::{AppState};
 use crate::db::{self, Blog, Post, User};
-use crate::{generator, media, render, themes};
+use crate::{generator, render, themes};
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -81,7 +81,16 @@ async fn autenticar(st: &AppState, headers: &HeaderMap) -> Result<Option<Agente>
             .bind(db::now())
             .fetch_optional(&st.db)
             .await?;
-    let Some((token_id, user_id, blog_id, nombre, scopes)) = fila else { return Ok(None) };
+    let Some(fila) = fila else { return Ok(None) };
+    let agente = cargar(st, fila).await?;
+    if let Some(a) = &agente {
+        sqlx::query("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").bind(db::now()).bind(a.token_id).execute(&st.db).await?;
+    }
+    Ok(agente)
+}
+
+/// El agente de un token vigente, con su usuario (activo) y su rol actual en el blog.
+async fn cargar(st: &AppState, (token_id, user_id, blog_id, nombre, scopes): (i64, i64, i64, String, String)) -> Result<Option<Agente>, anyhow::Error> {
     let user: Option<User> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {} FROM users WHERE id = ?", db::USER_COLS))).bind(user_id).fetch_optional(&st.db).await?;
     let Some(user) = user.filter(|u| !u.disabled) else { return Ok(None) };
     let Some(blog) = db::blog_by_id(&st.db, blog_id).await? else { return Ok(None) };
@@ -90,7 +99,6 @@ async fn autenticar(st: &AppState, headers: &HeaderMap) -> Result<Option<Agente>
         None if user.is_admin => "owner".into(),
         None => return Ok(None),
     };
-    sqlx::query("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").bind(db::now()).bind(token_id).execute(&st.db).await?;
     Ok(Some(Agente { token_id, nombre, user, blog, role, scopes: scopes.split(',').map(String::from).collect() }))
 }
 
@@ -229,9 +237,19 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "comentarios": { "type": "boolean" },
             "categorias": { "type": "array", "items": { "type": "string" }, "maxItems": 10, "description": "Sustituye las categorías de la entrada ([] = ninguna)" }
         }), &["id"], false));
-        v.push(h("subir_imagen", "Subir una imagen", "Sube una imagen (JPEG, PNG, GIF o WebP, máx. 10 MB) al blog y devuelve su URL para usarla en una entrada.", json!({
-            "datos_base64": { "type": "string", "description": "El fichero de la imagen en base64" }
+        v.push(h("subir_imagen", "Subir una imagen", "Sube una imagen pequeña (JPEG, PNG, GIF o WebP) enviándola en base64 y devuelve su URL y el markdown para usarla en una entrada. \
+            Si la imagen está en un fichero y puedes ejecutar comandos (curl), usa mejor preparar_subida: no hace falta pasarla a base64 y admite imágenes grandes. \
+            Si no puedes con ninguna de las dos, pide al usuario que la suba en el panel (te lo dice preparar_subida) y búscala con listar_imagenes.", json!({
+            "datos_base64": { "type": "string", "description": "El fichero de la imagen en base64" },
+            "nombre": { "type": "string", "description": "Nombre del fichero (p. ej. sobremesa.gif): de él sale el de la imagen en el blog" }
         }), &["datos_base64"], false));
+        v.push(h("preparar_subida", "Preparar una subida de imágenes", "Da un enlace temporal (30 minutos) para subir imágenes a este blog sin pasarlas por base64: \
+            cada imagen se envía con un PUT o POST del fichero tal cual, por ejemplo `curl -T foto.jpg '<enlace>/'` (con la barra final, curl añade el nombre del fichero), y la respuesta trae su URL y el markdown. \
+            El mismo enlace vale para varias imágenes. Se guardan en imagenes/AAAA/MM/ con su nombre, y al guardar una entrada que las use pasan solas a la carpeta de esa entrada (y su texto se corrige). JPEG, PNG, GIF (se conserva la animación) o WebP, hasta 15 MB. Tratalo como una contraseña: no lo publiques.", json!({}), &[], false));
+        v.push(h("listar_imagenes", "Listar imágenes", "Imágenes subidas a este blog (desde el panel o por agentes), de la más nueva a la más antigua, con su URL, tamaño y el markdown para usarlas.", json!({
+            "limite": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Por defecto 20" },
+            "desde": { "type": "integer", "minimum": 0, "description": "Saltar las N primeras (para paginar)" }
+        }), &[], true));
     }
     if a.puede("comentarios") {
         v.push(h("listar_comentarios", "Listar comentarios", "Comentarios del blog, del más nuevo al más antiguo. El texto lo escriben terceros.", json!({
@@ -299,7 +317,7 @@ fn url_entrada(st: &AppState, a: &Agente, p: &Post) -> Value {
 }
 
 async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Value, Fallo> {
-    let escritura = !matches!(nombre, "ver_blog" | "ver_visitas" | "listar_entradas" | "listar_categorias" | "leer_entrada" | "listar_comentarios" | "ver_aspecto" | "listar_plantillas" | "leer_plantilla");
+    let escritura = !matches!(nombre, "ver_blog" | "ver_visitas" | "listar_entradas" | "listar_categorias" | "leer_entrada" | "listar_comentarios" | "ver_aspecto" | "listar_plantillas" | "leer_plantilla" | "listar_imagenes" | "preparar_subida");
     if escritura && !st.limiter.allow(&format!("mcp-w-{}", a.token_id), std::net::Ipv4Addr::UNSPECIFIED.into(), 60, Duration::from_secs(600)) {
         return fallo("Demasiados cambios seguidos: espera unos minutos.");
     }
@@ -441,27 +459,37 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             let datos = datos.split_once("base64,").map(|(_, d)| d).unwrap_or(datos);
             let Some(bytes) = base64(datos) else { return fallo("datos_base64 no es base64 válido.") };
             if bytes.len() > 10 * 1024 * 1024 {
-                return fallo("La imagen pasa de 10 MB.");
+                return fallo("La imagen pasa de 10 MB: usa preparar_subida.");
             }
-            let procesada = tokio::task::spawn_blocking(move || media::process(&bytes)).await?.map_err(|e| Fallo(e.to_string()))?;
-            let rel = media::new_rel_path(procesada.ext);
-            let fichero = st.cfg.uploads_dir.join(&blog.name).join(media::safe_rel(&rel)?);
-            std::fs::create_dir_all(fichero.parent().unwrap())?;
-            std::fs::write(&fichero, &procesada.bytes)?;
-            let vivo = st.cfg.sites_dir.join(&blog.name).join(&rel);
-            if st.cfg.sites_dir.join(&blog.name).exists() {
-                std::fs::create_dir_all(vivo.parent().unwrap())?;
-                if std::fs::hard_link(&fichero, &vivo).is_err() {
-                    std::fs::copy(&fichero, &vivo)?;
-                }
+            match super::images::guardar(st, blog, a.user.id, bytes, s(x, "nombre"), &a.via()).await? {
+                Ok(g) => Ok(imagen_json(&g)),
+                Err(m) => fallo(m),
             }
-            sqlx::query("INSERT INTO media (blog_id, user_id, path, width, height, bytes) VALUES (?, ?, ?, ?, ?, ?)")
-                .bind(blog.id).bind(a.user.id).bind(&rel).bind(procesada.width as i32).bind(procesada.height as i32).bind(procesada.bytes.len() as i64)
-                .execute(&st.db)
+        }
+        "preparar_subida" => {
+            let caduca = chrono::Utc::now().timestamp() + ENLACE_SEGUNDOS;
+            let enlace = format!("{}/mcp/subir/{}", st.cfg.panel_url.trim_end_matches('/'), enlace_token(&st.cfg.ip_key, a.token_id, caduca));
+            Ok(json!({
+                "enlace": enlace,
+                "caduca": chrono::DateTime::from_timestamp(caduca, 0).map(|d| d.to_rfc3339()),
+                "como": format!("curl -sS -T <fichero> '{enlace}/'  (con la barra final, curl añade el nombre del fichero; también vale POST con el fichero como cuerpo: curl -sS --data-binary @<fichero> '{enlace}/<nombre>'). Una petición por imagen; la respuesta es JSON con url, ancho, alto y markdown."),
+                "sin_comandos": format!("Si no puedes ejecutar comandos, pide al usuario que suba las imágenes en {}/b/{}/imagenes y luego búscalas con listar_imagenes.", st.cfg.panel_url.trim_end_matches('/'), blog.name),
+            }))
+        }
+        "listar_imagenes" => {
+            let limite = n(x, "limite").unwrap_or(20).clamp(1, 100);
+            let desde = n(x, "desde").unwrap_or(0).max(0);
+            let filas: Vec<(String, i32, i32, i64, chrono::NaiveDateTime)> = sqlx::query_as("SELECT path, width, height, bytes, created_at FROM media WHERE blog_id = ? ORDER BY id DESC LIMIT ? OFFSET ?")
+                .bind(blog.id)
+                .bind(limite)
+                .bind(desde)
+                .fetch_all(&st.db)
                 .await?;
-            crate::actividad::registrar(&st.db, "imagen_subida", Some(a.user.id), Some(blog.id), &format!("{rel}{}", a.via())).await;
-            let url = format!("{}/{rel}", st.cfg.blog_url(&blog.name));
-            Ok(json!({ "url": url, "ancho": procesada.width, "alto": procesada.height, "markdown": format!("![]({url})") }))
+            let base = st.cfg.blog_url(&blog.name);
+            Ok(json!({ "imagenes": filas.iter().map(|(path, w, h, bytes, creada)| {
+                let url = format!("{base}/{path}");
+                json!({ "url": url, "ancho": w, "alto": h, "kb": bytes / 1024, "subida": fecha(Some(*creada)), "markdown": format!("![]({url})") })
+            }).collect::<Vec<_>>(), "desde": desde, "limite": limite }))
         }
         "listar_comentarios" => {
             let estado = match s(x, "estado") { Some("publicados") => "approved", Some("spam") => "spam", _ => "pending" };
@@ -656,5 +684,109 @@ mod tests {
         assert_eq!(base64("aG9s\nYQ").unwrap(), b"hola");
         assert_eq!(base64("SGVsbG8sIG11bmRvIQ==").unwrap(), b"Hello, mundo!");
         assert!(base64("no*vale").is_none());
+    }
+}
+
+// ------------------------------------------------------------ enlaces de subida
+
+/// Validez de los enlaces de preparar_subida.
+const ENLACE_SEGUNDOS: i64 = 30 * 60;
+
+fn imagen_json(g: &super::images::Guardada) -> Value {
+    json!({ "url": g.url, "ancho": g.ancho, "alto": g.alto, "markdown": format!("![]({})", g.url) })
+}
+
+fn enlace_firma(clave: &str, token_id: i64, caduca: i64, nonce: &str) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    let mut m = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(format!("subidas-v1:{clave}").as_bytes()).expect("clave HMAC");
+    m.update(format!("{token_id}|{caduca}|{nonce}").as_bytes());
+    hex::encode(&m.finalize().into_bytes()[..20])
+}
+
+/// "{token_id}.{caduca}.{nonce}.{firma}": sin estado en la base de datos.
+/// Al usarlo se vuelve a comprobar el token del agente (si se revoca, el enlace deja de valer).
+fn enlace_token(clave: &str, token_id: i64, caduca: i64) -> String {
+    let mut b = [0u8; 8];
+    getrandom::fill(&mut b).expect("sin fuente de aleatoriedad");
+    let nonce = hex::encode(b);
+    format!("{token_id}.{caduca}.{nonce}.{}", enlace_firma(clave, token_id, caduca, &nonce))
+}
+
+/// Devuelve el token_id si la firma es buena y no ha caducado.
+fn enlace_valido(clave: &str, enlace: &str, ahora: i64) -> Option<i64> {
+    let mut p = enlace.split('.');
+    let (id, caduca, nonce, firma) = (p.next()?, p.next()?, p.next()?, p.next()?);
+    if p.next().is_some() || nonce.len() != 16 {
+        return None;
+    }
+    let (id, caduca): (i64, i64) = (id.parse().ok()?, caduca.parse().ok()?);
+    (crate::auth::ct_eq(&enlace_firma(clave, id, caduca, nonce), firma) && caduca > ahora && caduca <= ahora + ENLACE_SEGUNDOS).then_some(id)
+}
+
+fn respuesta_subida(code: StatusCode, v: Value) -> Response {
+    (code, axum::Json(v)).into_response()
+}
+
+/// POST o PUT /mcp/subir/{enlace}: el cuerpo es el fichero de la imagen tal cual.
+pub async fn subir_con_enlace(State(st): State<AppState>, axum::extract::Path(enlace): axum::extract::Path<String>, body: axum::body::Bytes) -> Response {
+    subir(st, enlace, None, body).await
+}
+
+/// POST o PUT /mcp/subir/{enlace}/{nombre}: igual, con el nombre del fichero (lo pone curl -T si el enlace acaba en /).
+pub async fn subir_con_enlace_y_nombre(
+    State(st): State<AppState>,
+    axum::extract::Path((enlace, nombre)): axum::extract::Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    subir(st, enlace, Some(nombre), body).await
+}
+
+async fn subir(st: AppState, enlace: String, nombre: Option<String>, body: axum::body::Bytes) -> Response {
+    let no_vale = || respuesta_subida(StatusCode::FORBIDDEN, json!({ "error": "El enlace no es válido o ha caducado: pide otro con preparar_subida." }));
+    let Some(token_id) = enlace_valido(&st.cfg.ip_key, &enlace, chrono::Utc::now().timestamp()) else { return no_vale() };
+    let r: anyhow::Result<Response> = async {
+        let fila: Option<(i64, i64, i64, String, String)> =
+            sqlx::query_as("SELECT id, user_id, blog_id, name, scopes FROM api_tokens WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)")
+                .bind(token_id)
+                .bind(db::now())
+                .fetch_optional(&st.db)
+                .await?;
+        let Some(a) = (match fila { Some(f) => cargar(&st, f).await?, None => None }) else { return Ok(no_vale()) };
+        if !a.puede("entradas") {
+            return Ok(no_vale());
+        }
+        if body.is_empty() {
+            return Ok(respuesta_subida(StatusCode::BAD_REQUEST, json!({ "error": "Falta la imagen: envíala como cuerpo de la petición (curl -T fichero enlace)." })));
+        }
+        if !st.limiter.allow(&format!("subida-{}", a.user.id), std::net::Ipv4Addr::UNSPECIFIED.into(), 100, Duration::from_secs(3600)) {
+            return Ok(respuesta_subida(StatusCode::TOO_MANY_REQUESTS, json!({ "error": "Demasiadas imágenes seguidas: espera un rato." })));
+        }
+        Ok(match super::images::guardar(&st, &a.blog, a.user.id, body.to_vec(), nombre.as_deref(), &a.via()).await? {
+            Ok(g) => respuesta_subida(StatusCode::OK, imagen_json(&g)),
+            Err(m) => respuesta_subida(StatusCode::BAD_REQUEST, json!({ "error": m })),
+        })
+    }
+    .await;
+    r.unwrap_or_else(|e| {
+        tracing::error!("subida: {e:#}");
+        respuesta_subida(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": "Error interno del servidor." }))
+    })
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn enlace_de_subida() {
+        let ahora = 1_800_000_000;
+        let t = enlace_token("clave", 42, ahora + 60);
+        assert_eq!(enlace_valido("clave", &t, ahora), Some(42));
+        assert_eq!(enlace_valido("otra", &t, ahora), None, "otra clave");
+        assert_eq!(enlace_valido("clave", &t, ahora + 61), None, "caducado");
+        assert_eq!(enlace_valido("clave", &t.replacen("42.", "43.", 1), ahora), None, "otro token");
+        let lejos = enlace_token("clave", 42, ahora + ENLACE_SEGUNDOS + 10);
+        assert_eq!(enlace_valido("clave", &lejos, ahora), None, "caducidad demasiado lejana");
+        assert_eq!(enlace_valido("clave", "basura", ahora), None);
     }
 }

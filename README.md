@@ -5,7 +5,7 @@ Software de blogs de zonalibre.org, en Rust.
 - **Panel** (`panel.zonalibre.org`): la única parte dinámica. Registro, login, blogs, entradas, aspecto, comentarios.
 - **Blogs** (`<nombre>.zonalibre.org`): HTML estático generado al publicar. Sin PHP ni nada que se ejecute.
 - **Base de datos**: MariaDB (10.5 o superior).
-- **Imágenes**: se suben desde el panel, se recodifican (sin metadatos, máx. 2000 px) y se guardan fuera de la carpeta generada.
+- **Imágenes**: se suben desde el panel o por MCP (`subir_imagen` en base64, o `preparar_subida`: un enlace temporal para subir el fichero con `curl -T`), se recodifican (sin metadatos, máx. 2000 px; los GIF conservan la animación) y se guardan fuera de la carpeta generada, con su nombre en `imagenes/AAAA/MM/`. Al guardar una entrada, las imágenes sueltas que usa pasan a `imagenes/AAAA/MM/<slug-de-la-entrada>/` y su texto se corrige (salvo las que ya use otra entrada o el aspecto del blog).
 
 ## Desarrollo
 

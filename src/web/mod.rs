@@ -70,6 +70,8 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/oauth/autorizar", get(oauth::autorizar).post(oauth::decidir))
         .route("/oauth/token", post(oauth::token).options(oauth::preflight))
         .route("/mcp", get(mcp::get_mcp).post(mcp::mcp).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
+        .route("/mcp/subir/{enlace}", post(mcp::subir_con_enlace).put(mcp::subir_con_enlace).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD)))
+        .route("/mcp/subir/{enlace}/{nombre}", post(mcp::subir_con_enlace_y_nombre).put(mcp::subir_con_enlace_y_nombre).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD)))
         .route("/b/{blog}/comentarios", get(panel::comments_list))
         .route("/b/{blog}/comentarios/{id}/{accion}", post(panel::moderate_comment))
         .route("/b/{blog}/imagenes", get(images::list).post(images::upload).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD + 64 * 1024)))

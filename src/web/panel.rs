@@ -595,6 +595,13 @@ pub(super) async fn guardar_entrada(
         }
         slug = format!("{base_slug}-{i}");
     }
+    // las imágenes sueltas que usa pasan a su carpeta (si ya estaba publicada, su slug no cambia)
+    let slug_final = match existing {
+        Some(p) if p.published_at.is_some() => p.slug.clone(),
+        _ => slug.clone(),
+    };
+    let (texto, movidas) = super::images::ordenar_en_entrada(st, blog, existing.map(|p| p.id), &slug_final, &f.texto).await?;
+    let f = DatosEntrada { texto, ..f };
     let html = render::post_html(formato, &f.texto);
     let publish = f.publicar;
     let status = if publish { "published" } else { "draft" };
@@ -627,6 +634,9 @@ pub(super) async fn guardar_entrada(
         .fetch_one(&st.db)
         .await?,
     };
+    for m in movidas {
+        sqlx::query("UPDATE media SET post_id = ? WHERE id = ? AND blog_id = ?").bind(id).bind(m).bind(blog.id).execute(&st.db).await?;
+    }
     if let Some(c) = &f.categorias {
         crate::categorias::asignar(&st.db, blog.id, id, c).await?;
     }

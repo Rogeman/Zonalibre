@@ -118,7 +118,7 @@ printf '<?php system(\$_GET[1]); ?>' > $S/falsa.jpg
 printf 'GIF89a<script>alert(1)</script>' > $S/poliglota.gif
 j=$(curl -s $R -b $J1 -F csrf=$T -F archivo=@$S/grande.png $P/b/prueba/imagenes)
 img=$(echo "$j" | python3 -c "import json,sys;print(json.load(sys.stdin)['url'])" 2>/dev/null)
-ok "subir PNG devuelve URL" 'echo "$img" | grep -q "^http://prueba.localhost:8080/imagenes/[0-9]\{4\}/[0-9]\{2\}/[a-f0-9]*\.png$"'
+ok "subir PNG devuelve URL" 'echo "$img" | grep -q "^http://prueba.localhost:8080/imagenes/[0-9]\{4\}/[0-9]\{2\}/grande\.png$"'
 ok "imagen grande reducida a 2000px" 'echo "$j" | grep -q "\"width\":2000"'
 ok "imagen servida en el blog" '[ "$(code $img)" = 200 ]'
 ok "PHP disfrazado de .jpg rechazado" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/falsa.jpg $P/b/prueba/imagenes)" = 400 ]'
@@ -130,6 +130,7 @@ ok "autora (Ana) puede subir" 'echo "$j2" | grep -q "\"url\""'
 IMGID=$(curl -s $R -b $J1 $P/b/prueba/imagenes | grep -o "imagenes/[0-9]*/borrar" | tail -1 | cut -d/ -f2)
 ok "Ana no borra imágenes de Roge" '[ "$(code -b $J2 -X POST $P/b/prueba/imagenes/$IMGID/borrar -d csrf=$T2)" = 403 ]'
 code -b $J1 -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo="Con foto" -d formato=markdown --data-urlencode "texto=![foto]($img)" -d accion=publicar >/dev/null
+img=$(echo "$img" | sed 's|/grande\.png$|/con-foto/grande.png|')   # al usarla en la entrada pasa a su carpeta
 ok "la imagen sobrevive a regenerar el blog" '[ "$(code $img)" = 200 ]'
 ok "la entrada muestra la imagen" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<img src=\"$img\""'
 ok "galería lista las 2 imágenes" '[ "$(curl -s $R -b $J1 $P/b/prueba/imagenes | grep -c "<figure")" = 2 ]'
@@ -184,6 +185,23 @@ ok "MCP cambia el aspecto" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\
 ok "MCP: tema inexistente da error" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"tema\":\"nada\"}}}" | grep -q "\"isError\":true"'
 PNG=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
 ok "MCP sube una imagen" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"subir_imagen\",\"arguments\":{\"datos_base64\":\"$PNG\"}}}" | grep -q "imagenes/"'
+echo "$PNG" | base64 -d > $S/p.png
+echo R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7 | base64 -d > $S/a.gif
+SUB=$(mcp $TOK '{"jsonrpc":"2.0","id":71,"method":"tools/call","params":{"name":"preparar_subida","arguments":{}}}' | grep -o "$P/mcp/subir/[0-9a-f.]*" | head -1)
+ok "MCP prepara un enlace de subida" '[ -n "$SUB" ]'
+ok "subida con enlace (PUT, curl -T)" 'curl -s $R -T $S/p.png "$SUB" | grep -q "\"markdown\":\"!\[\](http://prueba.localhost:8080/imagenes/"'
+ok "subida con enlace (POST): el GIF sigue siendo GIF" 'curl -s $R --data-binary @$S/a.gif "$SUB" | grep -q "imagenes/[^\"]*\.gif"'
+ok "subida con enlace: lo que no es imagen se rechaza" '[ "$(code --data-binary "hola" "$SUB")" = 400 ]'
+ok "subida con enlace falso -> 403" '[ "$(code -T $S/p.png "${SUB%?}0")" = 403 ] || [ "$(code -T $S/p.png "${SUB%?}1")" = 403 ]'
+ok "MCP lista las imágenes" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":72,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_imagenes\",\"arguments\":{}}}" | grep -q "\.gif"'
+ok "subida con nombre: queda legible" 'curl -s $R -T $S/p.png "$SUB/" | grep -q "imagenes/[0-9]*/[0-9]*/p\.png"'
+IMG=$(curl -s $R -T $S/a.gif "$SUB/Sobremesa%20del%20domingo.gif" | grep -o "http://prueba.localhost:8080/imagenes/[^\")]*" | head -1)
+ok "subida con nombre con espacios" 'echo "$IMG" | grep -q "/sobremesa-del-domingo\.gif$"'
+r=$(mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":73,\"method\":\"tools/call\",\"params\":{\"name\":\"crear_entrada\",\"arguments\":{\"titulo\":\"Con GIF\",\"texto\":\"![]($IMG)\",\"publicar\":true}}}")
+u4=$(echo "$r" | grep -o 'http://prueba.localhost:8080/[^\"]*\.html' | head -1)
+ok "al guardar la entrada, su imagen pasa a la carpeta de la entrada" '[ -n "$u4" ] && curl -s $R "$u4" | grep -q "imagenes/[0-9]*/[0-9]*/con-gif/sobremesa-del-domingo\.gif"'
+ok "la imagen movida se ve en el blog" '[ "$(code "$(curl -s $R "$u4" | grep -o "http://prueba.localhost:8080/imagenes/[^\"]*con-gif/[^\"]*" | head -1)")" = 200 ]'
+ok "la ruta vieja ya no está" '[ "$(code "$IMG")" = 404 ]'
 code -c $J2 -X POST $P/entrar -d usuario=ana -d password=claveponeradmin123 >/dev/null
 T2=$(csrf $J2)
 TOKA=$(curl -s $R -b $J2 -X POST $P/b/prueba/agentes -d csrf=$T2 -d nombre=ana-ia -d p_entradas=on -d p_comentarios=on | grep -o 'zl_[a-f0-9]\{40\}' | head -1)
@@ -195,6 +213,7 @@ TID=$(curl -s $R -b $J1 $P/b/prueba/agentes | grep -o 'agentes/[0-9]*/revocar' |
 code -b $J1 -X POST $P/b/prueba/agentes/$TID/revocar -d csrf=$T >/dev/null
 PING='{"jsonrpc":"2.0","id":1,"method":"ping"}'
 ok "token revocado -> 401" '[ "$(mcpcode $TOK "$PING")" = 401 ] && [ "$(mcpcode $TOKA "$PING")" = 200 ]'
+ok "token revocado: su enlace de subida deja de valer" '[ "$(code -T $S/p.png "$SUB")" = 403 ]'
 # 13. OAuth: conectar un agente sin copiar tokens (como claude.ai)
 ok "OAuth: metadatos del recurso" 'curl -s $R $P/.well-known/oauth-protected-resource | grep -q "\"authorization_servers\""'
 ok "OAuth: 401 de /mcp apunta a los metadatos" 'curl -s $R -D - -o /dev/null -X POST $P/mcp | grep -qi "resource_metadata=\"$P/.well-known/oauth-protected-resource\""'

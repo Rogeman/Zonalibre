@@ -61,12 +61,27 @@ pub fn process(data: &[u8]) -> Result<Processed> {
     Ok(Processed { ext, bytes: out.into_inner(), width: img.width(), height: img.height() })
 }
 
-/// Ruta relativa nueva para una imagen: imagenes/AAAA/MM/<aleatorio>.<ext>
-pub fn new_rel_path(ext: &str) -> String {
-    let now = crate::db::now();
-    let mut b = [0u8; 10];
-    getrandom::fill(&mut b).expect("aleatoriedad");
-    format!("imagenes/{}/{}.{ext}", now.format("%Y/%m"), hex::encode(b))
+/// Carpeta de las imágenes sueltas de este mes: imagenes/AAAA/MM
+pub fn carpeta_del_mes() -> String {
+    format!("imagenes/{}", crate::db::now().format("%Y/%m"))
+}
+
+/// Nombre de fichero legible a partir del nombre original ("Foto de Llanes.JPG" -> "foto-de-llanes");
+/// sin nombre, uno aleatorio.
+pub fn nombre_base(original: Option<&str>) -> String {
+    let tallo = original
+        .map(|n| n.rsplit(['/', '\\']).next().unwrap_or(n))
+        .map(|n| n.rsplit_once('.').map(|(t, _)| t).unwrap_or(n))
+        .unwrap_or("");
+    let slug: String = crate::render::slugify(tallo).chars().take(60).collect();
+    let slug = slug.trim_end_matches('-');
+    if tallo.trim().is_empty() || slug.is_empty() || slug == "post" {
+        let mut b = [0u8; 6];
+        getrandom::fill(&mut b).expect("aleatoriedad");
+        format!("imagen-{}", hex::encode(b))
+    } else {
+        slug.to_string()
+    }
 }
 
 /// Comprueba que una ruta relativa guardada en la base no se sale de su carpeta.
@@ -143,6 +158,9 @@ mod tests {
         assert!(safe_rel("imagenes/2026/11/a.jpg").is_ok());
         assert!(safe_rel("../x").is_err());
         assert!(safe_rel("/etc/passwd").is_err());
-        assert!(new_rel_path("jpg").starts_with("imagenes/"));
+        assert!(carpeta_del_mes().starts_with("imagenes/"));
+        assert_eq!(nombre_base(Some("Fotos/La Sobremesa del Domingo.GIF")), "la-sobremesa-del-domingo");
+        assert!(nombre_base(Some("¡¡!!.png")).starts_with("imagen-"));
+        assert!(nombre_base(None).starts_with("imagen-"));
     }
 }
