@@ -67,10 +67,11 @@ pub struct Blog {
 }
 
 impl Blog {
-    /// La página con sus etiquetas (si es HTML con <head>/<html> y no las tiene ya)
+    /// La página con sus etiquetas (si no está vacía y no las tiene ya). Hay plantillas de MT sin
+    /// <html> ni <head>: en ellas van al principio, que el navegador también toma como cabecera.
     pub fn en_pagina(&self, ruta: &str, html: &str) -> String {
         let bajo = html.to_ascii_lowercase();
-        if bajo.contains("property=\"og:") || bajo.contains("property='og:") || !(bajo.contains("<html") || bajo.contains("<head")) {
+        if bajo.contains("property=\"og:") || bajo.contains("property='og:") || html.trim().is_empty() {
             return html.to_string();
         }
         let canonica = match ruta.strip_suffix("index.html") {
@@ -545,6 +546,9 @@ mod tests {
         // ya las tiene, o no es una página
         let ya = "<html><head><meta property=\"og:title\" content=\"x\"></head></html>";
         assert_eq!(b.en_pagina("/x.html", ya), ya);
-        assert_eq!(b.en_pagina("/x.html", "hola"), "hola");
+        assert_eq!(b.en_pagina("/x.html", " \n"), " \n");
+        // plantilla sin <html> ni <head>: al principio
+        let html = b.en_pagina("/archives/1.html", "<title>T</title>\n<div>x</div>");
+        assert!(html.starts_with("<meta property=\"og:title\" content=\"T\">"), "{html}");
     }
 }
