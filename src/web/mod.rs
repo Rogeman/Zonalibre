@@ -3,7 +3,9 @@
 mod admin;
 mod agentes;
 mod comments;
+mod editor;
 mod estadisticas;
+mod historial;
 mod images;
 mod mcp;
 mod oauth;
@@ -51,7 +53,17 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/post/{id}", get(panel::edit_post_form).post(panel::save_post))
         .route("/b/{blog}/post/{id}/borrar", post(panel::delete_post))
         .route("/b/{blog}/aspecto", get(panel::appearance_form).post(panel::appearance))
+        .route("/b/{blog}/aspecto/vista", post(editor::aspecto))
+        .route("/b/{blog}/borrador/{nombre}/vista", get(editor::vista))
+        .route("/b/{blog}/borrador/{nombre}/vista/", get(editor::vista))
+        .route("/b/{blog}/borrador/{nombre}/vista/{*ruta}", get(editor::vista_ruta))
+        .route("/b/{blog}/plantillas/{id}/vista", post(editor::plantilla).layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024)))
         .route("/b/{blog}/diseno", post(plantillas::diseno))
+        .route("/b/{blog}/historial", get(historial::lista))
+        .route("/b/{blog}/historial/{id}/vista", get(historial::vista))
+        .route("/b/{blog}/historial/{id}/vista/", get(historial::vista))
+        .route("/b/{blog}/historial/{id}/vista/{*ruta}", get(historial::vista_ruta))
+        .route("/b/{blog}/historial/{id}/volver", post(historial::volver))
         .route("/b/{blog}/plantillas", get(plantillas::lista))
         .route("/b/{blog}/plantillas/{id}", post(plantillas::guardar).layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024)))
         .route("/b/{blog}/ajustes", get(panel::settings_form).post(panel::settings))
@@ -89,6 +101,9 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/static/panel.css", get(|| async { static_file("text/css", include_str!("../../templates/panel/panel.css")) }))
         .route("/static/comentar.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/comentar.js")) }))
         .route("/static/editor.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/editor.js")) }))
+        .route("/static/fuentes.css", get(|| async { static_file("text/css", fuentes_css()) }))
+        .route("/static/fuentes/{fichero}", get(fuente))
+        .route("/static/aspecto.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/aspecto.js")) }))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
 
     let app = Router::new()
@@ -105,6 +120,23 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
     Ok(())
 }
 
+/// @font-face de todas las tipografías propias, para ver cómo es cada una en el editor de aspecto
+fn fuentes_css() -> &'static str {
+    static CSS: OnceLock<String> = OnceLock::new();
+    CSS.get_or_init(|| {
+        let ids: Vec<&str> = crate::themes::FICHEROS.iter().map(|f| f.0).collect();
+        crate::themes::css_fuentes(&ids, "/static/fuentes/")
+    })
+}
+
+/// GET /static/fuentes/{fichero}: las tipografías, para el editor y las vistas previas
+async fn fuente(axum::extract::Path(fichero): axum::extract::Path<String>) -> Response {
+    match crate::themes::fuente_bytes(&fichero) {
+        Some(b) => ([(header::CONTENT_TYPE, "font/woff2"), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")], b).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 fn static_file(ct: &'static str, body: &'static str) -> Response {
     ([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "public, max-age=3600")], body).into_response()
 }
@@ -116,12 +148,15 @@ async fn host_router(State(st): State<AppState>, req: Request, next: axum::middl
     if host == st.cfg.panel_host() || !st.cfg.dev {
         let mut res = next.run(req).await;
         let h = res.headers_mut();
-        h.insert("x-frame-options", "DENY".parse().unwrap());
+        // las vistas previas del aspecto se ven dentro del panel (ponen SAMEORIGIN)
+        if !h.contains_key("x-frame-options") {
+            h.insert("x-frame-options", "DENY".parse().unwrap());
+        }
         h.insert("x-content-type-options", "nosniff".parse().unwrap());
         h.insert("referrer-policy", "same-origin".parse().unwrap());
         // las imágenes de los blogs se ven en el editor del panel
         let csp = format!(
-            "default-src 'self'; img-src 'self' https: data: {}://*.{}; media-src 'self' https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+            "default-src 'self'; img-src 'self' https: data: {}://*.{}; media-src 'self' https:; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
             st.cfg.scheme, st.cfg.base_domain
         );
         // la pantalla de autorización OAuth pone la suya (form-action con el destino del cliente)
@@ -166,6 +201,7 @@ async fn serve_blog_file(cfg: &Config, blog: &str, path: &str) -> Response {
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("gif") => "image/gif",
         Some("webp") => "image/webp",
+        Some("woff2") => "font/woff2",
         _ => "application/octet-stream",
     };
     match tokio::fs::read(&file).await {
@@ -187,7 +223,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         // en formularios vacíos `form.x` no debe romper la página
         e.set_undefined_behavior(minijinja::UndefinedBehavior::Chainable);
         // versión de los ficheros estáticos: cambia cuando cambia su contenido (evita cachés viejas)
-        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/comentar.js")));
+        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js")));
         e.add_global("asset_v", v[..10].to_string());
         macro_rules! t {
             ($($n:literal),*) => { $( e.add_template($n, include_str!(concat!("../../templates/panel/", $n))).unwrap(); )* };
@@ -196,7 +232,7 @@ pub fn panel_env() -> &'static Environment<'static> {
             "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html",
-            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html", "estadisticas.html"
+            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html", "estadisticas.html", "historial.html"
         );
         e
     })

@@ -2,6 +2,27 @@
 {% block title %}{% if categoria %}{{ categoria }} · {% endif %}{{ blog.title }}{% endblock %}
 {% block main %}
 {% if categoria %}<header class="cabecera-categoria"><p class="fecha">Categoría</p><h1>{{ categoria }}</h1>{% if categoria_desc %}<p>{{ categoria_desc }}</p>{% endif %}</header>{% endif %}
+{% if settings.listado == "resumen" and posts %}
+<div class="tarjetas">
+{% for p in posts %}
+<article class="tarjeta">
+  {% if p.imagen %}<a class="tarjeta-imagen" href="{{ p.url }}" tabindex="-1"><img src="{{ p.imagen }}" alt="" loading="lazy"></a>{% endif %}
+  <div class="tarjeta-dentro">
+    <h2 class="entrada-titulo"><a href="{{ p.url }}">{{ p.title|titulo }}</a></h2>
+    <p class="fecha">{{ p.date }}{% if p.author %} · {{ p.author }}{% endif %}</p>
+    <p class="resumen">{{ p.excerpt }}</p>
+    <a class="seguir-leyendo" href="{{ p.url }}">Leer →</a>
+  </div>
+</article>
+{% endfor %}
+</div>
+{% elif settings.listado == "titulos" and posts %}
+<ul class="lista-titulos">
+{% for p in posts %}
+  <li><a href="{{ p.url }}">{{ p.title|titulo }}</a> <span class="fecha">{{ p.date }}</span></li>
+{% endfor %}
+</ul>
+{% else %}
 {% for p in posts %}
 <article class="entrada">
   <h2 class="entrada-titulo"><a href="{{ p.url }}">{{ p.title|titulo }}</a></h2>
@@ -13,6 +34,7 @@
 {% else %}
 <p class="vacio">Todavía no hay entradas.</p>
 {% endfor %}
+{% endif %}
 {% if prev_url or next_url %}
 <nav class="paginas">
   {% if next_url %}<a href="{{ next_url }}">← Entradas anteriores</a>{% endif %}

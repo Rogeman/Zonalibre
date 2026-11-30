@@ -36,3 +36,30 @@ img{max-width:100%;height:auto}
 .pie{padding:24px 0;font-size:.85em;opacity:.7;border-top:1px solid rgba(127,127,127,.25)}
 .mes ul{padding-left:1.1em}
 .cabecera-categoria{margin-bottom:1.5em}.cabecera-categoria h1{margin:.1em 0}
+/* Títulos con su propia tipografía */
+h1,h2,h3,.titulo-blog,.entrada-titulo{font-family:var(--fuente-titulos,var(--fuente))}
+/* Cabecera: centrada y con imagen */
+.cabecera.centrada{text-align:center}
+.cabecera.con-imagen{background:linear-gradient(rgba(0,0,0,.08),rgba(0,0,0,.6)),var(--cabecera-img) center/cover no-repeat;min-height:var(--cabecera-alto);display:flex;align-items:flex-end;margin-bottom:32px;border:0}
+.cabecera.con-imagen>.ancho{width:100%}
+.cabecera.con-imagen .titulo-blog,.cabecera.con-imagen .lema{color:#fff;opacity:1;text-shadow:0 1px 4px rgba(0,0,0,.55)}
+@media (max-width:760px){.cabecera.con-imagen{min-height:min(var(--cabecera-alto),200px)}}
+/* Columna lateral a la izquierda */
+.con-lateral.lateral-izquierda{grid-template-columns:260px minmax(0,1fr)}
+.lateral-izquierda .lateral{order:-1}
+@media (max-width:760px){.con-lateral.lateral-izquierda{grid-template-columns:1fr}.lateral-izquierda .lateral{order:0}}
+/* Portada en tarjetas */
+.tarjetas{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:24px;margin:0 0 32px}
+.tarjeta{display:flex;flex-direction:column;border:1px solid rgba(127,127,127,.25);border-radius:12px;overflow:hidden;background:rgba(127,127,127,.05)}
+.tarjeta-imagen{display:block;aspect-ratio:16/9;background:rgba(127,127,127,.15)}
+.tarjeta-imagen img{width:100%;height:100%;object-fit:cover;display:block}
+.tarjeta-dentro{padding:16px 18px 18px;display:flex;flex-direction:column;flex:1}
+.tarjeta .entrada-titulo{font-size:1.2em}
+.tarjeta .resumen{margin:0 0 1em;flex:1}
+.tarjeta .fecha{margin-bottom:.6em}
+/* Portada con solo títulos */
+.lista-titulos{list-style:none;padding:0;margin:0 0 32px}
+.lista-titulos li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 16px;padding:12px 0;border-bottom:1px solid rgba(127,127,127,.2)}
+.lista-titulos a{color:var(--titulo);text-decoration:none;font-family:var(--fuente-titulos,var(--fuente));font-size:1.1em;font-weight:600}
+.lista-titulos a:hover{color:var(--acento)}
+.lista-titulos .fecha{margin:0}

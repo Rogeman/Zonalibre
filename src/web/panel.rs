@@ -58,7 +58,7 @@ pub(super) async fn access(st: &AppState, s: &Session, name: &str) -> Result<(Bl
     Ok((blog, role))
 }
 
-async fn owner_access(st: &AppState, s: &Session, name: &str) -> Result<Blog, AppError> {
+pub(super) async fn owner_access(st: &AppState, s: &Session, name: &str) -> Result<Blog, AppError> {
     let (b, role) = access(st, s, name).await?;
     if role != "owner" {
         return Err(AppError::Forbidden);
@@ -864,20 +864,41 @@ pub async fn appearance_form(State(st): State<AppState>, Auth(s): Auth, Path(nam
     let settings = Settings::parse(&blog.settings);
     let themes: Vec<Value> = themes::THEMES
         .iter()
-        .map(|t| context! { id => t.id, name => t.name, description => t.description, fondo => t.fondo, texto => t.texto, titulo => t.titulo, acento => t.acento, fuente => t.fuente })
+        .map(|t| {
+            let g = &t.sugiere;
+            context! {
+                id => t.id, name => t.name, description => t.description, fondo => t.fondo, texto => t.texto, titulo => t.titulo, acento => t.acento,
+                fuente => t.fuente, fuente_titulos => t.fuente_titulos, tiene_oscuro => t.oscuro.is_some(),
+                oscuro_fondo => t.oscuro.map(|o| o[0]), oscuro_texto => t.oscuro.map(|o| o[1]),
+                pila => themes::FONTS.iter().find(|f| f.0 == t.fuente).map(|f| f.2),
+                pila_titulos => themes::FONTS.iter().find(|f| f.0 == if t.fuente_titulos.is_empty() { t.fuente } else { t.fuente_titulos }).map(|f| f.2),
+                s_lateral => g.lateral, s_listado => g.listado, s_centrada => g.centrada, s_ancho => g.ancho, s_tamano => g.tamano, s_oscuro => g.oscuro,
+            }
+        })
         .collect();
-    let fonts: Vec<Value> = themes::FONTS.iter().map(|f| context! { id => f.0, name => f.1 }).collect();
+    let fonts: Vec<Value> = themes::FONTS.iter().map(|f| context! { id => f.0, name => f.1, stack => f.2 }).collect();
     let tiene_plantillas = super::plantillas::tiene_plantillas(&st, blog.id).await?;
+    let blog_url = st.cfg.blog_url(&blog.name);
+    // imágenes del blog, para elegir la de la cabecera (las apaisadas primero)
+    let imagenes: Vec<(String, i32, i32)> =
+        sqlx::query_as("SELECT path, width, height FROM media WHERE blog_id = ? ORDER BY (width >= height * 1.4) DESC, id DESC LIMIT 60").bind(blog.id).fetch_all(&st.db).await?;
+    let imagenes: Vec<Value> = imagenes.iter().map(|(p, w, h)| context! { path => p, url => format!("{blog_url}/{p}"), ancho => w, alto => h }).collect();
+    let paletas: Vec<Value> = themes::PALETAS.iter().map(|p| context! { nombre => p.0, fondo => p.1, texto => p.2, titulo => p.3, acento => p.4 }).collect();
+    let laterales: Vec<Value> = themes::LATERALES.iter().map(|l| context! { id => l.0, nombre => l.1 }).collect();
+    let listados: Vec<Value> = themes::LISTADOS.iter().map(|l| context! { id => l.0, nombre => l.1, ayuda => l.2 }).collect();
+    let lateral = settings.lateral_pos();
+    let listado = if settings.listado.is_empty() { "completo".to_string() } else { settings.listado.clone() };
     page("appearance.html", context! {
-        blog => Serde(&blog), settings => Serde(settings), themes => themes, fonts => fonts, ok => f.ok, tiene_plantillas => tiene_plantillas,
-        blog_url => st.cfg.blog_url(&blog.name),
+        blog => Serde(&blog), settings => Serde(&settings), themes => themes, fonts => fonts, ok => f.ok, tiene_plantillas => tiene_plantillas,
+        imagenes => imagenes, paletas => paletas, laterales => laterales, listados => listados, lateral => lateral, listado => listado,
+        blog_url => blog_url,
         ..base(&st, &s).await?
     })
 }
 
 #[derive(Deserialize)]
 pub struct AppearanceForm {
-    csrf: String,
+    pub(super) csrf: String,
     tema: String,
     #[serde(default)]
     fondo: String,
@@ -890,11 +911,22 @@ pub struct AppearanceForm {
     #[serde(default)]
     fuente: String,
     #[serde(default)]
+    fuente_titulos: String,
+    #[serde(default)]
     tamano: u32,
     #[serde(default)]
     ancho: u32,
+    /// "derecha", "izquierda", "ninguna" (o "on" del antiguo checkbox)
     #[serde(default)]
-    lateral: Option<String>,
+    lateral: String,
+    #[serde(default)]
+    cabecera_imagen: String,
+    #[serde(default)]
+    cabecera_alto: u32,
+    #[serde(default)]
+    cabecera_centrada: Option<String>,
+    #[serde(default)]
+    listado: String,
     #[serde(default)]
     sobre: String,
     #[serde(default)]
@@ -903,32 +935,69 @@ pub struct AppearanceForm {
     por_pagina: u32,
     #[serde(default)]
     restaurar: Option<String>,
+    /// solo vista previa: "portada" o "entrada"
+    #[serde(default)]
+    pub(super) pagina: String,
+    /// solo vista previa: enseñar los colores oscuros
+    #[serde(default)]
+    pub(super) ver_oscuro: Option<String>,
+    #[serde(default)]
+    oscuro: Option<String>,
+}
+
+/// ¿Es `path` una imagen de este blog? (para la cabecera)
+pub(super) async fn imagen_del_blog(st: &AppState, blog_id: i64, path: &str) -> Result<bool, AppError> {
+    if path.is_empty() {
+        return Ok(true);
+    }
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media WHERE blog_id = ? AND path = ?").bind(blog_id).bind(path).fetch_one(&st.db).await?;
+    Ok(n > 0 && themes::ruta_imagen_valida(path))
+}
+
+/// Tema y ajustes que pide el formulario de Aspecto (para guardar o para la vista previa)
+pub(super) async fn ajustes_del_form(st: &AppState, blog: &Blog, f: &AppearanceForm) -> Result<(&'static str, Settings), AppError> {
+    let tema = themes::theme(&f.tema).id;
+    let t = themes::theme(tema);
+    let old = Settings::parse(&blog.settings);
+    let restaurar = f.restaurar.is_some();
+    // Si un color es igual al del tema, se guarda vacío: así al cambiar de tema se usan los suyos.
+    let keep = |v: &str, d: &str| {
+        let c = render::safe_color(v, d);
+        if restaurar || c == d { String::new() } else { c }
+    };
+    let fuente = |v: &str, d: &str| if restaurar || v == d || !themes::FONTS.iter().any(|x| x.0 == v) { String::new() } else { v.to_string() };
+    // la cabecera solo con imágenes del propio blog
+    let imagen = f.cabecera_imagen.trim().trim_start_matches('/');
+    let imagen = if imagen_del_blog(st, blog.id, imagen).await? { imagen.to_string() } else { old.cabecera_imagen.clone() };
+    let mut settings = Settings {
+        fondo: keep(&f.fondo, t.fondo),
+        texto: keep(&f.texto, t.texto),
+        titulo: keep(&f.titulo, t.titulo),
+        acento: keep(&f.acento, t.acento),
+        fuente: fuente(&f.fuente, t.fuente),
+        fuente_titulos: fuente(&f.fuente_titulos, t.fuente_titulos),
+        oscuro: f.oscuro.is_some(),
+        tamano: f.tamano,
+        ancho: f.ancho,
+        lateral: if f.lateral == "on" { "derecha".into() } else if f.lateral.is_empty() { "ninguna".into() } else { f.lateral.clone() },
+        sidebar: false,
+        cabecera_imagen: imagen,
+        cabecera_alto: f.cabecera_alto,
+        cabecera_centrada: f.cabecera_centrada.is_some(),
+        listado: f.listado.clone(),
+        about: f.sobre.chars().take(5000).collect(),
+        custom_css: if restaurar { old.custom_css } else { f.css.chars().take(20_000).collect() },
+        posts_per_page: f.por_pagina,
+    };
+    settings.normalizar();
+    Ok((tema, settings))
 }
 
 pub async fn appearance(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<AppearanceForm>) -> R {
     check_csrf(&st, &s, &headers, &f.csrf)?;
     let blog = owner_access(&st, &s, &name).await?;
-    let tema = themes::theme(&f.tema).id;
-    let t = themes::theme(tema);
-    let old = Settings::parse(&blog.settings);
-    // Si un color es igual al del tema, se guarda vacío: así al cambiar de tema se usan los suyos.
-    let keep = |v: &str, d: &str| {
-        let c = render::safe_color(v, d);
-        if f.restaurar.is_some() || c == d { String::new() } else { c }
-    };
-    let settings = Settings {
-        fondo: keep(&f.fondo, t.fondo),
-        texto: keep(&f.texto, t.texto),
-        titulo: keep(&f.titulo, t.titulo),
-        acento: keep(&f.acento, t.acento),
-        fuente: if f.restaurar.is_some() || f.fuente == t.fuente || !themes::FONTS.iter().any(|x| x.0 == f.fuente) { String::new() } else { f.fuente.clone() },
-        tamano: f.tamano,
-        ancho: f.ancho,
-        sidebar: f.lateral.is_some(),
-        about: f.sobre.chars().take(5000).collect(),
-        custom_css: if f.restaurar.is_some() { old.custom_css } else { f.css.chars().take(20_000).collect() },
-        posts_per_page: f.por_pagina,
-    };
+    let (tema, settings) = ajustes_del_form(&st, &blog, &f).await?;
+    crate::versiones::antes(&st.db, blog.id).await;
     sqlx::query("UPDATE blogs SET theme = ?, settings = ? WHERE id = ?")
         .bind(tema)
         .bind(serde_json::to_string(&settings)?)
@@ -936,6 +1005,7 @@ pub async fn appearance(State(st): State<AppState>, Auth(s): Auth, Path(name): P
         .execute(&st.db)
         .await?;
     rebuild(&st, blog.id).await?;
+    crate::versiones::despues(&st.db, blog.id, Some(s.user.id), "panel", None).await;
     crate::actividad::registrar(&st.db, "aspecto_cambiado", Some(s.user.id), Some(blog.id), tema).await;
     Ok(Redirect::to(&format!("/b/{}/aspecto?ok=guardado", blog.name)).into_response())
 }

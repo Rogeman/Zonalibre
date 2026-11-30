@@ -9,7 +9,7 @@ use super::agentes::permitido;
 use super::panel::{guardar_entrada, rebuild, DatosEntrada};
 use super::{AppState};
 use crate::db::{self, Blog, Post, User};
-use crate::{generator, render, themes};
+use crate::{generator, render, themes, versiones};
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -273,11 +273,23 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "titulo": { "type": "string" }, "acento": { "type": "string" }, "fuente": { "type": "string" },
             "tamano": { "type": "integer", "minimum": 14, "maximum": 22, "description": "Tamaño de letra en px" },
             "ancho": { "type": "integer", "minimum": 600, "maximum": 1400, "description": "Ancho máximo en px" },
-            "lateral": { "type": "boolean", "description": "Columna lateral" },
+            "lateral": { "description": "Columna lateral: \"derecha\", \"izquierda\" o \"ninguna\" (true = derecha, false = ninguna)" },
+            "fuente_titulos": { "type": "string", "description": "Tipografía de los títulos (vacío = la del texto)" },
+            "cabecera_imagen": { "type": "string", "description": "Imagen de fondo de la cabecera: ruta de una imagen del blog (imagenes/AAAA/MM/x.jpg, ver listar_imagenes); vacío = sin imagen" },
+            "cabecera_alto": { "type": "integer", "minimum": 120, "maximum": 600, "description": "Alto de la cabecera con imagen, en px" },
+            "cabecera_centrada": { "type": "boolean", "description": "Título del blog centrado" },
+            "oscuro": { "type": "boolean", "description": "Modo oscuro automático: si el lector tiene el sistema en oscuro, se usan los colores oscuros del tema (no en los temas que ya son oscuros)" },
+            "listado": { "type": "string", "enum": ["completo", "resumen", "titulos"], "description": "Portada: entradas completas, tarjetas con imagen y resumen, o solo títulos" },
             "sobre": { "type": "string", "maxLength": 5000, "description": "Texto «sobre el blog» en markdown" },
             "css": { "type": "string", "maxLength": 20000, "description": "CSS propio (se sanea)" },
             "por_pagina": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Entradas en la portada" }
         }), &[], false));
+        v.push(h("historial_aspecto", "Historial del aspecto", "Versiones guardadas del aspecto, de la más nueva a la más vieja: cada cambio (panel, plantillas o agente) guarda una. Con volver_a_version se deja el blog como en cualquiera de ellas.", json!({
+            "limite": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Cuántas (20 si no se dice)" }
+        }), &[], true));
+        v.push(h("volver_a_version", "Volver a una versión del aspecto", "Deja el aspecto del blog (diseño, tema, ajustes y plantillas) como en esa versión del historial y lo regenera. Se guarda como versión nueva: se puede deshacer.", json!({
+            "version": { "type": "integer", "description": "id de la versión (de historial_aspecto)" }
+        }), &["version"], false));
         if a.blog.design == "mt" {
             v.push(h("listar_plantillas", "Listar plantillas", "Plantillas de Movable Type del blog.", json!({}), &[], true));
             v.push(h("leer_plantilla", "Leer una plantilla", "Texto de una plantilla de Movable Type.", json!({ "id": { "type": "integer" } }), &["id"], true));
@@ -317,7 +329,7 @@ fn url_entrada(st: &AppState, a: &Agente, p: &Post) -> Value {
 }
 
 async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Value, Fallo> {
-    let escritura = !matches!(nombre, "ver_blog" | "ver_visitas" | "listar_entradas" | "listar_categorias" | "leer_entrada" | "listar_comentarios" | "ver_aspecto" | "listar_plantillas" | "leer_plantilla" | "listar_imagenes" | "preparar_subida");
+    let escritura = !matches!(nombre, "ver_blog" | "ver_visitas" | "listar_entradas" | "listar_categorias" | "leer_entrada" | "listar_comentarios" | "ver_aspecto" | "historial_aspecto" | "listar_plantillas" | "leer_plantilla" | "listar_imagenes" | "preparar_subida");
     if escritura && !st.limiter.allow(&format!("mcp-w-{}", a.token_id), std::net::Ipv4Addr::UNSPECIFIED.into(), 60, Duration::from_secs(600)) {
         return fallo("Demasiados cambios seguidos: espera unos minutos.");
     }
@@ -560,8 +572,16 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             Ok(json!({
                 "tema": blog.theme, "ajustes": set,
                 "nota": if blog.design == "mt" { "Este blog usa sus plantillas de Movable Type: los ajustes de tema solo cuentan si vuelve al diseño de zonalibre. Usa las herramientas de plantillas." } else { "" },
-                "temas": themes::THEMES.iter().map(|t| json!({ "id": t.id, "nombre": t.name, "descripcion": t.description, "fondo": t.fondo, "texto": t.texto, "titulo": t.titulo, "acento": t.acento, "fuente": t.fuente })).collect::<Vec<_>>(),
+                "temas": themes::THEMES.iter().map(|t| json!({
+                    "id": t.id, "nombre": t.name, "descripcion": t.description, "fondo": t.fondo, "texto": t.texto, "titulo": t.titulo, "acento": t.acento,
+                    "fuente": t.fuente, "fuente_titulos": t.fuente_titulos, "modo_oscuro": t.oscuro.is_some(),
+                    "sugerencias": { "lateral": t.sugiere.lateral, "listado": t.sugiere.listado, "cabecera_centrada": t.sugiere.centrada, "ancho": t.sugiere.ancho, "tamano": t.sugiere.tamano, "oscuro": t.sugiere.oscuro },
+                })).collect::<Vec<_>>(),
+                "consejo": "Al cambiar de tema conviene pasar también sus «sugerencias» (lateral, listado, cabecera_centrada, ancho, tamano, oscuro): así se ve como está pensado.",
                 "fuentes": themes::FONTS.iter().map(|f| json!({ "id": f.0, "nombre": f.1 })).collect::<Vec<_>>(),
+                "paletas": themes::PALETAS.iter().map(|p| json!({ "nombre": p.0, "fondo": p.1, "texto": p.2, "titulo": p.3, "acento": p.4 })).collect::<Vec<_>>(),
+                "listados": themes::LISTADOS.iter().map(|l| json!({ "id": l.0, "nombre": l.1, "descripcion": l.2 })).collect::<Vec<_>>(),
+                "columna_lateral": set.lateral_pos(),
             }))
         }
         "cambiar_aspecto" => {
@@ -592,9 +612,41 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             if let Some(v) = n(x, "tamano") { set.tamano = v.clamp(14, 22) as u32; }
             if let Some(v) = n(x, "ancho") { set.ancho = v.clamp(600, 1400) as u32; }
             if let Some(v) = n(x, "por_pagina") { set.posts_per_page = v.clamp(1, 50) as u32; }
-            if let Some(v) = b(x, "lateral") { set.sidebar = v; }
+            match x.get("lateral") {
+                Some(Value::Bool(v)) => set.lateral = if *v { "derecha" } else { "ninguna" }.into(),
+                Some(Value::String(v)) if themes::LATERALES.iter().any(|l| l.0 == v) => set.lateral = v.clone(),
+                Some(v) if !v.is_null() => return fallo("lateral: \"derecha\", \"izquierda\" o \"ninguna\"."),
+                _ => {}
+            }
+            if let Some(f) = s(x, "fuente_titulos") {
+                if !f.is_empty() && !themes::FONTS.iter().any(|x| x.0 == f) {
+                    return fallo(format!("No existe la fuente «{f}». Mira las disponibles con ver_aspecto."));
+                }
+                set.fuente_titulos = f.to_string();
+            }
+            if let Some(i) = s(x, "cabecera_imagen") {
+                let i = i.trim();
+                // también vale la dirección completa de la imagen
+                let base = format!("{}/", st.cfg.blog_url(&blog.name));
+                let i = i.strip_prefix(&base).unwrap_or(i).trim_start_matches('/');
+                if !super::panel::imagen_del_blog(st, blog.id, i).await.map_err(|_| Fallo("No se pudo comprobar la imagen.".into()))? {
+                    return fallo(format!("«{i}» no es una imagen de este blog. Mira las que hay con listar_imagenes o súbela antes."));
+                }
+                set.cabecera_imagen = i.to_string();
+            }
+            if let Some(v) = n(x, "cabecera_alto") { set.cabecera_alto = v.clamp(120, 600) as u32; }
+            if let Some(v) = b(x, "cabecera_centrada") { set.cabecera_centrada = v; }
+            if let Some(v) = b(x, "oscuro") { set.oscuro = v; }
+            if let Some(v) = s(x, "listado") {
+                if !themes::LISTADOS.iter().any(|l| l.0 == v) {
+                    return fallo("listado: \"completo\", \"resumen\" o \"titulos\".");
+                }
+                set.listado = v.to_string();
+            }
+            set.normalizar();
             if let Some(v) = s(x, "sobre") { set.about = v.chars().take(5000).collect(); }
             if let Some(v) = s(x, "css") { set.custom_css = v.chars().take(20_000).collect(); }
+            versiones::antes(&st.db, blog.id).await;
             sqlx::query("UPDATE blogs SET theme = ?, settings = ? WHERE id = ?")
                 .bind(&tema_id)
                 .bind(serde_json::to_string(&set)?)
@@ -602,8 +654,30 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 .execute(&st.db)
                 .await?;
             rebuild(st, blog.id).await.map_err(|_| Fallo("No se pudo regenerar el blog.".into()))?;
+            let version = versiones::despues(&st.db, blog.id, Some(a.user.id), &format!("agente «{}»", a.nombre), None).await;
             crate::actividad::registrar(&st.db, "aspecto_cambiado", Some(a.user.id), Some(blog.id), &format!("{tema_id}{}", a.via())).await;
-            Ok(json!({ "resultado": "guardado", "tema": tema_id, "ajustes": set, "url": st.cfg.blog_url(&blog.name) }))
+            Ok(json!({ "resultado": "guardado", "tema": tema_id, "ajustes": set, "version": version, "url": st.cfg.blog_url(&blog.name) }))
+        }
+        "historial_aspecto" => {
+            versiones::antes(&st.db, blog.id).await;
+            let limite = n(x, "limite").unwrap_or(20).clamp(1, versiones::MAXIMO + 1);
+            let vs = versiones::lista(&st.db, blog.id, limite).await?;
+            let quien = |v: &versiones::Version| [v.autor.clone().unwrap_or_default(), v.via.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+            Ok(json!({ "versiones": vs.iter().enumerate().map(|(i, v)| json!({
+                "version": v.id, "fecha": format!("{} (hora de España)", versiones::fecha(&v.created_at)), "cambios": v.resumen,
+                "diseno": if v.design == "mt" { "plantilla propia" } else { "tema de zonalibre" }, "tema": v.theme,
+                "quien": quien(v),
+                "actual": i == 0,
+            })).collect::<Vec<_>>() }))
+        }
+        "volver_a_version" => {
+            let id = n(x, "version").unwrap_or(0);
+            let Some(fecha) = versiones::volver(&st.db, blog.id, id).await? else { return fallo(format!("No existe la versión {id} en este blog. Míralas con historial_aspecto.")) };
+            rebuild(st, blog.id).await.map_err(|_| Fallo("No se pudo regenerar el blog.".into()))?;
+            let resumen = format!("Vuelta a la versión {id} ({})", versiones::fecha(&fecha));
+            let nueva = versiones::despues(&st.db, blog.id, Some(a.user.id), &format!("agente «{}»", a.nombre), Some(resumen.clone())).await;
+            crate::actividad::registrar(&st.db, "aspecto_vuelta", Some(a.user.id), Some(blog.id), &format!("{resumen}{}", a.via())).await;
+            Ok(json!({ "resultado": if nueva.is_some() { "vuelta" } else { "ya tenía ese aspecto" }, "version": nueva, "url": st.cfg.blog_url(&blog.name) }))
         }
         "listar_plantillas" => {
             let filas: Vec<(i64, String, String, Option<String>, i64)> =
@@ -630,6 +704,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             if existe.is_none() {
                 return fallo(format!("No existe la plantilla {id} en este blog."));
             }
+            versiones::antes(&st.db, blog.id).await;
             if restaurar {
                 sqlx::query("UPDATE mt_templates SET text = original, updated_at = ? WHERE id = ?").bind(db::now()).bind(id).execute(&st.db).await?;
             } else {
@@ -640,9 +715,10 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 sqlx::query("UPDATE mt_templates SET text = ?, updated_at = ? WHERE id = ?").bind(texto.replace("\r\n", "\n")).bind(db::now()).bind(id).execute(&st.db).await?;
             }
             rebuild(st, blog.id).await.map_err(|_| Fallo("No se pudo regenerar el blog.".into()))?;
+            let version = versiones::despues(&st.db, blog.id, Some(a.user.id), &format!("agente «{}»", a.nombre), None).await;
             let kind = if restaurar { "plantilla-restaurada" } else { "plantilla-guardada" };
             crate::actividad::registrar(&st.db, kind, Some(a.user.id), Some(blog.id), &format!("#{id}{}", a.via())).await;
-            Ok(json!({ "id": id, "resultado": if restaurar { "restaurada" } else { "guardada" }, "url": st.cfg.blog_url(&blog.name) }))
+            Ok(json!({ "id": id, "resultado": if restaurar { "restaurada" } else { "guardada" }, "version": version, "url": st.cfg.blog_url(&blog.name) }))
         }
         _ => fallo(format!("Herramienta desconocida: {nombre}")),
     }

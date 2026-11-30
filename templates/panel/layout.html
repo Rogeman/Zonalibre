@@ -45,7 +45,7 @@
   "categoria-renombrada": "Categoría renombrada y blog regenerado.",
   "categoria-borrada": "Categoría borrada y blog regenerado."
 } %}
-<main class="contenido">
+<main class="contenido {% block clase %}{% endblock %}">
   {% if ok and mensajes[ok] %}<p class="flash">{{ mensajes[ok] }}</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   {% block main %}{% endblock %}

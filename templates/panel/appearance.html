@@ -1,5 +1,6 @@
 {% extends "layout.html" %}
 {% block title %}Aspecto · {{ blog.title }}{% endblock %}
+{% block clase %}ancha{% endblock %}
 {% block main %}
 <div class="cabecera-blog">
   <h1>{{ blog.title }}</h1>
@@ -13,8 +14,10 @@
   <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
   <a class="activo" href="/b/{{ blog.name }}/aspecto">Aspecto</a>
   {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
+  <a href="/b/{{ blog.name }}/historial">Historial</a>
   <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
 </nav>
+<p class="carta historial-aviso">🕘 <b>Prueba sin miedo:</b> cada cambio guarda una versión. En el <a href="/b/{{ blog.name }}/historial">historial</a> puedes ver cualquier aspecto anterior y volver a él.</p>
 {% if tiene_plantillas %}
 <form class="carta" method="post" action="/b/{{ blog.name }}/diseno">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -24,60 +27,142 @@
   <div class="acciones"><button>Cambiar diseño y regenerar</button></div>
 </form>
 {% endif %}
-{% if blog.design == "mt" %}<p class="ayuda">El blog usa su plantilla propia: lo de abajo solo se aplica si cambias a un tema de zonalibre.</p>{% endif %}
-<form method="post" action="/b/{{ blog.name }}/aspecto">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="carta">
-    <h2 style="margin-top:0">Tema</h2>
-    <div class="rejilla">
-      {% for t in themes %}
+{% if blog.design == "mt" %}<p class="carta aviso-mt">Este blog usa su <b>plantilla propia</b>. Aquí puedes probar cómo se vería con un tema moderno de zonalibre: la vista previa lo enseña tal cual. Para usarlo de verdad, elige «Tema de zonalibre» en el recuadro de arriba (y si no te convence, vuelves con el historial).</p>{% endif %}
+{% set t = themes|selectattr("id", "equalto", blog.theme)|first %}
+<form id="aspecto" method="post" action="/b/{{ blog.name }}/aspecto" data-vista="/b/{{ blog.name }}/aspecto/vista" data-blog="{{ blog.name }}" data-blog-url="{{ blog_url }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="pagina" id="pagina" value="portada">
+<div class="editor">
+<div class="controles">
+
+  <details class="carta" open>
+    <summary>Tema</summary>
+    <div class="temas">
+      {% for th in themes %}
       <label class="tema">
-        <input type="radio" name="tema" value="{{ t.id }}" {% if blog.theme == t.id %}checked{% endif %}> <b>{{ t.name }}</b>
-        <div class="muestra" style="background:{{ t.fondo }};color:{{ t.texto }}"><b style="color:{{ t.titulo }}">Título</b><br><span style="color:{{ t.acento }}">un enlace</span></div>
-        <span class="ayuda">{{ t.description }}</span>
+        <input type="radio" name="tema" value="{{ th.id }}" {% if blog.theme == th.id %}checked{% endif %}
+          data-fondo="{{ th.fondo }}" data-texto="{{ th.texto }}" data-titulo="{{ th.titulo }}" data-acento="{{ th.acento }}" data-fuente="{{ th.fuente }}"
+          data-lateral="{{ th.s_lateral }}" data-listado="{{ th.s_listado }}" data-centrada="{{ "true" if th.s_centrada else "false" }}" data-ancho="{{ th.s_ancho }}" data-tamano="{{ th.s_tamano }}"
+          data-oscuro="{{ "true" if th.s_oscuro else "false" }}" data-tiene-oscuro="{{ "true" if th.tiene_oscuro else "false" }}">
+        <div class="muestra" style="background:{{ th.fondo }};color:{{ th.texto }};font-family:{{ th.pila }}">
+          <b style="color:{{ th.titulo }};font-family:{{ th.pila_titulos }}">Título</b><br><span style="color:{{ th.acento }}">un enlace</span>
+          {% if th.tiene_oscuro %}<i class="muestra-oscura" style="background:{{ th.oscuro_fondo }};color:{{ th.oscuro_texto }}" title="Con modo oscuro">◐</i>{% endif %}
+        </div>
+        <b>{{ th.name }}</b>
+        <span class="ayuda">{{ th.description }}</span>
       </label>
       {% endfor %}
     </div>
-  </div>
+  </details>
 
-  {% set t = themes|selectattr("id", "equalto", blog.theme)|first %}
-  <div class="carta">
-    <h2 style="margin-top:0">Colores y letra</h2>
-    <p class="ayuda">Por defecto se usan los del tema. Si cambias de tema, pulsa «Volver a los del tema» para cargar los suyos.</p>
+  <details class="carta" open>
+    <summary>Colores</summary>
+    <p class="ayuda">Elige una paleta o cada color a tu gusto.</p>
+    <div class="paletas">
+      {% for p in paletas %}
+      <button type="button" class="paleta" title="{{ p.nombre }}" data-fondo="{{ p.fondo }}" data-texto="{{ p.texto }}" data-titulo="{{ p.titulo }}" data-acento="{{ p.acento }}">
+        <span style="background:{{ p.fondo }}"></span><span style="background:{{ p.texto }}"></span><span style="background:{{ p.acento }}"></span>
+        <small>{{ p.nombre }}</small>
+      </button>
+      {% endfor %}
+    </div>
     <div class="colores">
       <label>Fondo <input type="color" name="fondo" value="{{ settings.fondo or t.fondo }}"></label>
       <label>Texto <input type="color" name="texto" value="{{ settings.texto or t.texto }}"></label>
       <label>Títulos <input type="color" name="titulo" value="{{ settings.titulo or t.titulo }}"></label>
-      <label>Enlaces y acentos <input type="color" name="acento" value="{{ settings.acento or t.acento }}"></label>
+      <label>Enlaces <input type="color" name="acento" value="{{ settings.acento or t.acento }}"></label>
     </div>
-    <div class="colores">
-      <label>Tipografía
-        <select name="fuente">{% set fa = settings.fuente or t.fuente %}
-          {% for f in fonts %}<option value="{{ f.id }}" {% if f.id == fa %}selected{% endif %}>{{ f.name }}</option>{% endfor %}
-        </select>
-      </label>
-      <label>Tamaño de letra (px) <input type="number" name="tamano" min="14" max="22" value="{{ settings.tamano or 17 }}"></label>
-      <label>Ancho de la página (px) <input type="number" name="ancho" min="600" max="1400" step="10" value="{{ settings.ancho or 1000 }}"></label>
-      <label>Entradas por página <input type="number" name="por_pagina" min="1" max="50" value="{{ settings.posts_per_page or 10 }}"></label>
-    </div>
-  </div>
+    <p><button type="button" class="enlace" id="colores-tema">Volver a los colores del tema</button></p>
+    <label class="check"><input type="checkbox" name="oscuro" id="oscuro" {% if settings.oscuro %}checked{% endif %}> Modo oscuro automático</label>
+    <p class="ayuda" id="ayuda-oscuro">Si el lector tiene el móvil o el ordenador en modo oscuro, el blog se ve con los colores oscuros del tema. Pruébalo con el botón «Oscuro» de la vista previa.</p>
+  </details>
 
-  <div class="carta">
-    <h2 style="margin-top:0">Columna lateral</h2>
-    <label class="check"><input type="checkbox" name="lateral" {% if settings.sidebar %}checked{% endif %}> Mostrar columna lateral (sobre el blog, últimas entradas, archivo)</label>
-    <label for="sobre">Sobre este blog <span class="ayuda">(Markdown)</span></label>
+  <details class="carta" open>
+    <summary>Letra</summary>
+    {% set fa = settings.fuente or t.fuente %}
+    <label>Texto
+      <select name="fuente">{% for f in fonts %}<option value="{{ f.id }}" style="font-family:{{ f.stack }}" {% if f.id == fa %}selected{% endif %}>{{ f.name }}</option>{% endfor %}</select>
+    </label>
+    <label>Títulos
+      <select name="fuente_titulos"><option value="">La que propone el tema</option>{% for f in fonts %}<option value="{{ f.id }}" style="font-family:{{ f.stack }}" {% if f.id == settings.fuente_titulos %}selected{% endif %}>{{ f.name }}</option>{% endfor %}</select>
+    </label>
+    <label>Tamaño de la letra <output for="tamano">{{ settings.tamano or 17 }} px</output>
+      <input type="range" id="tamano" name="tamano" min="14" max="22" value="{{ settings.tamano or 17 }}" data-unidad=" px">
+    </label>
+  </details>
+
+  <details class="carta" open>
+    <summary>Disposición</summary>
+    <label>Ancho de la página <output for="ancho">{{ settings.ancho or 1000 }} px</output>
+      <input type="range" id="ancho" name="ancho" min="600" max="1400" step="20" value="{{ settings.ancho or 1000 }}" data-unidad=" px">
+    </label>
+    <label>Columna lateral</label>
+    <div class="opciones">
+      {% for l in laterales %}
+      <label class="opcion"><input type="radio" name="lateral" value="{{ l.id }}" {% if l.id == lateral %}checked{% endif %}>
+        <span class="mini mini-{{ l.id }}"><i></i><b></b></span>{{ l.nombre }}</label>
+      {% endfor %}
+    </div>
+    <label>Portada</label>
+    <div class="opciones">
+      {% for l in listados %}
+      <label class="opcion" title="{{ l.ayuda }}"><input type="radio" name="listado" value="{{ l.id }}" {% if l.id == listado %}checked{% endif %}>
+        <span class="mini mini-{{ l.id }}"><i></i><i></i><i></i><i></i></span>{{ l.nombre }}</label>
+      {% endfor %}
+    </div>
+    <label>Entradas por página <input type="number" name="por_pagina" min="1" max="50" value="{{ settings.posts_per_page or 10 }}"></label>
+  </details>
+
+  <details class="carta" open>
+    <summary>Cabecera</summary>
+    <label class="check"><input type="checkbox" name="cabecera_centrada" {% if settings.cabecera_centrada %}checked{% endif %}> Título centrado</label>
+    <label>Imagen de fondo</label>
+    <div class="imagenes-cabecera" id="imagenes-cabecera">
+      <label class="imagen-op sin"><input type="radio" name="cabecera_imagen" value="" {% if not settings.cabecera_imagen %}checked{% endif %}><span>Sin imagen</span></label>
+      {% for i in imagenes %}
+      <label class="imagen-op"><input type="radio" name="cabecera_imagen" value="{{ i.path }}" {% if i.path == settings.cabecera_imagen %}checked{% endif %}><img src="{{ i.url }}" alt="" loading="lazy"></label>
+      {% endfor %}
+    </div>
+    <label class="subir">Subir una imagen nueva <input type="file" id="subir-cabecera" accept="image/*"></label>
+    <span class="ayuda" id="estado-subida">Mejor apaisada y de al menos 1600 px de ancho.</span>
+    <label>Alto de la cabecera con imagen <output for="cabecera_alto">{{ settings.cabecera_alto or 260 }} px</output>
+      <input type="range" id="cabecera_alto" name="cabecera_alto" min="120" max="600" step="10" value="{{ settings.cabecera_alto or 260 }}" data-unidad=" px">
+    </label>
+  </details>
+
+  <details class="carta">
+    <summary>Sobre este blog</summary>
+    <p class="ayuda">Sale en la columna lateral. Se escribe en Markdown: *cursiva*, **negrita**, [enlace](https://…).</p>
     <textarea id="sobre" name="sobre" maxlength="5000">{{ settings.about }}</textarea>
-  </div>
+  </details>
 
-  <div class="carta">
-    <h2 style="margin-top:0">CSS propio</h2>
-    <p class="ayuda">Para retocar lo que quieras. Se añade después del tema. No se permiten <code>@import</code> ni <code>javascript:</code>.</p>
+  <details class="carta">
+    <summary>Avanzado: CSS propio</summary>
+    <p class="ayuda">Para retocar lo que quieras con código. Se añade después del tema. No se permiten <code>@import</code> ni <code>javascript:</code>.</p>
     <textarea name="css" class="codigo" rows="10" maxlength="20000" placeholder=".titulo-blog { letter-spacing: 2px; }">{{ settings.custom_css }}</textarea>
-  </div>
+  </details>
+</div>
 
-  <div class="acciones">
-    <button>Guardar y regenerar el blog</button>
-    <button class="secundario" name="restaurar" value="1">Volver a los colores del tema</button>
+<div class="vista">
+  <div class="pantallas">
+    <input type="radio" name="pantalla" id="p-escritorio" checked><label for="p-escritorio">Ordenador</label>
+    <input type="radio" name="pantalla" id="p-movil"><label for="p-movil">Móvil</label>
+    <span class="separador"></span>
+    <button type="button" class="pagina activa" data-pagina="portada">Portada</button>
+    <button type="button" class="pagina" data-pagina="entrada">Una entrada</button>
+    <span class="separador"></span>
+    <label class="check ver-oscuro"><input type="checkbox" name="ver_oscuro" id="ver-oscuro"> Oscuro</label>
+    <span class="ayuda" id="estado-vista" aria-live="polite"></span>
+    <div class="marco"><iframe title="Vista previa" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" class="visible"></iframe><iframe title="Vista previa" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" aria-hidden="true"></iframe></div>
   </div>
+  <div class="acciones publicar">
+    <button>Publicar el aspecto</button>
+    <a class="boton secundario" href="/b/{{ blog.name }}/aspecto">Descartar cambios</a>
+    <span class="ayuda">La vista previa no cambia el blog hasta que publicas.</span>
+  </div>
+</div>
+</div>
 </form>
+<link rel="stylesheet" href="/static/fuentes.css">
+<script src="/static/aspecto.js?v={{ asset_v }}"></script>
 {% endblock %}

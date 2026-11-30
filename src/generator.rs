@@ -131,6 +131,8 @@ struct PostView {
     /// continuación («Seguir leyendo»): solo en la página de la entrada
     more_html: Option<String>,
     excerpt: String,
+    /// primera imagen de la entrada (para la portada en tarjetas)
+    imagen: String,
     comments_enabled: bool,
     comment_count: i64,
     categorias: Vec<CatLink>,
@@ -157,6 +159,13 @@ struct CommentView {
     html: String,
 }
 
+/// src de la primera imagen de un HTML ya saneado (vacío si no hay)
+fn primera_imagen(html: &str) -> String {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r#"(?i)<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']"#).unwrap());
+    re.captures(html).map(|c| c[1].replace("&amp;", "&")).filter(|u| !u.starts_with("data:")).unwrap_or_default()
+}
+
 fn excerpt(html: &str) -> String {
     let text = ammonia::Builder::empty().clean(html).to_string();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -169,12 +178,8 @@ fn excerpt(html: &str) -> String {
     out
 }
 
-/// Regenera un blog completo.
-pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
-    let candado = candado(blog_id);
-    let _guard = candado.lock().await;
-    let blog = db::blog_by_id(db, blog_id).await?.context("blog no existe")?;
-    let started = std::time::Instant::now();
+/// Entradas publicadas, sus vistas para las plantillas y las categorías del blog
+async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>, Vec<crate::categorias::Categoria>)> {
     let posts = db::published_posts(db, blog.id).await?;
 
     let authors: HashMap<i64, String> =
@@ -197,7 +202,6 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let cats = crate::categorias::del_blog(db, blog.id).await?;
     let cats_de = crate::categorias::por_entrada(db, blog.id).await?;
     let enlace = |id: i64| cats.iter().find(|c| c.id == id).map(|c| CatLink { name: c.name.clone(), url: categoria_path(&c.slug), n: c.n });
-    let settings = Settings::parse(&blog.settings);
     let views: Vec<PostView> = posts
         .iter()
         .map(|p| {
@@ -212,12 +216,116 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
                 html: p.body_html.clone(),
                 more_html: p.body_more_html.clone().filter(|m| !m.trim().is_empty()),
                 excerpt: excerpt(&p.body_html),
+                imagen: primera_imagen(&p.body_html),
                 comments_enabled: db::comentarios_abiertos(&blog, p.comments_enabled, p.published_at),
                 comment_count: *counts.get(&p.id).unwrap_or(&0),
                 categorias: cats_de.get(&p.id).map(|v| v.iter().filter_map(|&c| enlace(c)).collect()).unwrap_or_default(),
             }
         })
         .collect();
+    Ok((posts, views, cats))
+}
+
+/// Lo que comparten todas las páginas de un blog con tema de zonalibre
+fn contexto_base(cfg: &Config, blog: &Blog, settings: &Settings, views: &[PostView], cats: &[crate::categorias::Categoria], css_version: &str) -> minijinja::Value {
+    let about_html = if settings.about.trim().is_empty() {
+        String::new()
+    } else {
+        render::post_html("markdown", &settings.about)
+    };
+    let recent: Vec<&PostView> = views.iter().take(8).collect();
+    let home_url = format!("{}://www.{}", cfg.scheme, cfg.base_domain);
+    context! {
+        blog => Serde(blog),
+        settings => Serde(settings),
+        css_version => css_version,
+        about_html => about_html,
+        recent => Serde(recent),
+        home_url => home_url,
+        lateral => settings.lateral_pos(),
+        categorias => Serde(cats.iter().filter(|c| c.n > 0).map(|c| CatLink { name: c.name.clone(), url: categoria_path(&c.slug), n: c.n }).collect::<Vec<_>>()),
+    }
+}
+
+/// Vista previa de un aspecto sin publicarlo: los ficheros de la portada del blog con el diseño, tema,
+/// ajustes y plantillas de `blog` y `plantillas` (que no tienen por qué ser los guardados).
+/// - Temas de zonalibre: solo "/" con el CSS dentro y `<base>` al blog real (imágenes, enlaces).
+/// - Plantillas de Movable Type: las plantillas índice (portada, hoja de estilo...), con las
+///   direcciones del blog cambiadas por `url_vista`, para que la portada use la hoja de estilo de la vista.
+/// `pagina`: "entrada" para ver la última entrada en vez de la portada (solo temas de zonalibre).
+/// `oscuro`: enseñar los colores del modo oscuro (si el blog lo tiene activado).
+pub async fn vista_previa(cfg: &Config, db: &db::Db, blog: &Blog, plantillas: Option<Vec<crate::mt::Tpl>>, url_vista: &str, pagina: &str, oscuro: bool) -> Result<Vec<(String, String)>> {
+    let real = cfg.blog_url(&blog.name);
+    if blog.design == "mt" {
+        let files = {
+            let data = crate::mt::load_con(cfg, db, blog, plantillas, Some(url_vista.to_string())).await?;
+            crate::mt::render_indices(&data)
+        };
+        let rutas: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
+        let sin_esquema = real.split_once("://").map(|x| x.1).unwrap_or(&real).to_string();
+        return Ok(files
+            .into_iter()
+            .map(|(p, mut c)| {
+                // plantillas que escriben a mano la dirección del blog en vez de <$MTBlogURL$>
+                for r in &rutas {
+                    for pre in [format!("https://{sin_esquema}"), format!("http://{sin_esquema}")] {
+                        c = c.replace(&format!("{pre}{r}"), &format!("{url_vista}{r}"));
+                    }
+                }
+                if p.ends_with(".html") || p.ends_with(".htm") || p.ends_with('/') {
+                    c = con_base(&c, "<base target=\"_blank\">");
+                }
+                (p, c)
+            })
+            .collect());
+    }
+    let (posts, views, cats) = preparar(db, blog).await?;
+    let settings = Settings::parse(&blog.settings);
+    // las fuentes, del panel (las del blog no se pueden pedir desde otra dirección)
+    let css = themes::blog_css_con(&blog.theme, &settings, &format!("{}/static/fuentes/", cfg.panel_url), Some(oscuro));
+    let ctx = contexto_base(cfg, blog, &settings, &views, &cats, "vista");
+    let per_page = settings.per_page();
+    let html = match (pagina, posts.first(), views.first()) {
+        ("entrada", Some(p), Some(v)) => {
+            let comments: Vec<CommentView> = db::approved_comments(db, p.id)
+                .await?
+                .into_iter()
+                .map(|c| CommentView { id: c.id, name: c.author_name, url: String::new(), date: fecha_larga(&c.created_at), html: render::comment_html(&c.body) })
+                .collect();
+            env().get_template("post.html")?.render(context! {
+                ..ctx,
+                ..context! { post => Serde(v), comments => Serde(comments), moderated => blog.moderate_comments, comment_action => format!("{}/comentar/{}", cfg.panel_url, p.id) }
+            })?
+        }
+        _ => {
+            let primeras: Vec<&PostView> = views.iter().take(per_page).collect();
+            env().get_template("index.html")?.render(context! {
+                ..ctx,
+                ..context! { posts => Serde(primeras), prev_url => None::<String>, next_url => (views.len() > per_page).then(|| "/pagina/2/".to_string()) }
+            })?
+        }
+    };
+    let html = html.replace("<link rel=\"stylesheet\" href=\"/estilo.css?v=vista\">", &format!("<style>{}</style>", css.replace("</", "<\\/")));
+    Ok(vec![("/".into(), con_base(&html, &format!("<base href=\"{}/\" target=\"_blank\">", real.trim_end_matches('/'))))])
+}
+
+/// Mete `tag` justo después de <head> (o al principio si no hay)
+fn con_base(html: &str, tag: &str) -> String {
+    let bajo = html.to_ascii_lowercase();
+    match bajo.find("<head").and_then(|i| bajo[i..].find('>').map(|j| i + j + 1)) {
+        Some(p) => format!("{}{tag}{}", &html[..p], &html[p..]),
+        None => format!("{tag}{html}"),
+    }
+}
+
+/// Regenera un blog completo.
+pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
+    let candado = candado(blog_id);
+    let _guard = candado.lock().await;
+    let blog = db::blog_by_id(db, blog_id).await?.context("blog no existe")?;
+    let started = std::time::Instant::now();
+    let (posts, views, cats) = preparar(db, &blog).await?;
+    let settings = Settings::parse(&blog.settings);
 
     let root = cfg.sites_dir.join(&blog.name);
     let tmp = cfg.sites_dir.join(format!(".tmp-{}", blog.name));
@@ -246,23 +354,17 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let css = themes::blog_css(&blog.theme, &settings);
     let css_version = &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(css.as_bytes()))[..10];
     write(&tmp, "/estilo.css", &css)?;
+    // las tipografías propias que usa (van con el blog: los lectores no se conectan a nadie más)
+    for id in themes::fuentes_usadas(&blog.theme, &settings) {
+        for f in themes::FICHEROS.iter().filter(|f| f.0 == id) {
+            if let Some(b) = themes::fuente_bytes(f.2) {
+                std::fs::create_dir_all(tmp.join("fuentes"))?;
+                std::fs::write(tmp.join("fuentes").join(f.2), b)?;
+            }
+        }
+    }
 
-    let about_html = if settings.about.trim().is_empty() {
-        String::new()
-    } else {
-        render::post_html("markdown", &settings.about)
-    };
-    let recent: Vec<&PostView> = views.iter().take(8).collect();
-    let home_url = format!("{}://www.{}", cfg.scheme, cfg.base_domain);
-    let base_ctx = context! {
-        blog => Serde(&blog),
-        settings => Serde(&settings),
-        css_version => css_version,
-        about_html => about_html,
-        recent => Serde(recent),
-        home_url => home_url,
-        categorias => Serde(cats.iter().filter(|c| c.n > 0).map(|c| CatLink { name: c.name.clone(), url: categoria_path(&c.slug), n: c.n }).collect::<Vec<_>>()),
-    };
+    let base_ctx = contexto_base(cfg, &blog, &settings, &views, &cats, css_version);
 
     // Portada y paginación
     let per_page = settings.per_page();
@@ -477,6 +579,13 @@ mod tests {
         assert!(safe_file(r, "/../etc/passwd").is_err());
         assert!(safe_file(r, "/a/../../b").is_err());
     }
+    #[test]
+    fn primera_imagen_de_la_entrada() {
+        assert_eq!(primera_imagen(r#"<p>hola</p><img alt="x" src="/imagenes/2026/11/a.jpg"><img src="b.png">"#), "/imagenes/2026/11/a.jpg");
+        assert_eq!(primera_imagen("<p>sin</p>"), "");
+        assert_eq!(primera_imagen(r#"<img src="data:image/png;base64,xx">"#), "");
+    }
+
     #[test]
     fn fechas() {
         let d = chrono::NaiveDate::from_ymd_opt(2009, 4, 7).unwrap().and_hms_opt(10, 0, 0).unwrap();

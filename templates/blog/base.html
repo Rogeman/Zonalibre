@@ -10,17 +10,17 @@
 <link rel="alternate" type="application/atom+xml" title="{{ blog.title }}" href="/feed.xml">
 </head>
 <body class="tema-{{ blog.theme }}">
-<header class="cabecera">
+<header class="cabecera{% if settings.cabecera_imagen %} con-imagen{% endif %}{% if settings.cabecera_centrada %} centrada{% endif %}">
   <div class="ancho">
     <a class="titulo-blog" href="/">{{ blog.title }}</a>
     {% if blog.description %}<p class="lema">{{ blog.description }}</p>{% endif %}
   </div>
 </header>
-<div class="ancho contenedor{% if settings.sidebar %} con-lateral{% endif %}">
+<div class="ancho contenedor{% if lateral != "ninguna" %} con-lateral lateral-{{ lateral }}{% endif %}">
   <main class="principal">
   {% block main %}{% endblock %}
   </main>
-  {% if settings.sidebar %}
+  {% if lateral != "ninguna" %}
   <aside class="lateral">
     {% if about_html %}<section class="caja"><h3>Sobre este blog</h3>{{ about_html|safe }}</section>{% endif %}
     <section class="caja">

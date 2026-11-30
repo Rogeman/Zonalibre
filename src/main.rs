@@ -14,6 +14,7 @@ mod mt;
 mod portada;
 mod render;
 mod themes;
+mod versiones;
 mod visitas;
 mod web;
 

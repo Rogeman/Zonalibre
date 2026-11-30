@@ -134,12 +134,21 @@ pub struct Data {
 pub const NEW_ID_OFFSET: i64 = 10_000_000;
 
 pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
+    load_con(cfg, db, blog, None, None).await
+}
+
+/// Como [`load`], pero con otras plantillas (las de una versión del historial, o sin guardar) y
+/// otra dirección del blog (la de la vista previa), si se dan.
+pub async fn load_con(cfg: &Config, db: &Db, blog: &Blog, plantillas: Option<Vec<Tpl>>, blog_url: Option<String>) -> Result<Data> {
     let mt_json: Option<String> = sqlx::query_scalar("SELECT mt_config FROM blogs WHERE id = ?").bind(blog.id).fetch_one(db).await?;
     let mt = MtConfig::parse(mt_json.as_deref());
-    let templates = sqlx::query_as::<_, Tpl>("SELECT kind, name, out_file, text FROM mt_templates WHERE blog_id = ? ORDER BY id")
-        .bind(blog.id)
-        .fetch_all(db)
-        .await?;
+    let templates = match plantillas {
+        Some(t) => t,
+        None => sqlx::query_as::<_, Tpl>("SELECT kind, name, out_file, text FROM mt_templates WHERE blog_id = ? ORDER BY id")
+            .bind(blog.id)
+            .fetch_all(db)
+            .await?,
+    };
     let posts = db::published_posts(db, blog.id).await?;
     // (antes de crear nada con Rc: el futuro tiene que ser Send)
     let del_blog = crate::categorias::del_blog(db, blog.id).await?;
@@ -157,7 +166,7 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
         .await?
         .into_iter()
         .collect();
-    let blog_url = cfg.blog_url(&blog.name);
+    let blog_url = blog_url.unwrap_or_else(|| cfg.blog_url(&blog.name));
     let mut entries: Vec<Entry> = posts
         .iter()
         .map(|p| {
@@ -262,6 +271,20 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
 
 /// Todos los ficheros del blog: (ruta relativa, contenido)
 pub fn render_all(d: &Data) -> Vec<(String, String)> {
+    let mut out = indices(d);
+    out.extend(resto(d));
+    enlaces_sin_php(&d.blog_url, &mut out);
+    out
+}
+
+/// Solo las plantillas índice (portada, hoja de estilo, feeds...): para la vista previa
+pub fn render_indices(d: &Data) -> Vec<(String, String)> {
+    let mut out = indices(d);
+    enlaces_sin_php(&d.blog_url, &mut out);
+    out
+}
+
+fn indices(d: &Data) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for t in d.templates.iter().filter(|t| t.kind == "index") {
         let Some(of) = t.outfile.as_deref().map(str::trim).filter(|o| !o.is_empty()) else { continue };
@@ -275,6 +298,11 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
         let page = render_page_vars(d, &parse::parse(&t.text), Page::Index, vars);
         out.push((format!("/{}", of.trim_start_matches('/')), finish(d, of, page)));
     }
+    out
+}
+
+fn resto(d: &Data) -> Vec<(String, String)> {
+    let mut out = Vec::new();
     // Páginas de entrada. Si el blog no tiene plantilla de entrada (comentaba en ventana emergente o
     // nunca la tuvo), se usa la de archivo o la portada mostrando solo esa entrada; sin ninguna, una página mínima.
     d.salida_html.set(true);
@@ -319,7 +347,6 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
             out.push((path.clone(), finish(d, &path, render_page_vars(d, &nodes, Page::Monthly(y, m), &["archive_template", "datebased_archive", "monthly_archive", "archive_listing"]))));
         }
     }
-    enlaces_sin_php(&d.blog_url, &mut out);
     out
 }
 

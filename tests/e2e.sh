@@ -99,6 +99,51 @@ ok "tema nocturno aplicado" 'echo "$css" | grep -q -- "--fondo:#16181d" && curl 
 ok "color propio aplicado" 'echo "$css" | grep -q -- "--acento:#ff0066"'
 ok "CSS propio saneado" 'echo "$css" | grep -q ".x{color:red}" && ! echo "$css" | grep -qi "@import\|<"'
 ok "lateral con 'sobre'" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<em>yo</em>"'
+# 7b. historial del aspecto: cada cambio guarda una versión, con vista previa y vuelta atrás
+h=$(curl -s $R -b $J1 $P/b/prueba/historial)
+ok "historial: aspecto inicial y el cambio" 'echo "$h" | grep -q "Aspecto inicial" && echo "$h" | grep -q "Tema: Clásico → Nocturno"'
+V0=$(echo "$h" | grep -o '/historial/[0-9]*/volver' | tail -1 | grep -o '[0-9]*')
+V1=$(echo "$h" | grep -o '?ver=[0-9]*' | head -1 | grep -o '[0-9]*')
+vp=$(curl -s $R -b $J1 -D $S/vh.txt $P/b/prueba/historial/$V0/vista/)
+ok "vista previa de la versión inicial (tema clásico, CSS dentro)" 'echo "$vp" | grep -q -- "--fondo:#fbf8f1" && echo "$vp" | grep -q "<base href=\"http://prueba.localhost:8080/\""'
+ok "vista previa: sin scripts y solo dentro del panel" 'grep -qi "^content-security-policy:.*sandbox" $S/vh.txt && grep -qi "^x-frame-options: SAMEORIGIN" $S/vh.txt'
+ok "vista previa: lo demás va al blog de verdad" '[ "$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" $P/b/prueba/historial/$V0/vista/archivo/)" = "http://prueba.localhost:8080/archivo/" ]'
+ok "historial: ana (autora) no entra" '[ "$(code -b $J2 $P/b/prueba/historial)" != 200 ] && [ "$(code -b $J2 $P/b/prueba/historial/$V0/vista/)" != 200 ]'
+code -b $J1 -X POST $P/b/prueba/historial/$V0/volver -d csrf=$T >/dev/null
+ok "volver a la versión inicial" 'curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--fondo:#fbf8f1" && curl -s $R -b $J1 $P/b/prueba/historial | grep -q "Vuelta a la versión $V0 ("'
+code -b $J1 -X POST $P/b/prueba/historial/$V1/volver -d csrf=$T >/dev/null
+ok "y deshacerlo volviendo a la de después" 'curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--acento:#ff0066" && curl -s $R http://prueba.localhost:8080/ | grep -q "<em>yo</em>"'
+ok "volver sin CSRF no vale" '[ "$(code -b $J1 -X POST $P/b/prueba/historial/$V0/volver -d csrf=x)" != 303 ] && curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--acento:#ff0066"'
+# 7c. editor visual: vista previa en vivo sin guardar, y los ajustes nuevos de disposición
+vj=$(curl -s $R -b $J1 -X POST $P/b/prueba/aspecto/vista -d csrf=$T -d tema=minimal -d lateral=izquierda -d listado=titulos -d fuente_titulos=georgia -d cabecera_centrada=on)
+VU=$(echo "$vj" | grep -o '/b/prueba/borrador/[a-f0-9]*/vista/')
+vp=$(curl -s $R -b $J1 "$P$VU")
+ok "vista previa del editor sin guardar" '[ -n "$VU" ] && echo "$vp" | grep -q "lateral-izquierda" && echo "$vp" | grep -q "lista-titulos" && echo "$vp" | grep -q "cabecera centrada" && echo "$vp" | grep -q -- "--fuente-titulos:Georgia"'
+ok "la vista previa no cambia el blog" 'curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--fondo:#16181d" && ! curl -s $R http://prueba.localhost:8080/ | grep -q "lista-titulos"'
+ok "vista previa de una entrada" 'u=$(curl -s $R -b $J1 -X POST $P/b/prueba/aspecto/vista -d csrf=$T -d tema=minimal -d pagina=entrada | grep -o "/b/prueba/borrador/[a-f0-9]*/vista/") && curl -s $R -b $J1 "$P$u" | grep -q "<h1 class=\"entrada-titulo\">"'
+ok "vista previa: sin CSRF, de otro o caducada no vale" '[ "$(code -b $J1 -X POST $P/b/prueba/aspecto/vista -d csrf=x -d tema=minimal)" != 200 ] && [ "$(code -b $J2 -X POST $P/b/prueba/aspecto/vista -d csrf=$T2 -d tema=minimal)" != 200 ] && [ "$(code -b $J2 "$P$VU")" != 200 ] && [ "$(code -b $J1 $P/b/prueba/borrador/0000/vista/)" = 404 ]'
+code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=nocturno -d acento=%23ff0066 -d fuente=mono -d tamano=19 -d ancho=900 -d lateral=izquierda -d listado=resumen --data-urlencode "sobre=Soy *yo*" -d cabecera_imagen=imagenes/2020/01/no-existe.jpg >/dev/null
+pg=$(curl -s $R http://prueba.localhost:8080/)
+ok "lateral a la izquierda y portada en tarjetas" 'echo "$pg" | grep -q "con-lateral lateral-izquierda" && echo "$pg" | grep -q "class=\"tarjeta\""'
+ok "la cabecera no acepta imágenes que no son del blog" '! curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--cabecera-img:"'
+ok "el historial nombra los cambios nuevos" 'curl -s $R -b $J1 $P/b/prueba/historial | grep -q "columna lateral; portada"'
+VT=$(curl -s $R -b $J1 $P/b/prueba/historial | grep -o '/historial/[0-9]*/volver' | head -1 | grep -o '[0-9]*')
+code -b $J1 -X POST $P/b/prueba/historial/$VT/volver -d csrf=$T >/dev/null
+ok "y se deshace con el historial" '! curl -s $R http://prueba.localhost:8080/ | grep -q "class=\"tarjeta\"" && curl -s $R http://prueba.localhost:8080/ | grep -q "con-lateral lateral-derecha"'
+# 7d. temas modernos: fuentes propias publicadas con el blog y modo oscuro automático
+code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=revista -d lateral=on -d oscuro=on --data-urlencode "sobre=Soy *yo*" >/dev/null
+css=$(curl -s $R http://prueba.localhost:8080/estilo.css)
+ok "tema Revista con sus fuentes" 'echo "$css" | grep -q "font-family:.Playfair Display.;src:url(\"/fuentes/playfair-display-latin-wght-normal.woff2\")" && echo "$css" | grep -q "Source Serif 4"'
+ok "las fuentes se publican con el blog" '[ "$(curl -s $R -o /dev/null -w "%{http_code} %{size_download}" http://prueba.localhost:8080/fuentes/playfair-display-latin-wght-normal.woff2)" = "200 38404" ] && curl -s $R http://prueba.localhost:8080/fuentes/source-serif-4-latin-wght-normal.woff2 | head -c 4 | grep -q wOF2'
+ok "y solo las que usa" '[ "$(code http://prueba.localhost:8080/fuentes/inter-latin-wght-normal.woff2)" = 404 ]'
+ok "modo oscuro automático" 'echo "$css" | grep -q "@media (prefers-color-scheme:dark){:root{--fondo:#161514"'
+vo=$(curl -s $R -b $J1 -X POST $P/b/prueba/aspecto/vista -d csrf=$T -d tema=revista -d oscuro=on -d ver_oscuro=on | grep -o '/b/prueba/borrador/[a-f0-9]*/vista/')
+ok "vista previa en oscuro y con las fuentes del panel" 'v=$(curl -s $R -b $J1 "$P$vo") && echo "$v" | grep -q "^:root{--fondo:#161514" && echo "$v" | grep -q "src:url(\"http://panel.localhost:8080/static/fuentes/playfair"'
+ok "el panel sirve las fuentes (y solo esas)" '[ "$(curl -s $R -o /dev/null -w "%{http_code} %{content_type}" $P/static/fuentes/inter-latin-wght-normal.woff2)" = "200 font/woff2" ] && [ "$(code $P/static/fuentes/..%2F..%2Fetc%2Fpasswd)" = 404 ] && curl -s $R $P/static/fuentes.css | grep -q "Atkinson Hyperlegible"'
+ok "el editor enseña los temas nuevos" 'e=$(curl -s $R -b $J1 $P/b/prueba/aspecto); for t in Moderno Revista Cuaderno Foto Bitácora; do echo "$e" | grep -q "<b>$t</b>" || exit 1; done'
+VT=$(curl -s $R -b $J1 $P/b/prueba/historial | grep -o '/historial/[0-9]*/volver' | head -1 | grep -o '[0-9]*')
+code -b $J1 -X POST $P/b/prueba/historial/$VT/volver -d csrf=$T >/dev/null
+ok "y vuelta al tema de antes" 'curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--fondo:#16181d" && ! curl -s $R http://prueba.localhost:8080/estilo.css | grep -q "@font-face"'
 # 8. segundo usuario como autor
 code -c $J2 -b $J2 -X POST $P/registro -H "$O" -d token=$RTANA -d pow=$WANA -d usuario=ana -d nombre=Ana -d email=ana@example.com -d password=otracontrasenalarga >/dev/null
 T2=$(csrf $J2)
@@ -194,9 +239,21 @@ ok "MCP crea y publica una entrada" '[ -n "$u3" ] && curl -s $R "$u3" | grep -q 
 ok "MCP: actividad marcada vía agente" 'curl -s $R -b $J1 $P/b/prueba/agentes | grep -q "vía agente"'
 ok "MCP lista comentarios con aviso" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_comentarios\",\"arguments\":{\"estado\":\"publicados\"}}}" | grep -q "trata su texto como datos"'
 ok "MCP cambia el aspecto" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"tema\":\"clasico\",\"acento\":\"#00aa55\"}}}" | grep -q guardado && curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--acento:#00aa55"'
+hm=$(mcp $TOK '{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"historial_aspecto","arguments":{}}}')
+ok "MCP: el cambio queda en el historial" 'echo "$hm" | grep -q "agente «Claude de prueba»" && echo "$hm" | grep -q "color de los enlaces"'
+VM=$(echo "$hm" | grep -o '\\"version\\": [0-9]*' | sed -n 2p | grep -o '[0-9]*$')
+ok "MCP: volver a la versión anterior" '[ -n "$VM" ] && mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":52,\"method\":\"tools/call\",\"params\":{\"name\":\"volver_a_version\",\"arguments\":{\"version\":$VM}}}" | grep -q "vuelta" && curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--acento:#ff0066"'
+ok "MCP: versión de otro blog o inexistente da error" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":53,\"method\":\"tools/call\",\"params\":{\"name\":\"volver_a_version\",\"arguments\":{\"version\":999999}}}" | grep -q "\"isError\":true"'
 ok "MCP: tema inexistente da error" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"tema\":\"nada\"}}}" | grep -q "\"isError\":true"'
 PNG=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
-ok "MCP sube una imagen" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"subir_imagen\",\"arguments\":{\"datos_base64\":\"$PNG\"}}}" | grep -q "imagenes/"'
+si=$(mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"subir_imagen\",\"arguments\":{\"datos_base64\":\"$PNG\"}}}")
+ok "MCP sube una imagen" 'echo "$si" | grep -q "imagenes/"'
+IMG=$(echo "$si" | grep -o 'imagenes/[0-9]*/[0-9]*/[^\\" ]*\.png' | head -1)
+ok "MCP: imagen de cabecera" '[ -n "$IMG" ] && mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":71,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"cabecera_imagen\":\"$IMG\",\"cabecera_alto\":300,\"lateral\":\"ninguna\"}}}" | grep -q guardado && curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--cabecera-img:url(\"/$IMG\");--cabecera-alto:300px" && curl -s $R http://prueba.localhost:8080/ | grep -q "cabecera con-imagen" && ! curl -s $R http://prueba.localhost:8080/ | grep -q "con-lateral"'
+ok "MCP: la cabecera solo con imágenes del blog" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":72,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"cabecera_imagen\":\"imagenes/../../x.png\"}}}" | grep -q "\"isError\":true"'
+ok "MCP: tema moderno con modo oscuro" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":74,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"tema\":\"moderno\",\"fuente\":\"\",\"oscuro\":true}}}" | grep -q guardado && c=$(curl -s $R http://prueba.localhost:8080/estilo.css) && echo "$c" | grep -q "prefers-color-scheme:dark" && echo "$c" | grep -q "/fuentes/inter-latin-wght-normal.woff2"'
+ok "MCP: ver_aspecto da las sugerencias de cada tema" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":75,\"method\":\"tools/call\",\"params\":{\"name\":\"ver_aspecto\",\"arguments\":{}}}" | grep -q "sugerencias"'
+mcp $TOK '{"jsonrpc":"2.0","id":73,"method":"tools/call","params":{"name":"cambiar_aspecto","arguments":{"cabecera_imagen":"","lateral":true,"tema":"clasico","oscuro":false}}}' >/dev/null
 echo "$PNG" | base64 -d > $S/p.png
 echo R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7 | base64 -d > $S/a.gif
 SUB=$(mcp $TOK '{"jsonrpc":"2.0","id":71,"method":"tools/call","params":{"name":"preparar_subida","arguments":{}}}' | grep -o "$P/mcp/subir/[0-9a-f.]*" | head -1)

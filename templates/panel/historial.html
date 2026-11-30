@@ -1,0 +1,55 @@
+{% extends "layout.html" %}
+{% block title %}Historial del aspecto · {{ blog.title }}{% endblock %}
+{% block main %}
+<div class="cabecera-blog">
+  <h1>{{ blog.title }}</h1>
+  <a href="{{ blog_url }}/" target="_blank" rel="noopener">Ver el blog ↗</a>
+</div>
+<nav class="subnav">
+  <a href="/b/{{ blog.name }}">Entradas</a>
+  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
+  <a href="/b/{{ blog.name }}/estadisticas">Estadísticas</a>
+  <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
+  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
+  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
+  <a class="activo" href="/b/{{ blog.name }}/historial">Historial</a>
+  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
+</nav>
+{% if ok == "vuelta" %}<p class="flash">Listo: el blog vuelve a tener ese aspecto. Si no te gusta, vuelve a la versión de antes: también está en la lista.</p>{% endif %}
+{% if ok == "igual" %}<p class="flash">El blog ya tenía ese aspecto.</p>{% endif %}
+<p class="ayuda">Cada vez que cambias el aspecto (aquí, en Plantillas o desde un agente de IA) se guarda una versión. Pruébalo todo sin miedo: siempre puedes volver a cualquiera de estas. Hay {{ versiones|length }} guardadas (se guardan hasta 200; la primera no se borra nunca).</p>
+<div class="historial">
+  <section class="carta lista-versiones">
+    {% for v in versiones %}
+    <div class="version{% if v.id == ver %} vista{% endif %}">
+      <a class="version-enlace" href="?ver={{ v.id }}">
+        <b>{{ v.fecha }}</b> <span class="ayuda">· versión {{ v.id }}</span>{% if v.id == actual %} <span class="etiqueta pub">actual</span>{% endif %}<br>
+        {{ v.resumen }}<br>
+        <span class="ayuda">{{ v.diseno }}{% if v.quien %} · {{ v.quien }}{% endif %}</span>
+      </a>
+      {% if v.id != actual %}
+      <form method="post" action="/b/{{ blog.name }}/historial/{{ v.id }}/volver">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="secundario">Volver a esta</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
+  <section class="carta vista-previa">
+    <div class="pantallas">
+      <input type="radio" name="pantalla" id="p-escritorio" checked><label for="p-escritorio">Ordenador</label>
+      <input type="radio" name="pantalla" id="p-movil"><label for="p-movil">Móvil</label>
+      <span class="ayuda">Vista previa{% if ver != actual %} de la versión elegida{% else %} del aspecto actual{% endif %}. Los enlaces abren el blog de verdad.</span>
+      <div class="marco"><iframe src="/b/{{ blog.name }}/historial/{{ ver }}/vista/" title="Vista previa" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe></div>
+    </div>
+    {% if ver != actual %}
+    <form method="post" action="/b/{{ blog.name }}/historial/{{ ver }}/volver" class="acciones">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button>Volver a esta versión</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

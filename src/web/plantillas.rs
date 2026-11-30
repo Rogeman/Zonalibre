@@ -93,6 +93,7 @@ pub async fn guardar(State(st): State<AppState>, Auth(s): Auth, Path((name, id))
     if f.texto.len() > 2_000_000 {
         return Err(AppError::BadRequest("La plantilla no puede pasar de 2 MB.".into()));
     }
+    crate::versiones::antes(&st.db, blog.id).await;
     let q = if f.restaurar.is_some() {
         sqlx::query("UPDATE mt_templates SET text = original, updated_at = ? WHERE id = ? AND blog_id = ?").bind(db::now()).bind(id).bind(blog.id)
     } else {
@@ -106,6 +107,7 @@ pub async fn guardar(State(st): State<AppState>, Auth(s): Auth, Path((name, id))
     if blog.design == "mt" {
         generator::build_blog(&st.cfg, &st.db, blog.id).await?;
     }
+    crate::versiones::despues(&st.db, blog.id, Some(s.user.id), "panel", None).await;
     let ok = if f.restaurar.is_some() { "plantilla-restaurada" } else { "plantilla-guardada" };
     crate::actividad::registrar(&st.db, ok, Some(s.user.id), Some(blog.id), "").await;
     Ok(Redirect::to(&format!("/b/{}/plantillas?id={id}&ok={ok}", blog.name)).into_response())
@@ -128,8 +130,10 @@ pub async fn diseno(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
             return Err(AppError::BadRequest("Este blog no tiene plantillas propias.".into()));
         }
     }
+    crate::versiones::antes(&st.db, blog.id).await;
     sqlx::query("UPDATE blogs SET design = ? WHERE id = ?").bind(d).bind(blog.id).execute(&st.db).await?;
     generator::build_blog(&st.cfg, &st.db, blog.id).await?;
+    crate::versiones::despues(&st.db, blog.id, Some(s.user.id), "panel", None).await;
     crate::actividad::registrar(&st.db, "diseno_cambiado", Some(s.user.id), Some(blog.id), d).await;
     Ok(Redirect::to(&format!("/b/{}/aspecto?ok=diseno", blog.name)).into_response())
 }

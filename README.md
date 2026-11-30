@@ -6,6 +6,10 @@ Software de blogs de zonalibre.org, en Rust.
 - **Blogs** (`<nombre>.zonalibre.org`): HTML estático generado al publicar. Sin PHP ni nada que se ejecute.
 - **Base de datos**: MariaDB (10.5 o superior).
 - **Imágenes**: se suben desde el panel o por MCP (`subir_imagen` en base64, o `preparar_subida`: un enlace temporal para subir el fichero con `curl -T`), se recodifican (sin metadatos, máx. 2000 px; los GIF conservan la animación) y se guardan fuera de la carpeta generada, con su nombre en `imagenes/AAAA/MM/`. Al guardar una entrada, las imágenes sueltas que usa pasan a `imagenes/AAAA/MM/<slug-de-la-entrada>/` y su texto se corrige (salvo las que ya use otra entrada o el aspecto del blog).
+- **Editor visual del aspecto** (`/b/<blog>/aspecto`): controles a la izquierda (tema, paletas de colores, letra del texto y de los títulos, ancho, columna lateral a la izquierda/derecha/sin ella, portada con entradas completas, tarjetas o solo títulos, cabecera centrada y con imagen del blog) y a la derecha la vista previa en vivo, en ordenador o móvil y de la portada o una entrada. Cada cambio pide al panel una vista previa sin guardar (`POST /b/<blog>/aspecto/vista`), que se genera en memoria y se sirve un rato en `/b/<blog>/borrador/<nombre>/vista/`; nada cambia en el blog hasta «Publicar el aspecto». El CSS propio queda como opción avanzada. En las plantillas de Movable Type, «Vista previa sin guardar» hace lo mismo con el texto que hay en el cuadro. Por MCP, `cambiar_aspecto` admite los mismos ajustes (`lateral`, `fuente_titulos`, `cabecera_imagen`, `cabecera_alto`, `cabecera_centrada`, `listado`). Código en `src/web/editor.rs` y `templates/panel/aspecto.js`.
+- **Temas**: Moderno, Revista, Cuaderno, Foto y Bitácora (adaptables al móvil, con tipografías actuales y, salvo Foto, modo oscuro automático), más los tres de siempre (Clásico, Minimal, Nocturno). Cada tema propone su disposición (columna, portada, ancho, letra), que el editor aplica al elegirlo y luego se puede cambiar. El modo oscuro usa `prefers-color-scheme`: los blogs no llevan JavaScript.
+- **Tipografías propias**: once familias libres (SIL OFL) en `templates/fuentes/` (origen y licencias en su `LEEME.md`), dentro del binario. Cada blog publica en `/fuentes/` solo las que usa, así que los lectores no se conectan a Google ni a nadie más. El panel las sirve en `/static/fuentes/` para el editor y las vistas previas.
+- **Historial del aspecto**: cada cambio de aspecto (formulario de Aspecto, Plantillas, cambio de diseño, o por MCP `cambiar_aspecto` / `guardar_plantilla`) guarda una versión completa: diseño, tema, ajustes y el texto de las plantillas de Movable Type (cada texto se guarda una vez por contenido). Se guardan 200 por blog y la primera no se borra nunca. En el panel (`/b/<blog>/historial`) cada versión tiene vista previa (en un iframe sin scripts, servida por el panel con CSP `sandbox`) y «Volver a esta», que también se guarda como versión nueva; por MCP, `historial_aspecto` y `volver_a_version`. Código en `src/versiones.rs` y `src/web/historial.rs`.
 
 ## Desarrollo
 
@@ -76,13 +80,15 @@ src/config.rs      variables de entorno
 src/db.rs          conexión a MariaDB y consultas comunes
 src/auth.rs        contraseñas, sesiones, tokens de email
 src/render.rs      Markdown, saneado de HTML/CSS, slugs, validaciones
-src/themes.rs      temas y ajustes de aspecto
+src/themes.rs      temas, tipografías y ajustes de aspecto
+src/versiones.rs   historial del aspecto (versiones y vuelta atrás)
 src/generator.rs   genera cada blog como HTML estático
 src/mailer.rs      envío de emails (SMTP, o a un log si no hay)
 src/media.rs       procesado de imágenes subidas
 src/web/           servidor HTTP: panel y recepción de comentarios
 templates/blog/    plantillas de los blogs
 templates/panel/   plantillas, CSS y JS del panel
+templates/fuentes/ tipografías de los temas (woff2) y sus licencias
 migrations/        esquema de la base de datos
 ```
 
