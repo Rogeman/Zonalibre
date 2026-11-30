@@ -8,7 +8,8 @@
 //! Si no hay SMTP (desarrollo), el email se escribe en <data_dir>/correo-saliente.log.
 
 use crate::config::Config;
-use lettre::message::{header::ContentType, Mailbox};
+use lettre::message::header::{ContentType, HeaderName, HeaderValue};
+use lettre::message::Mailbox;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use std::io::Write;
 use std::sync::OnceLock;
@@ -25,12 +26,26 @@ fn transport(url: &str) -> Option<&'static AsyncSmtpTransport<Tokio1Executor>> {
     .as_ref()
 }
 
+/// Correos de la cuenta (confirmar email, recuperar contraseña).
 pub async fn send(cfg: &Config, to: &str, subject: &str, body: &str) {
+    enviar(cfg, to, subject, body, None).await;
+}
+
+/// Avisos (correos que no ha pedido el usuario): llevan el enlace de baja `baja` en las cabeceras
+/// List-Unsubscribe y List-Unsubscribe-Post (RFC 8058) para el botón «Cancelar suscripción» de
+/// Gmail, Yahoo u Outlook. El enlace también tiene que ir en el texto. Ver crate::bajas.
+/// Devuelve true si salió por SMTP.
+#[allow(dead_code)] // lo usará el envío del aviso a los usuarios antiguos
+pub async fn send_aviso(cfg: &Config, to: &str, subject: &str, body: &str, baja: &str) -> bool {
+    enviar(cfg, to, subject, body, Some(baja)).await
+}
+
+async fn enviar(cfg: &Config, to: &str, subject: &str, body: &str, baja: Option<&str>) -> bool {
     if let Some(url) = &cfg.smtp_url {
-        match send_smtp(cfg, url, to, subject, body).await {
+        match send_smtp(cfg, url, to, subject, body, baja).await {
             Ok(()) => {
                 tracing::info!("email enviado a {to}: {subject}");
-                return;
+                return true;
             }
             Err(e) => tracing::error!("no se pudo enviar el email a {to}: {e:#}"),
         }
@@ -40,19 +55,23 @@ pub async fn send(cfg: &Config, to: &str, subject: &str, body: &str) {
     let _ = std::fs::create_dir_all(&cfg.data_dir);
     let path = cfg.data_dir.join("correo-saliente.log");
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "---- {} para {to}\nAsunto: {subject}\n\n{body}\n", crate::db::now());
+        let baja = baja.map(|b| format!("List-Unsubscribe: <{b}>\n")).unwrap_or_default();
+        let _ = writeln!(f, "---- {} para {to}\n{baja}Asunto: {subject}\n\n{body}\n", crate::db::now());
     }
+    false
 }
 
-async fn send_smtp(cfg: &Config, url: &str, to: &str, subject: &str, body: &str) -> anyhow::Result<()> {
+async fn send_smtp(cfg: &Config, url: &str, to: &str, subject: &str, body: &str, baja: Option<&str>) -> anyhow::Result<()> {
     let t = transport(url).ok_or_else(|| anyhow::anyhow!("SMTP mal configurado"))?;
     let from: Mailbox = cfg.mail_from.parse()?;
-    let msg = Message::builder()
-        .from(from)
-        .to(to.parse()?)
-        .subject(subject)
-        .header(ContentType::TEXT_PLAIN)
-        .body(body.to_string())?;
+    let mut b = Message::builder().from(from.clone()).to(to.parse()?).subject(subject).header(ContentType::TEXT_PLAIN);
+    if let Some(baja) = baja {
+        // el enlace (un clic) y, de reserva, un correo a nuestra dirección con asunto «baja»
+        b = b
+            .raw_header(HeaderValue::new(HeaderName::new_from_ascii_str("List-Unsubscribe"), format!("<{baja}>, <mailto:{}?subject=baja>", from.email)))
+            .raw_header(HeaderValue::new(HeaderName::new_from_ascii_str("List-Unsubscribe-Post"), "List-Unsubscribe=One-Click".into()));
+    }
+    let msg = b.body(body.to_string())?;
     t.send(msg).await?;
     Ok(())
 }

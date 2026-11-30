@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block title %}No recibir más correos{% endblock %}
+{% block main %}
+<div class="carta estrecho">
+  <h1>No recibir más correos</h1>
+  {% if ya %}
+  <p>Ya estás de baja: no te volveremos a escribir.</p>
+  {% else %}
+  <p>Si pulsas el botón, no te volveremos a mandar avisos de zonalibre. Tu blog sigue en su sitio y podrás entrar en el panel cuando quieras.</p>
+  <form method="post" action="/baja?t={{ t|urlencode }}">
+    <div class="acciones"><button>No escribirme más</button></div>
+  </form>
+  {% endif %}
+  <p class="ayuda">¿Prefieres borrar tu blog? Entra en el panel y hazlo desde sus ajustes, o escríbenos a hola@zonalibre.org.</p>
+</div>
+{% endblock %}

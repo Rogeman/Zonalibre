@@ -2,6 +2,7 @@
 
 mod admin;
 mod agentes;
+mod bajas;
 mod comments;
 mod editor;
 mod estadisticas;
@@ -48,6 +49,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/verificar/reenviar", post(panel::resend_verification))
         .route("/recuperar", get(panel::forgot_form).post(panel::forgot))
         .route("/restablecer", get(panel::reset_form).post(panel::reset))
+        .route("/baja", get(bajas::form).post(bajas::baja))
         .route("/cuenta", get(panel::account_form).post(panel::account))
         .route("/blogs/nuevo", get(panel::new_blog_form).post(panel::new_blog))
         .route("/b/{blog}", get(panel::blog_home))
@@ -245,7 +247,7 @@ pub fn panel_env() -> &'static Environment<'static> {
             "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html",
-            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html", "estadisticas.html", "historial.html"
+            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html"
         );
         e
     })

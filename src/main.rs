@@ -1,6 +1,7 @@
 mod actividad;
 mod antispam;
 mod auth;
+mod bajas;
 mod categorias;
 mod config;
 mod db;
@@ -85,6 +86,13 @@ enum Cmd {
     },
     /// Sustituye las IPs guardadas en los comentarios por su huella y su localización.
     AnonimizarIps,
+    /// Da de baja de los avisos por correo a un email (respuestas «baja», rebotes, quejas).
+    Baja {
+        email: String,
+        /// respuesta, rebote o queja
+        #[arg(long, default_value = "respuesta")]
+        motivo: String,
+    },
     /// Marca a un usuario como administrador.
     MakeAdmin { usuario: String },
     /// Importa los blogs de Movable Type (base antigua).
@@ -256,6 +264,19 @@ async fn main() -> Result<()> {
                 println!("{total} comentarios convertidos");
             }
             println!("hecho: {total} IPs sustituidas por su huella");
+        }
+        Cmd::Baja { email, motivo } => {
+            anyhow::ensure!(["respuesta", "rebote", "queja"].contains(&motivo.as_str()), "motivo: respuesta, rebote o queja");
+            let uid: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
+                .bind(email.trim().to_lowercase())
+                .fetch_optional(&db)
+                .await?;
+            let uid = uid.context("no hay ningún usuario con ese email")?;
+            if bajas::dar_de_baja(&db, uid, &motivo).await? {
+                println!("baja apuntada ({motivo})");
+            } else {
+                println!("ya estaba de baja");
+            }
         }
         Cmd::MakeAdmin { usuario } => {
             let r = sqlx::query("UPDATE users SET is_admin = 1, email_verified = 1 WHERE username = ?")

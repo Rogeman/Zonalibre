@@ -32,6 +32,7 @@ cargo run -- serve
 - Blogs: http://&lt;nombre&gt;.localhost:8080 (en desarrollo los sirve el propio binario; en producción, Apache)
 - En desarrollo, el primer usuario que se registra es administrador. En producción nunca: se nombra con `zonalibre make-admin <usuario>`.
 - Emails (verificación, recuperar contraseña): en producción salen por SMTP de Brevo (`ZL_SMTP_URL`, `ZL_MAIL_FROM` en `/etc/zonalibre/zonalibre.env`). Sin SMTP, o si el envío falla, se escriben en `data/correo-saliente.log`.
+- Bajas de los avisos por correo (correos que el usuario no ha pedido, como el aviso a los usuarios antiguos): cada aviso lleva un enlace firmado `panel/baja?t=…` y las cabeceras `List-Unsubscribe` + `List-Unsubscribe-Post` (botón «Cancelar suscripción» de Gmail, Yahoo y Outlook). La baja queda en `users.no_escribir` (con su motivo) y quien la tiene no recibe más avisos; los correos de su cuenta sí. Las respuestas «baja», los rebotes y las quejas se apuntan con `zonalibre baja <email> --motivo respuesta|rebote|queja`. Código en `src/bajas.rs` y `src/web/bajas.rs`.
 
 Pruebas:
 
