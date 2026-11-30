@@ -48,6 +48,15 @@
 .zl-crea:hover .zc-txt, .zl-crea:focus-visible .zc-txt { font-size: 24px; line-height: 1.15; text-shadow: 0 3px 0 #000, 0 0 14px #000, 0 0 30px rgba(0,0,0,.9); animation: zc-latido .45s ease-in-out infinite alternate; }
 .zl-crea:hover .zc-sub, .zl-crea:focus-visible .zc-sub { margin-top: 1px; font-size: 11px; text-shadow: 0 2px 0 #000, 0 0 10px #000; }
 @keyframes zc-latido { from { transform: scale(1) rotate(-1deg); } to { transform: scale(1.06) rotate(1deg); } }
+/* escritorio: en reposo el botón se ve a 2/3 (unos 260x116) y al pasar el ratón crece a su tamaño entero
+   (380x170) por encima de lo que tiene alrededor, sin mover la página; los márgenes negativos quitan el hueco sobrante */
+.zl-crea:not(.crea) { transform: scale(.684); margin: -27px -60px; z-index: 5; }
+.zl-crea:not(.crea) .zc-txt { font-size: 34px; }
+.zl-crea:not(.crea) .zc-sub { font-size: 16px; }
+.zl-crea:not(.crea):hover, .zl-crea:not(.crea):focus-visible { transform: translateY(-2px) scale(1); z-index: 20; }
+.zl-crea:not(.crea):hover .zc-txt, .zl-crea:not(.crea):focus-visible .zc-txt { font-size: 24px; }
+.zl-crea:not(.crea):hover .zc-sub, .zl-crea:not(.crea):focus-visible .zc-sub { font-size: 11px; }
+.zl-crea:not(.crea):active { transform: translateY(2px) scale(.97); }
 /* el escenario ocupa todo el botón; sin ratón encima no se ve ni se mueve */
 .zc-fondo { position: absolute; inset: 0; z-index: 1; opacity: 0; transition: opacity .3s; background: #000; }
 .zc-fondo::after { content: ""; position: absolute; inset: 0; z-index: 2; background: linear-gradient(180deg, rgba(0,0,0,.6) 0%, rgba(0,0,0,.35) 22%, transparent 34%); }
@@ -101,6 +110,8 @@
 @media (prefers-reduced-motion: reduce) {
   .zc-fondo { display: none; }
   .zl-crea, .zl-crea:hover { transform: none; justify-content: center; padding-top: 0; }
+  .zl-crea:not(.crea), .zl-crea:not(.crea):hover { transform: scale(.684); }
+  .zl-crea:not(.crea):hover .zc-txt { font-size: 34px; }
   .zl-crea .zc-txt { animation: none !important; }
 }
 </style>
@@ -198,7 +209,7 @@
                   
                 </td>
                 <td width="83%" valign="top" bgcolor="#FFFFFF"><table width="100%" border="0" cellpadding="0" cellspacing="4">
-                    <tr><td align="center" style="padding:14px 0 6px">{{ boton(registro) }}</td></tr>
+                    <tr><td align="center" style="padding:22px 0 22px">{{ boton(registro) }}</td></tr>
                   </table>
                   <table width="100%" border="0" cellspacing="0" cellpadding="0">
                     <tr>
