@@ -398,7 +398,9 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
             }
         }
         let mut list: Vec<(i32, &'static str)> = owners.iter().map(|o| (*o, "owner")).collect();
-        for a in assoc.iter().filter(|a| a.0 == *b).map(|a| a.1).chain(entry_authors.iter().filter(|e| e.0 == *b).map(|e| e.1)) {
+        // autores: solo quien escribió alguna entrada. Los demás permisos de MT (diseñador,
+        // colaborador, roles a medida, la cuenta de administración) no hacen suyo el blog.
+        for a in entry_authors.iter().filter(|e| e.0 == *b).map(|e| e.1) {
             if !list.iter().any(|(x, _)| *x == a) {
                 list.push((a, "author"));
             }
