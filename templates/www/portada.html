@@ -64,11 +64,11 @@
 .zc-spr { position: absolute; bottom: 0; background-repeat: no-repeat; background-size: 800% 100%; image-rendering: pixelated; image-rendering: crisp-edges; animation: zc-fotogramas .8s steps(8, jump-none) infinite; }
 @keyframes zc-fotogramas { from { background-position: 0 0; } to { background-position: 100% 0; } }
 /* 1: ninjas del rock en la cima (los dos miran al centro), con relámpagos */
-.zc-ninja1, .zc-ninja2 { width: 160px; height: 160px; bottom: -14px; filter: drop-shadow(0 0 1px #ffe9b0) drop-shadow(0 0 6px rgba(255,190,90,.75)); }
+.zc-ninja1, .zc-ninja2 { width: 144px; height: 144px; bottom: -14px; filter: drop-shadow(0 0 1px #ffe9b0) drop-shadow(0 0 6px rgba(255,190,90,.75)); }
 .zc-e1::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 16% 72%, rgba(255,210,120,.55), transparent 22%), radial-gradient(circle at 84% 72%, rgba(255,230,120,.55), transparent 22%); animation: zc-focos .45s ease-in-out infinite alternate; }
 @keyframes zc-focos { from { opacity: .6; } to { opacity: 1; } }
-.zc-ninja1 { left: 1%; background-image: url(/img/crea/ninja-rojo.png); transform: scaleX(-1); }
-.zc-ninja2 { right: 1%; background-image: url(/img/crea/ninja-amarillo.png); animation-delay: -.4s; }
+.zc-ninja1 { left: 3%; background-image: url(/img/crea/ninja-rojo.png); transform: scaleX(-1); }
+.zc-ninja2 { right: 3%; background-image: url(/img/crea/ninja-amarillo.png); animation-delay: -.4s; }
 .zc-flash { position: absolute; inset: 0; background: #cfe0ff; opacity: 0; animation: zc-relampago 1.6s steps(1) infinite; }
 @keyframes zc-relampago { 0%,100% { opacity: 0; } 4% { opacity: .55; } 7% { opacity: 0; } 10% { opacity: .35; } 13% { opacity: 0; } }
 /* 2: persecución: la ciudad pasa, la moto huye y el coche patrulla aprieta */
