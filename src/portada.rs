@@ -107,6 +107,7 @@ pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
     let html = env().get_template("portada.html")?.render(context! {
         posts => minijinja::value::Serde(posts), cromos => minijinja::value::Serde(cromos),
         generada => db::now().format("%d/%m/%Y %H:%M UTC").to_string(),
+        registro => format!("{}/registro", cfg.panel_url.trim_end_matches('/')),
     })?;
     // la portada de siempre es una tabla de 750 px: en el móvil, a una columna
     let html = crate::mt::adaptar_a_pantalla(&html);
