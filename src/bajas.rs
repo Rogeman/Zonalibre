@@ -30,7 +30,6 @@ pub fn verificar(clave: &str, t: &str) -> Option<i64> {
     (f.len() == buena.len() && f.bytes().zip(buena.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0).then_some(uid)
 }
 
-#[allow(dead_code)] // lo usará el envío del aviso a los usuarios antiguos
 pub fn enlace(panel_url: &str, clave: &str, uid: i64) -> String {
     format!("{panel_url}/baja?t={}", token(clave, uid))
 }

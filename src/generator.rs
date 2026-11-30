@@ -190,7 +190,7 @@ fn primera_imagen(html: &str) -> String {
 }
 
 /// Texto con entidades HTML (&amp;, &nbsp;, &#39;, &#x2019;...) → texto normal
-fn sin_entidades(t: &str) -> String {
+pub(crate) fn sin_entidades(t: &str) -> String {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| regex::Regex::new(r"&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]{2,8});").unwrap());
     re.replace_all(t, |c: &regex::Captures| {

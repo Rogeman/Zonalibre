@@ -1,6 +1,7 @@
 mod actividad;
 mod antispam;
 mod auth;
+mod aviso;
 mod bajas;
 mod categorias;
 mod config;
@@ -86,6 +87,18 @@ enum Cmd {
     },
     /// Sustituye las IPs guardadas en los comentarios por su huella y su localización.
     AnonimizarIps,
+    /// Aviso por correo a los usuarios antiguos de Movable Type (sin --enviar ni --prueba no envía nada).
+    AvisoAntiguos {
+        /// Mandar una tanda
+        #[arg(long)]
+        enviar: bool,
+        /// Correos de la tanda
+        #[arg(long, default_value_t = 250)]
+        limite: usize,
+        /// Mandárselo solo a este usuario (con sus blogs), sin contarlo como enviado
+        #[arg(long)]
+        prueba: Option<String>,
+    },
     /// Da de baja de los avisos por correo a un email (respuestas «baja», rebotes, quejas).
     Baja {
         email: String,
@@ -265,6 +278,7 @@ async fn main() -> Result<()> {
             }
             println!("hecho: {total} IPs sustituidas por su huella");
         }
+        Cmd::AvisoAntiguos { enviar, limite, prueba } => aviso::ejecutar(&cfg, &db, enviar, limite, prueba).await?,
         Cmd::Baja { email, motivo } => {
             anyhow::ensure!(["respuesta", "rebote", "queja"].contains(&motivo.as_str()), "motivo: respuesta, rebote o queja");
             let uid: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
