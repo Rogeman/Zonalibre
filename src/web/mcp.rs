@@ -242,9 +242,11 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "slug": { "type": "string", "description": "Parte final de la URL; por defecto sale del título" },
             "categorias": { "type": "array", "items": { "type": "string" }, "maxItems": 10, "description": "Categorías (por nombre; la primera es la principal). Las que no existan se crean." }
         }), &["titulo", "texto"], false));
-        v.push(h("editar_entrada", "Editar una entrada", "Cambia una entrada. Solo se cambia lo que se indica. publicar=true la publica; publicar=false la pasa a borrador (deja de verse en el blog). Al editar una publicada, su URL no cambia.", json!({
+        v.push(h("editar_entrada", "Editar una entrada", "Cambia una entrada. Solo se cambia lo que se indica. publicar=true la publica; publicar=false la pasa a borrador (deja de verse en el blog). Al editar una publicada, su URL no cambia salvo que se pase otro slug: \
+            entonces la dirección vieja redirige a la nueva y los enlaces a ella dentro de zonalibre se actualizan solos (los de fuera seguirán funcionando por la redirección).", json!({
             "id": { "type": "integer" },
             "titulo": { "type": "string", "maxLength": 200 },
+            "slug": { "type": "string", "maxLength": 200, "description": "Nueva parte final de la URL (p. ej. mi-viaje-a-lledias). Cambiar el título no cambia la URL: para eso hay que pasar slug." },
             "texto": { "type": "string" },
             "formato": { "type": "string", "enum": ["markdown", "html"] },
             "publicar": { "type": "boolean" },
@@ -471,12 +473,17 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 categorias: x.get("categorias").and_then(Value::as_array).map(|a| crate::categorias::separar(&a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","))),
                 publicar: b(x, "publicar").unwrap_or(e.is_some_and(|p| p.status == "published")),
             };
+            let url_antes = e.filter(|p| p.published_at.is_some()).map(|p| url_entrada(st, a, p));
             match guardar_entrada(st, a.user.id, blog, &a.role, e, datos, &a.via()).await.map_err(|_| Fallo("Error interno del servidor.".into()))? {
                 Ok((id, estado)) => {
                     let p = db::post_by_id(&st.db, id).await?;
+                    let url = p.as_ref().map(|p| url_entrada(st, a, p)).unwrap_or(Value::Null);
+                    let mudada = url_antes.filter(|u| !u.is_null() && !url.is_null() && *u != url);
                     Ok(json!({
                         "id": id, "resultado": estado,
-                        "url": p.as_ref().map(|p| url_entrada(st, a, p)).unwrap_or(Value::Null),
+                        "url": url,
+                        "url_anterior": mudada.clone().unwrap_or(Value::Null),
+                        "nota": if mudada.is_some() { "La dirección cambió: la anterior redirige a la nueva y los enlaces dentro de zonalibre ya apuntan a la nueva." } else { "" },
                         "editar_en_el_panel": format!("{}/b/{}/post/{id}", st.cfg.panel_url, blog.name),
                     }))
                 }

@@ -367,13 +367,19 @@ ok "los enlaces internos se actualizan" 'e=$(curl -s $R -b $J1 $P/b/prueba/post/
 ok "la vieja no queda en la portada" '! curl -s $R http://prueba.localhost:8080/ | grep -q "$lurl"'
 code -b $J1 -X POST $P/b/prueba/post/$LPID -d csrf=$T --data-urlencode "titulo=Post largo" -d formato=markdown -d texto=x -d accion=publicar >/dev/null
 ok "guardar sin tocar la dirección la mantiene" '[ "$(code http://prueba.localhost:8080$nurl)" = 200 ]'
+r=$(mcp $TOKC "{\"jsonrpc\":\"2.0\",\"id\":160,\"method\":\"tools/call\",\"params\":{\"name\":\"editar_entrada\",\"arguments\":{\"id\":$LPID,\"slug\":\"mudado-por-la-ia\"}}}")
+murl=$(echo "$lurl" | sed 's#/[^/]*\.html$#/mudado-por-la-ia.html#')
+ok "MCP: editar_entrada cambia la dirección y avisa de la anterior" 'echo "$r" | grep -q "mudado-por-la-ia.html" && echo "$r" | grep -q "url_anterior" && echo "$r" | grep -q "post-mudado.html"'
+ok "MCP: la entrada está en la dirección nueva" 'curl -s $R "http://prueba.localhost:8080$murl" | grep -q "<p>x</p>"'
+ok "MCP: la dirección anterior redirige a la nueva" 'curl -s $R "http://prueba.localhost:8080$nurl" | grep -q "url=http://prueba.localhost:8080$murl"'
+ok "MCP: editar sin slug no mueve la entrada" 'mcp $TOKC "{\"jsonrpc\":\"2.0\",\"id\":161,\"method\":\"tools/call\",\"params\":{\"name\":\"editar_entrada\",\"arguments\":{\"id\":$LPID,\"titulo\":\"Post largo renombrado\"}}}" | grep -q "mudado-por-la-ia.html" && [ "$(code http://prueba.localhost:8080$murl)" = 200 ]'
 # 17. recuperar contraseña con antispam
 ok "recuperar sin token no envía" 'curl -s $R -X POST $P/recuperar -H "$O" -d email=roge@example.com | grep -q "no es válido"'
 n0=$(grep -c "/restablecer?t=" data/correo-saliente.log)
 ok "recuperar con token envía el enlace" 'curl -s $R -X POST $P/recuperar -H "$O" -d token=$QT1 -d pow=$WQ1 -d email=roge@example.com | grep -q "Revisa tu correo" && [ "$(grep -c "/restablecer?t=" data/correo-saliente.log)" = $((n0+1)) ]'
 ok "el monitor cuenta los rechazos del registro" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "registro: sin token"'
 # 18. estadísticas: baliza de visitas en las páginas y página para quien escribe el blog
-ok "las páginas llevan la baliza de visitas" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<img src=\"/zl-visita.gif?p=/&amp;s=o&amp;t=c\"" && curl -s $R "http://prueba.localhost:8080$nurl" | grep -q "zl-visita.gif?p=$nurl&amp;s=m&amp;t=o\""'
+ok "las páginas llevan la baliza de visitas" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<img src=\"/zl-visita.gif?p=/&amp;s=o&amp;t=c\"" && curl -s $R "http://prueba.localhost:8080$murl" | grep -q "zl-visita.gif?p=$murl&amp;s=m&amp;t=o\""'
 ok "la 404 no lleva baliza" '! curl -s $R http://prueba.localhost:8080/404.html | grep -q "zl-visita"'
 ok "la imagen de la baliza existe" '[ "$(code http://prueba.localhost:8080/zl-visita.gif)" = 200 ]'
 ok "página de estadísticas del blog" 'e=$(curl -s $R -b $J1 $P/b/prueba/estadisticas); echo "$e" | grep -q "Visitas por día" && echo "$e" | grep -q "Lo más leído"'
