@@ -42,6 +42,7 @@ fn env() -> &'static Environment<'static> {
     ENV.get_or_init(|| {
         let mut e = Environment::new();
         e.set_formatter(crate::render::template_formatter);
+        e.add_template("boton-crea.html", include_str!("../templates/www/boton-crea.html")).unwrap();
         e.add_template("portada.html", include_str!("../templates/www/portada.html")).unwrap();
         e.add_template("blogs.html", include_str!("../templates/www/blogs.html")).unwrap();
         e

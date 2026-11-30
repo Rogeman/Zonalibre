@@ -1,4 +1,4 @@
-<html>
+{% from "boton-crea.html" import boton %}<html>
 <head>
 <title>Zonalibre.org: weblogs o bitacoras gratis </title>
 <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
@@ -36,9 +36,99 @@
   .zl-movil footer a { color: #555; }
   .zl-movil .crea { display: block; margin: 14px 12px 4px; }
 }
-/* botón «Crea tu blog» */
-.zl-crea { display: inline-block; padding: 10px 26px; background: #e8a33d; border: 1px solid #c66900; border-radius: 6px; color: #fff !important; font: bold 16px Verdana, Arial, sans-serif; text-decoration: none; text-align: center; }
-.zl-crea:hover { background: #c66900; }
+/* botón «Crea tu blog»: al pasar el ratón sale un escenario con escenas animadas (solo CSS y SVG) */
+.zl-crea { position: relative; display: inline-block; padding: 12px 34px 10px; background: linear-gradient(180deg, #ffbe55 0%, #e8a33d 55%, #c66900 100%); border: 2px solid #8f4a00; border-radius: 10px; color: #fff !important; font: bold 19px Verdana, Arial, sans-serif; text-decoration: none; text-align: center; text-shadow: 0 2px 0 #8f4a00, 0 0 8px rgba(0,0,0,.25); box-shadow: 0 4px 0 #8f4a00, 0 6px 14px rgba(0,0,0,.25); transition: transform .15s, box-shadow .15s; overflow: visible; }
+.zl-crea .zc-txt { position: relative; display: block; letter-spacing: .5px; z-index: 2; }
+.zl-crea .zc-sub { position: relative; display: block; margin-top: 2px; font: bold 11px Verdana, Arial, sans-serif; letter-spacing: 1px; text-transform: uppercase; color: #fff3d6; text-shadow: 0 1px 0 #8f4a00; z-index: 2; }
+.zl-crea::before { content: ""; position: absolute; inset: 0; border-radius: 8px; background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.55) 48%, transparent 66%); background-size: 250% 100%; background-position: 130% 0; z-index: 1; pointer-events: none; }
+.zl-crea:hover, .zl-crea:focus-visible { transform: translateY(-2px) scale(1.04); box-shadow: 0 6px 0 #8f4a00, 0 0 0 4px rgba(255,190,85,.35), 0 0 28px rgba(255,140,0,.65); outline: none; }
+.zl-crea:hover::before, .zl-crea:focus-visible::before { animation: zc-brillo 1.1s ease-in-out infinite; }
+.zl-crea:hover .zc-txt, .zl-crea:focus-visible .zc-txt { animation: zc-temblor .5s ease-in-out infinite; }
+.zl-crea:active { transform: translateY(3px) scale(1.02); box-shadow: 0 1px 0 #8f4a00, 0 0 20px rgba(255,140,0,.5); }
+@keyframes zc-brillo { from { background-position: 130% 0; } to { background-position: -30% 0; } }
+@keyframes zc-temblor { 0%,100% { transform: rotate(0); } 25% { transform: rotate(-1.5deg) scale(1.03); } 75% { transform: rotate(1.5deg) scale(1.03); } }
+/* el escenario: con ratón aparece debajo del botón; en pantallas táctiles va siempre dentro del botón */
+.zc-escenario { display: block; position: absolute; left: 50%; top: calc(100% + 14px); width: 400px; height: 180px; margin-left: -200px; border: 3px solid #8f4a00; border-radius: 12px; overflow: hidden; background: #12002b; box-shadow: 0 12px 30px rgba(0,0,0,.45); opacity: 0; transform: translateY(-12px) scale(.85) rotate(-2deg); transform-origin: 50% 0; transition: opacity .25s, transform .35s cubic-bezier(.2,1.6,.4,1); pointer-events: none; z-index: 60; }
+.zl-crea:hover .zc-escenario, .zl-crea:focus-visible .zc-escenario { opacity: 1; transform: none; }
+.zc-e { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.zc-e * { animation-play-state: paused !important; }
+.zc-foco, .zc-cabeza, .zc-rasga, .zc-cinta, .zc-notas text, .zc-rueda > *, .zc-bufanda, .zc-llama, .zc-gira, .zc-pierna, .zc-polvo circle { transform-box: fill-box; }
+.zl-crea:hover .zc-e *, .zl-crea:focus-visible .zc-e * { animation-play-state: running !important; }
+.zl-crea:hover .zc-e1, .zl-crea:focus-visible .zc-e1 { animation: zc-ciclo 9s linear infinite; }
+.zl-crea:hover .zc-e2, .zl-crea:focus-visible .zc-e2 { animation: zc-ciclo 9s linear 3s infinite; }
+.zl-crea:hover .zc-e3, .zl-crea:focus-visible .zc-e3 { animation: zc-ciclo 9s linear 6s infinite; }
+@keyframes zc-ciclo { 0% { opacity: 0; transform: scale(1.15); } 3% { opacity: 1; transform: scale(1); } 31% { opacity: 1; transform: scale(1); } 34% { opacity: 0; transform: scale(.95); } 100% { opacity: 0; } }
+.zc-rotulo { font: 900 15px Impact, "Arial Black", Arial, sans-serif; letter-spacing: 1px; fill: #fff; stroke: #000; stroke-width: 3px; paint-order: stroke; }
+/* escena 1: ninjas del rock */
+.zc-estrellas circle { animation: zc-parpadeo 1.4s ease-in-out infinite; }
+.zc-estrellas circle:nth-child(2n) { animation-delay: .7s; }
+.zc-rayo { opacity: 0; animation: zc-rayo 1.8s steps(1) infinite; }
+.zc-rayo2 { animation-delay: .9s; }
+.zc-foco { transform-origin: 50% 0; animation: zc-foco 2.2s ease-in-out infinite alternate; }
+.zc-foco2 { animation-delay: -1.1s; }
+.zc-salta { animation: zc-salto .5s ease-in-out infinite; }
+.zc-salta2 { animation-delay: .25s; }
+.zc-cabeza { transform-origin: 50% 100%; animation: zc-cabezazo .25s ease-in-out infinite alternate; }
+.zc-rasga { transform-origin: 0 0; animation: zc-rasgueo .12s linear infinite alternate; }
+.zc-cinta { transform-origin: 100% 0; animation: zc-ondea .3s ease-in-out infinite alternate; }
+.zc-notas text { animation: zc-nota 1.6s ease-out infinite; }
+.zc-notas text:nth-child(2) { animation-delay: .4s; } .zc-notas text:nth-child(3) { animation-delay: .8s; } .zc-notas text:nth-child(4) { animation-delay: 1.2s; }
+@keyframes zc-parpadeo { 50% { opacity: .2; } }
+@keyframes zc-rayo { 0%,100% { opacity: 0; } 8% { opacity: 1; } 12% { opacity: 0; } 16% { opacity: 1; } 20% { opacity: 0; } }
+@keyframes zc-foco { from { transform: rotate(-14deg); } to { transform: rotate(14deg); } }
+@keyframes zc-salto { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes zc-cabezazo { from { transform: rotate(-12deg); } to { transform: rotate(18deg); } }
+@keyframes zc-rasgueo { from { transform: rotate(-10deg); } to { transform: rotate(16deg); } }
+@keyframes zc-ondea { from { transform: rotate(-8deg); } to { transform: rotate(12deg); } }
+@keyframes zc-nota { 0% { opacity: 0; transform: translateY(6px) rotate(0); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px) rotate(20deg); } }
+/* escena 2: persecución */
+.zc-ciudad { animation: zc-desliza 1.6s linear infinite; }
+.zc-rayas { animation: zc-raya .25s linear infinite; }
+.zc-velocidad line { animation: zc-viento .35s linear infinite; }
+.zc-velocidad line:nth-child(2) { animation-delay: .12s; } .zc-velocidad line:nth-child(3) { animation-delay: .24s; }
+.zc-rueda > * { transform-origin: 50% 50%; }
+.zc-rueda line, .zc-rueda circle { animation: zc-gira .3s linear infinite; }
+.zc-moto { animation: zc-bote .18s ease-in-out infinite alternate; }
+.zc-poli { animation: zc-acecha 1.2s ease-in-out infinite alternate; }
+.zc-luz-r { animation: zc-sirena .3s steps(1) infinite; }
+.zc-luz-a { animation: zc-sirena .3s steps(1) .15s infinite; }
+.zc-bufanda { transform-origin: 100% 50%; animation: zc-ondea .15s ease-in-out infinite alternate; }
+@keyframes zc-desliza { to { transform: translateX(-400px); } }
+@keyframes zc-raya { to { stroke-dashoffset: 38; } }
+@keyframes zc-viento { from { transform: translateX(10px); opacity: 1; } to { transform: translateX(-60px); opacity: 0; } }
+@keyframes zc-gira { to { transform: rotate(360deg); } }
+@keyframes zc-bote { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(-2px) rotate(1deg); } }
+@keyframes zc-acecha { from { transform: translateX(-10px); } to { transform: translateX(26px); } }
+@keyframes zc-sirena { 0% { opacity: 1; } 50% { opacity: .15; } }
+/* escena 3: el explorador y el pedrusco */
+.zc-llama { transform-origin: 50% 100%; animation: zc-llama .2s ease-in-out infinite alternate; }
+.zc-llama2 { animation-delay: .1s; }
+.zc-gira { transform-origin: 50% 50%; animation: zc-gira 1.1s linear infinite; }
+.zc-avanza { animation: zc-avanza 1.6s ease-in-out infinite alternate; }
+.zc-corre { animation: zc-bote .14s ease-in-out infinite alternate; }
+.zc-pierna { transform-origin: 50% 0; animation: zc-zancada .28s ease-in-out infinite alternate; }
+.zc-pierna2 { animation-direction: alternate-reverse; }
+.zc-latigo { stroke-dasharray: 90; animation: zc-latigo .9s ease-in-out infinite; }
+.zc-polvo circle { transform-origin: 50% 50%; animation: zc-polvo .6s ease-out infinite; }
+.zc-polvo circle:nth-child(2) { animation-delay: .2s; } .zc-polvo circle:nth-child(3) { animation-delay: .4s; }
+@keyframes zc-llama { from { transform: scale(1,1); } to { transform: scale(.85,1.2); } }
+@keyframes zc-avanza { from { transform: translateX(-8px); } to { transform: translateX(30px); } }
+@keyframes zc-zancada { from { transform: rotate(-30deg); } to { transform: rotate(30deg); } }
+@keyframes zc-latigo { 0% { stroke-dashoffset: 90; } 50% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -90; } }
+@keyframes zc-polvo { from { opacity: .8; transform: scale(.4); } to { opacity: 0; transform: scale(1.8) translateY(-6px); } }
+/* pantallas táctiles: el escenario va dentro del botón y se mueve solo */
+@media (hover: none) {
+  .zl-crea { padding: 0 0 10px; overflow: hidden; }
+  .zc-escenario { position: relative; left: auto; top: auto; width: 100%; height: auto; aspect-ratio: 400 / 180; margin: 0 0 10px; border: 0; border-bottom: 3px solid #8f4a00; border-radius: 8px 8px 0 0; box-shadow: none; opacity: 1; transform: none; }
+  .zc-e * { animation-play-state: running !important; }
+  .zc-e1 { animation: zc-ciclo 9s linear infinite; } .zc-e2 { animation: zc-ciclo 9s linear 3s infinite; } .zc-e3 { animation: zc-ciclo 9s linear 6s infinite; }
+}
+/* quien prefiere menos movimiento: el botón se ve igual, sin escenas */
+@media (prefers-reduced-motion: reduce) {
+  .zc-escenario { display: none; }
+  .zl-crea, .zl-crea:hover { transform: none; }
+  .zl-crea::before, .zl-crea .zc-txt { animation: none !important; }
+}
 </style>
 </head>
 
@@ -46,7 +136,7 @@
 <div class="zl-movil">
   <a href="/"><img class="cab" src="https://www.zonalibre.org/randomcabecera.jpg" alt="zonalibre.org"></a>
   <nav><a href="/">Principal</a><a href="zonalibre.html">¿Qué es ZL?</a><a href="blog.html">¿Qué es un blog?</a><a href="blogs.html">Listado de blogs</a><a href="faq.html">FAQ</a></nav>
-  <a class="zl-crea crea" href="{{ registro }}">Crea tu blog</a>
+  {{ boton(registro, "m", "crea") }}
   <h2>Últimos posts en Zonalibre</h2>
   {% for p in posts %}<a class="post" href="{{ p.url }}"><span class="meta"><span class="blog">{{ p.blog }}</span><span data-t="{{ p.t }}">{{ p.dia }}</span></span><span class="titulo">{{ p.titulo }}</span></a>
   {% else %}<p class="vacio">Nadie ha publicado nada en el último año. ¡Anímate!</p>{% endfor %}
@@ -134,7 +224,7 @@
                   
                 </td>
                 <td width="83%" valign="top" bgcolor="#FFFFFF"><table width="100%" border="0" cellpadding="0" cellspacing="4">
-                    <tr><td align="center" style="padding:14px 0 6px"><a class="zl-crea" href="{{ registro }}">Crea tu blog</a></td></tr>
+                    <tr><td align="center" style="padding:14px 0 6px">{{ boton(registro, "d") }}</td></tr>
                   </table>
                   <table width="100%" border="0" cellspacing="0" cellpadding="0">
                     <tr>
