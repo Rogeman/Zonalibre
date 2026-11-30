@@ -1,28 +1,25 @@
 {#- Botón «Crea tu blog»: al pasar el ratón, el fondo naranja se cambia por escenas animadas.
-    Los dibujos son de Codex (capas recortadas en /img/crea/) y la animación es solo CSS, sin JavaScript.
+    Los personajes están hechos como los de Lledias (Blender 2.79, scripts/personajes/zonalibre_boton*.py en el repo
+    de Lledias) y se animan fotograma a fotograma, a 10 fps. Los fondos son de Codex, reducidos a píxel gordo.
     En pantallas táctiles, donde no hay ratón, las escenas se mueven solas. -#}
 {% macro boton(registro, clase="") -%}
 <a class="zl-crea {{ clase }}" href="{{ registro }}">
   <span class="zc-fondo" aria-hidden="true">
     <span class="zc-esc zc-e1">
-      <img class="zc-cubre" src="/img/crea/ninjas-fondo.webp" alt="">
-      <img class="zc-rayo" src="/img/crea/rayo.webp" alt="">
-      <img class="zc-rayo zc-rayo2" src="/img/crea/rayo.webp" alt="">
-      <img class="zc-ninja" src="/img/crea/ninja-rojo.webp" alt="">
-      <img class="zc-ninja zc-ninja2" src="/img/crea/ninja-amarillo.webp" alt="">
-      <img class="zc-notas" src="/img/crea/notas.webp" alt="">
+      <span class="zc-cubre zc-pix" style="background-image:url(/img/crea/ninjas-fondo.png)"></span>
+      <span class="zc-spr zc-ninja1"></span>
+      <span class="zc-spr zc-ninja2"></span>
+      <span class="zc-flash"></span>
     </span>
     <span class="zc-esc zc-e2">
-      <span class="zc-ciudad"><img src="/img/crea/ciudad.webp" alt=""><img src="/img/crea/ciudad.webp" alt=""></span>
-      <img class="zc-poli" src="/img/crea/policia.webp" alt="">
-      <img class="zc-polvo" src="/img/crea/polvo.webp" alt="">
-      <img class="zc-moto" src="/img/crea/moto.webp" alt="">
+      <span class="zc-ciudad"><img class="zc-pix" src="/img/crea/ciudad.png" alt=""><img class="zc-pix" src="/img/crea/ciudad.png" alt=""></span>
+      <span class="zc-spr zc-moto"></span>
+      <span class="zc-spr zc-poli"></span>
     </span>
     <span class="zc-esc zc-e3">
-      <img class="zc-cubre" src="/img/crea/templo.webp" alt="">
-      <img class="zc-roca" src="/img/crea/roca.webp" alt="">
-      <img class="zc-piedras" src="/img/crea/piedras.webp" alt="">
-      <img class="zc-explo" src="/img/crea/exploradora.webp" alt="">
+      <span class="zc-cubre zc-pix" style="background-image:url(/img/crea/templo.png)"></span>
+      <span class="zc-spr zc-explo"></span>
+      <span class="zc-spr zc-roca"></span>
     </span>
   </span>
   <span class="zc-txt">Crea tu blog</span>
