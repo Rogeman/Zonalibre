@@ -159,11 +159,23 @@ struct CommentView {
     html: String,
 }
 
-/// src de la primera imagen de un HTML ya saneado (vacío si no hay)
+/// Imagen para la tarjeta de una entrada, de su HTML ya saneado (vacío si no hay): la primera
+/// imagen o, si antes hay un vídeo de YouTube incrustado, su miniatura.
 fn primera_imagen(html: &str) -> String {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| regex::Regex::new(r#"(?i)<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']"#).unwrap());
-    re.captures(html).map(|c| c[1].replace("&amp;", "&")).filter(|u| !u.starts_with("data:")).unwrap_or_default()
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']|<iframe\b[^>]*?\ssrc\s*=\s*["'](?:https?:)?//(?:www\.)?youtube(?:-nocookie)?\.com/embed/([A-Za-z0-9_-]{6,20})"#).unwrap()
+    });
+    for c in re.captures_iter(html) {
+        if let Some(id) = c.get(2) {
+            return format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", id.as_str());
+        }
+        let src = c[1].replace("&amp;", "&");
+        if !src.starts_with("data:") {
+            return src;
+        }
+    }
+    String::new()
 }
 
 /// Texto con entidades HTML (&amp;, &nbsp;, &#39;, &#x2019;...) → texto normal
@@ -612,6 +624,12 @@ mod tests {
         assert_eq!(primera_imagen(r#"<p>hola</p><img alt="x" src="/imagenes/2026/11/a.jpg"><img src="b.png">"#), "/imagenes/2026/11/a.jpg");
         assert_eq!(primera_imagen("<p>sin</p>"), "");
         assert_eq!(primera_imagen(r#"<img src="data:image/png;base64,xx">"#), "");
+        // vídeo de YouTube: su miniatura, salvo que antes haya una imagen
+        let video = r#"<iframe src="https://www.youtube-nocookie.com/embed/gLQnHg616Qc" title="Vídeo de YouTube"></iframe>"#;
+        assert_eq!(primera_imagen(&format!("<p>mira</p>{video}<img src=\"/a.jpg\">")), "https://i.ytimg.com/vi/gLQnHg616Qc/hqdefault.jpg");
+        assert_eq!(primera_imagen(&format!("<img src=\"/a.jpg\">{video}")), "/a.jpg");
+        assert_eq!(primera_imagen(&format!("<img src=\"data:image/png;base64,xx\">{video}")), "https://i.ytimg.com/vi/gLQnHg616Qc/hqdefault.jpg");
+        assert_eq!(primera_imagen(r#"<iframe src="https://player.vimeo.com/video/1"></iframe>"#), "");
     }
 
     #[test]
