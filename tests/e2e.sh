@@ -130,6 +130,7 @@ ok "el historial nombra los cambios nuevos" 'curl -s $R -b $J1 $P/b/prueba/histo
 VT=$(curl -s $R -b $J1 $P/b/prueba/historial | grep -o '/historial/[0-9]*/volver' | head -1 | grep -o '[0-9]*')
 code -b $J1 -X POST $P/b/prueba/historial/$VT/volver -d csrf=$T >/dev/null
 ok "y se deshace con el historial" '! curl -s $R http://prueba.localhost:8080/ | grep -q "class=\"tarjeta\"" && curl -s $R http://prueba.localhost:8080/ | grep -q "con-lateral lateral-derecha"'
+ok "las direcciones largas no ensanchan la página en el móvil" 'c=$(curl -s $R http://prueba.localhost:8080/estilo.css) && echo "$c" | grep -q "grid-template-columns:minmax(0,1fr)}}" && echo "$c" | grep -q "overflow-wrap:anywhere"'
 # 7d. temas modernos: fuentes propias publicadas con el blog y modo oscuro automático
 code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=revista -d lateral=on -d oscuro=on --data-urlencode "sobre=Soy *yo*" >/dev/null
 css=$(curl -s $R http://prueba.localhost:8080/estilo.css)

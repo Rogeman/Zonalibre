@@ -10,7 +10,7 @@ img{max-width:100%;height:auto}
 .lema{margin:.3em 0 0;opacity:.75}
 .contenedor{display:block;padding-bottom:40px}
 .con-lateral{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:40px}
-@media (max-width:760px){.con-lateral{grid-template-columns:1fr}}
+@media (max-width:760px){.con-lateral{grid-template-columns:minmax(0,1fr)}}
 .entrada{margin:0 0 48px}
 .entrada-titulo{margin:0 0 .2em;line-height:1.25}
 .entrada-titulo a{color:var(--titulo);text-decoration:none}
@@ -47,7 +47,7 @@ h1,h2,h3,.titulo-blog,.entrada-titulo{font-family:var(--fuente-titulos,var(--fue
 /* Columna lateral a la izquierda */
 .con-lateral.lateral-izquierda{grid-template-columns:260px minmax(0,1fr)}
 .lateral-izquierda .lateral{order:-1}
-@media (max-width:760px){.con-lateral.lateral-izquierda{grid-template-columns:1fr}.lateral-izquierda .lateral{order:0}}
+@media (max-width:760px){.con-lateral.lateral-izquierda{grid-template-columns:minmax(0,1fr)}.lateral-izquierda .lateral{order:0}}
 /* Portada en tarjetas */
 .tarjetas{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:24px;margin:0 0 32px}
 .tarjeta{display:flex;flex-direction:column;border:1px solid rgba(127,127,127,.25);border-radius:12px;overflow:hidden;background:rgba(127,127,127,.05)}
@@ -63,3 +63,6 @@ h1,h2,h3,.titulo-blog,.entrada-titulo{font-family:var(--fuente-titulos,var(--fue
 .lista-titulos a{color:var(--titulo);text-decoration:none;font-family:var(--fuente-titulos,var(--fuente));font-size:1.1em;font-weight:600}
 .lista-titulos a:hover{color:var(--acento)}
 .lista-titulos .fecha{margin:0}
+/* Direcciones largas y títulos de una sola palabra: que no ensanchen la página en el móvil */
+.titulo-blog,.entrada-titulo,.cuerpo,.comentario-cuerpo,.lateral{overflow-wrap:anywhere}
+@media (max-width:600px){.cabecera .titulo-blog{font-size:clamp(1.5em,8vw,2.2em)}}
