@@ -1,0 +1,5 @@
+# Aviso a los usuarios antiguos de Movable Type: una tanda de 250 cada mañana (Brevo gratis: 300 al
+# día, y quedan 50 para los correos de recuperar contraseña). Cuando no queda nadie, no hace nada.
+# Instalar en /etc/cron.d/zonalibre-aviso; quitarlo cuando el log diga «quedan 0».
+# RUST_LOG=warn: el log no guarda a quién se envía cada correo, solo el resumen y los fallos.
+0 10 * * * zonalibre cd /var/lib/zonalibre && set -a && . /etc/zonalibre/zonalibre.env && RUST_LOG=warn /usr/local/bin/zonalibre aviso-antiguos --enviar --limite 250 >> /var/lib/zonalibre/aviso-antiguos.log 2>&1
