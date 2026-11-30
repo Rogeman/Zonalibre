@@ -421,7 +421,7 @@ ok "página de estadísticas del blog" 'e=$(curl -s $R -b $J1 $P/b/prueba/estadi
 ok "enlace a estadísticas en el panel del blog" 'curl -s $R -b $J1 $P/b/prueba | grep -q "/b/prueba/estadisticas"'
 ok "sin sesión no se ven las estadísticas" '[ "$(code $P/b/prueba/estadisticas)" != 200 ]'
 # monitor: casilla «Ocultar robots» (?robots=0)
-ok "monitor con la casilla de ocultar robots" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "name=\"robots\" value=\"0\""'
+ok "monitor con la casilla de ocultar robots (sin JS en línea, que la CSP bloquea)" 'm=$(curl -s $R -b $J1 $P/admin/monitor); echo "$m" | grep -q "name=\"robots\" value=\"0\"" && echo "$m" | grep -q "data-auto" && ! echo "$m" | grep -q " on[a-z]*=\""'
 ok "monitor sin robots responde y la casilla queda marcada" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?robots=0"); echo "$m" | grep -q "value=\"0\" checked" && ! echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "tipo=editores&amp;robots=0\|tipo=editores&robots=0"'
 # con el binario (ZL_BIN, mismo entorno que el servidor) se leen unas líneas de log: un Googlebot y una persona
 if [ -n "$ZL_BIN" ]; then

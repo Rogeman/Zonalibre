@@ -10,6 +10,12 @@
     });
   });
 
+  // Formularios que se envían solos al cambiar (la casilla «Ocultar robots» del monitor).
+  // Sin JavaScript llevan su botón en <noscript>. Nada de onchange en línea: la CSP lo bloquea.
+  document.querySelectorAll("form[data-auto]").forEach(function (f) {
+    f.addEventListener("change", function () { f.submit(); });
+  });
+
   document.querySelectorAll("button[data-confirmar]").forEach(function (b) {
     b.addEventListener("click", function (e) {
       if (!confirm(b.getAttribute("data-confirmar"))) e.preventDefault();
