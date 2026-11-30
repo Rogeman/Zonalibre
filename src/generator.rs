@@ -133,6 +133,8 @@ struct PostView {
     excerpt: String,
     /// primera imagen de la entrada (para la portada en tarjetas)
     imagen: String,
+    /// la «imagen» es un vídeo subido: la tarjeta enseña su primer fotograma
+    imagen_video: bool,
     comments_enabled: bool,
     comment_count: i64,
     categorias: Vec<CatLink>,
@@ -159,12 +161,13 @@ struct CommentView {
     html: String,
 }
 
-/// Imagen para la tarjeta de una entrada, de su HTML ya saneado (vacío si no hay): la primera
-/// imagen o, si antes hay un vídeo de YouTube incrustado, su miniatura.
+/// Imagen para la tarjeta de una entrada, de su HTML ya saneado (vacío si no hay): lo primero que
+/// aparezca de una imagen, un vídeo subido (la tarjeta enseña su primer fotograma) o un vídeo de
+/// YouTube incrustado (su miniatura).
 fn primera_imagen(html: &str) -> String {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
-        regex::Regex::new(r#"(?i)<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']|<iframe\b[^>]*?\ssrc\s*=\s*["'](?:https?:)?//(?:www\.)?youtube(?:-nocookie)?\.com/embed/([A-Za-z0-9_-]{6,20})"#).unwrap()
+        regex::Regex::new(r#"(?i)<(?:img|video)\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']|<iframe\b[^>]*?\ssrc\s*=\s*["'](?:https?:)?//(?:www\.)?youtube(?:-nocookie)?\.com/embed/([A-Za-z0-9_-]{6,20})"#).unwrap()
     });
     for c in re.captures_iter(html) {
         if let Some(id) = c.get(2) {
@@ -199,6 +202,12 @@ fn sin_entidades(t: &str) -> String {
         n.and_then(char::from_u32).map(|ch| ch.to_string()).unwrap_or_else(|| c[0].to_string())
     })
     .into_owned()
+}
+
+/// ¿La imagen de la tarjeta es un vídeo subido? (por la extensión, sin el #t=… del final)
+fn es_video(url: &str) -> bool {
+    let sin = url.split(['#', '?']).next().unwrap_or("").to_ascii_lowercase();
+    [".mp4", ".webm", ".mov", ".m4v", ".ogv"].iter().any(|e| sin.ends_with(e))
 }
 
 fn excerpt(html: &str) -> String {
@@ -252,6 +261,7 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
                 more_html: p.body_more_html.clone().filter(|m| !m.trim().is_empty()),
                 excerpt: excerpt(&p.body_html),
                 imagen: primera_imagen(&p.body_html),
+                imagen_video: es_video(&primera_imagen(&p.body_html)),
                 comments_enabled: db::comentarios_abiertos(&blog, p.comments_enabled, p.published_at),
                 comment_count: *counts.get(&p.id).unwrap_or(&0),
                 categorias: cats_de.get(&p.id).map(|v| v.iter().filter_map(|&c| enlace(c)).collect()).unwrap_or_default(),
@@ -630,6 +640,10 @@ mod tests {
         assert_eq!(primera_imagen(&format!("<img src=\"/a.jpg\">{video}")), "/a.jpg");
         assert_eq!(primera_imagen(&format!("<img src=\"data:image/png;base64,xx\">{video}")), "https://i.ytimg.com/vi/gLQnHg616Qc/hqdefault.jpg");
         assert_eq!(primera_imagen(r#"<iframe src="https://player.vimeo.com/video/1"></iframe>"#), "");
+        // vídeo subido: la tarjeta lo usa (y sabe que es un vídeo)
+        let v = primera_imagen(r#"<p>a</p><video preload="metadata" controls="" src="https://b.zonalibre.org/imagenes/2023/04/x/liftpot.mp4#t=0.001"></video><img src="/a.jpg">"#);
+        assert_eq!(v, "https://b.zonalibre.org/imagenes/2023/04/x/liftpot.mp4#t=0.001");
+        assert!(es_video(&v) && es_video("/v/A.MOV") && !es_video("/a.jpg") && !es_video(""));
     }
 
     #[test]

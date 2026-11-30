@@ -52,7 +52,7 @@ h1,h2,h3,.titulo-blog,.entrada-titulo{font-family:var(--fuente-titulos,var(--fue
 .tarjetas{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:24px;margin:0 0 32px}
 .tarjeta{display:flex;flex-direction:column;border:1px solid rgba(127,127,127,.25);border-radius:12px;overflow:hidden;background:rgba(127,127,127,.05)}
 .tarjeta-imagen{display:block;aspect-ratio:16/9;overflow:hidden;background:rgba(127,127,127,.15)}
-.tarjeta-imagen img{width:100%;height:100%;object-fit:cover;display:block}
+.tarjeta-imagen img,.tarjeta-imagen video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
 .tarjeta-dentro{padding:16px 18px 18px;display:flex;flex-direction:column;flex:1}
 .tarjeta .entrada-titulo{font-size:1.2em}
 .tarjeta .resumen{margin:0 0 1em;flex:1}
