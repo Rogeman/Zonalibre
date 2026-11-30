@@ -21,12 +21,13 @@
 } %}
 {% set rq = "&robots=0" if sin_robots else "" %}
 {% set nd %}{% if sin_robots %} <span class="ayuda" title="Aquí no se puede saber si quien lo hizo era un robot">· incluye robots</span>{% endif %}{% endset %}
+{% set ndd %}{% if sin_robots %} <span class="ayuda" title="Estos datos no se guardan por visitante: los robots disfrazados de navegador siguen dentro">· incluye robots disfrazados</span>{% endif %}{% endset %}
 
 <form method="get" class="filtro-robots" data-auto>
   {% if tipo %}<input type="hidden" name="tipo" value="{{ tipo }}">{% endif %}
   <label><input type="checkbox" name="robots" value="0" {% if sin_robots %}checked{% endif %}> Ocultar robots</label>
   <noscript><button type="submit">Aplicar</button></noscript>
-  <span class="ayuda">Las páginas vistas, visitantes, blogs, páginas, procedencias y países ya cuentan solo personas (las que cargan la imagen de la baliza). La casilla quita además los robots del gráfico por horas y de los visitantes más activos.</span>
+  <span class="ayuda">Quita los robots que dicen serlo y también los disfrazados de navegador: quien en un día lee {{ disfraz_blogs }} blogs distintos o más, o {{ disfraz_paginas }} páginas o más, no cuenta como persona.</span>
 </form>
 
 <div class="cifras">
@@ -40,7 +41,7 @@
 </div>
 
 <div class="carta">
-  <h2 style="margin-top:0">Visitas por hora <span class="ayuda">últimas 48 h (UTC) · <span class="leyenda-p"></span> personas{% if not sin_robots %} · <span class="leyenda-b"></span> robots{% endif %}</span></h2>
+  <h2 style="margin-top:0">Visitas por hora{{ ndd }} <span class="ayuda">últimas 48 h (UTC) · <span class="leyenda-p"></span> personas{% if not sin_robots %} · <span class="leyenda-b"></span> robots{% endif %}</span></h2>
   <svg class="grafico" viewBox="0 0 960 135" preserveAspectRatio="none" role="img" aria-label="Visitas por hora">
     {% for b in horas %}
       {% if not sin_robots %}<rect class="g-bots" x="{{ b.x }}" y="{{ b.yb }}" width="{{ b.w }}" height="{{ b.hb }}"><title>{{ b.etiqueta }}: {{ b.bots }} robots</title></rect>{% endif %}
@@ -65,11 +66,11 @@
     <table class="mini">{% for b in top_blogs %}<tr><td><a href="https://{{ b[0] }}.{{ base_domain }}/" target="_blank" rel="noopener">{{ b[0] }}</a></td><td class="n">{{ b[1] }}</td><td class="n ayuda">{{ b[2] }} pers.</td></tr>{% else %}<tr><td class="vacio">Sin datos todavía</td></tr>{% endfor %}</table>
   </div>
   <div class="carta">
-    <h2 style="margin-top:0">Páginas más vistas hoy</h2>
+    <h2 style="margin-top:0">Páginas más vistas hoy{{ ndd }}</h2>
     <table class="mini">{% for p in top_paginas %}<tr><td class="corta"><a href="https://{{ p[0] }}.{{ base_domain }}{{ p[1] }}" target="_blank" rel="noopener">{{ p[0] }}{{ p[1] }}</a></td><td class="n">{{ p[2] }}</td></tr>{% else %}<tr><td class="vacio">Sin datos todavía</td></tr>{% endfor %}</table>
   </div>
   <div class="carta">
-    <h2 style="margin-top:0">De dónde llegan <span class="ayuda">7 días</span></h2>
+    <h2 style="margin-top:0">De dónde llegan <span class="ayuda">7 días</span>{{ ndd }}</h2>
     <table class="mini">{% for r in top_refs %}<tr><td class="corta">{{ r[0] }}</td><td class="n">{{ r[1] }}</td></tr>{% else %}<tr><td class="vacio">Sin datos todavía</td></tr>{% endfor %}</table>
   </div>
 </div>

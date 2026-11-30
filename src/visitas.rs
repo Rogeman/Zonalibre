@@ -142,6 +142,21 @@ fn re_bot() -> &'static regex::Regex {
     })
 }
 
+/// Robots disfrazados de navegador: piden la baliza como una persona, pero en un día leen
+/// páginas de muchos blogs distintos (granjas de servidores que recorren zonalibre entero) o
+/// demasiadas páginas. Un visitante (huella) que en un día llega a esto no cuenta como persona
+/// en el monitor con «Ocultar robots».
+pub const DISFRAZ_BLOGS: i64 = 8;
+pub const DISFRAZ_PAGINAS: i64 = 300;
+
+/// Condición SQL (sobre visit_visitors, con columnas day y vhash) que deja fuera a los robots
+/// disfrazados desde el día que se pase como parámetro (?).
+pub fn sql_sin_disfrazados() -> String {
+    format!(
+        "(day, vhash) NOT IN (SELECT day, vhash FROM visit_visitors WHERE day >= ? GROUP BY day, vhash HAVING COUNT(*) >= {DISFRAZ_BLOGS} OR SUM(views) >= {DISFRAZ_PAGINAS})"
+    )
+}
+
 pub fn es_bot(ua: &str) -> bool {
     let ua = ua.trim();
     ua.is_empty() || ua == "-" || re_bot().is_match(ua)
