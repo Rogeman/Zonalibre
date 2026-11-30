@@ -69,8 +69,8 @@
 .zc-ninja1, .zc-ninja2 { width: 144px; height: 144px; bottom: -14px; filter: drop-shadow(0 0 1px #ffe9b0) drop-shadow(0 0 6px rgba(255,190,90,.75)); }
 .zc-e1::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 16% 72%, rgba(255,210,120,.55), transparent 22%), radial-gradient(circle at 84% 72%, rgba(255,230,120,.55), transparent 22%); animation: zc-focos .45s ease-in-out infinite alternate; }
 @keyframes zc-focos { from { opacity: .6; } to { opacity: 1; } }
-.zc-ninja1 { left: 3%; background-image: url(/img/crea/ninja-rojo.png); transform: scaleX(-1); }
-.zc-ninja2 { right: 3%; background-image: url(/img/crea/ninja-amarillo.png); animation-delay: -.4s; }
+.zc-ninja1 { left: 3%; background-image: url(/img/crea/ninja-rojo.png?v=2); transform: scaleX(-1); }
+.zc-ninja2 { right: 3%; background-image: url(/img/crea/ninja-amarillo.png?v=2); animation-delay: -.4s; }
 .zc-flash { position: absolute; inset: 0; background: #cfe0ff; opacity: 0; animation: zc-relampago 1.6s steps(1) infinite; }
 @keyframes zc-relampago { 0%,100% { opacity: 0; } 4% { opacity: .55; } 7% { opacity: 0; } 10% { opacity: .35; } 13% { opacity: 0; } }
 /* 2: persecución: la ciudad pasa, la moto huye y el coche patrulla aprieta */
@@ -108,7 +108,7 @@
 
 <body bgcolor="#CCCCCC">
 <div class="zl-movil">
-  <a href="/"><img class="cab" src="https://www.zonalibre.org/randomcabecera.jpg" alt="zonalibre.org"></a>
+  <a href="https://www.zonalibre.org/" aria-label="zonalibre.org, página principal" title="zonalibre.org, página principal" style="display:block;cursor:pointer;text-decoration:none"><img class="cab" src="https://www.zonalibre.org/randomcabecera.jpg" alt="zonalibre.org, página principal"></a>
   <nav><a href="/">Principal</a><a href="zonalibre.html">¿Qué es ZL?</a><a href="blog.html">¿Qué es un blog?</a><a href="blogs.html">Listado de blogs</a><a href="faq.html">FAQ</a></nav>
   {{ boton(registro, "crea") }}
   <h2>Últimos posts en Zonalibre</h2>
@@ -121,7 +121,7 @@
   <tr>
     <td><table width="100%" border="0" cellspacing="0" cellpadding="0">
         <tr>
-          <td height="100" class="lineaInferior"><img src="https://www.zonalibre.org/randomcabecera.jpg" width="750" height="100">
+          <td height="100" class="lineaInferior"><a href="https://www.zonalibre.org/" aria-label="zonalibre.org, página principal" title="zonalibre.org, página principal" style="display:block;cursor:pointer;text-decoration:none"><img src="https://www.zonalibre.org/randomcabecera.jpg" width="750" height="100" border="0" alt="zonalibre.org, página principal" style="display:block"></a>
 </td>
         </tr>
 <tr>
