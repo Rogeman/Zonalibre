@@ -33,3 +33,8 @@ if ! curl -sf -o /dev/null -H "Host: panel.zonalibre.org" http://127.0.0.1:8080/
 fi
 echo "OK: $(systemctl is-active zonalibre)"'
 echo "== Desplegado $REV"
+
+# Lo que está en producción también tiene que estar en GitHub.
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+echo "== Subiendo $BRANCH a GitHub"
+git push origin "$BRANCH" || echo "AVISO: no se pudo subir a GitHub; hazlo a mano con: git push origin $BRANCH"
