@@ -267,13 +267,33 @@ pub async fn register(
     if nombre.is_empty() || nombre.chars().count() > 60 {
         return err("Pon un nombre para mostrar (máximo 60 caracteres).");
     }
+    // Una cuenta nueva que nunca confirmó su email no bloquea ese email (ni el nombre de usuario)
+    // para siempre: pasado el plazo del enlace de confirmación (y sin otro reenviado que siga vigente)
+    // se borra y se puede registrar otra vez.
+    // Nunca las importadas de Movable Type (siguen sin confirmar hasta que su dueño recupera la
+    // contraseña), ni las que ya están en algún blog.
+    let liberadas = sqlx::query(
+        "DELETE FROM users WHERE (username = ? OR email = ?) AND email_verified = 0 AND legacy_mt_id IS NULL
+           AND is_admin = 0 AND created_at < ? AND NOT EXISTS (SELECT 1 FROM blog_members m WHERE m.user_id = users.id)
+           AND NOT EXISTS (SELECT 1 FROM email_tokens t WHERE t.user_id = users.id AND t.kind = 'verify' AND t.expires_at > ?)",
+    )
+    .bind(&usuario)
+    .bind(&email)
+    .bind(db::now() - chrono::Duration::hours(CADUCA_SIN_CONFIRMAR_HORAS))
+    .bind(db::now())
+    .execute(&st.db)
+    .await?
+    .rows_affected();
+    if liberadas > 0 {
+        tracing::info!("registro: borradas {liberadas} cuentas sin confirmar que ocupaban «{usuario}» o su email");
+    }
     let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE username = ? OR email = ?")
         .bind(&usuario)
         .bind(&email)
         .fetch_optional(&st.db)
         .await?;
     if exists.is_some() {
-        return err("Ese usuario o email ya está registrado.");
+        return err("Ese usuario o email ya está registrado. Si el email es tuyo, puedes recuperar la contraseña.");
     }
     let first: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(&st.db).await?;
     let uid: i64 = sqlx::query_scalar(
@@ -294,8 +314,11 @@ pub async fn register(
     Ok((jar.add(session_cookie(&st, token)), Redirect::to("/?ok=registrado")).into_response())
 }
 
+/// Horas que dura el enlace de confirmación; pasadas, una cuenta sin confirmar se puede pisar al registrarse.
+const CADUCA_SIN_CONFIRMAR_HORAS: i64 = 48;
+
 async fn send_verification(st: &AppState, uid: i64, email: &str) -> Result<(), AppError> {
-    let t = auth::create_email_token(&st.db, uid, "verify", 48).await?;
+    let t = auth::create_email_token(&st.db, uid, "verify", CADUCA_SIN_CONFIRMAR_HORAS).await?;
     let link = format!("{}/verificar?t={t}", st.cfg.panel_url);
     mailer::send(&st.cfg, email, "Confirma tu email en zonalibre", &format!("Hola,\n\nPara confirmar tu email abre este enlace:\n{link}\n\nCaduca en 48 horas.")).await;
     Ok(())
