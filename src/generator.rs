@@ -51,6 +51,13 @@ pub fn fecha_larga(d: &chrono::NaiveDateTime) -> String {
     format!("{} de {} de {}", d.day(), MESES[d.month0() as usize], d.year())
 }
 
+/// Fecha compacta para listas (el archivo): «28 ene 2003»
+pub fn fecha_corta(d: &chrono::NaiveDateTime) -> String {
+    use chrono::Datelike;
+    let mes: String = MESES[d.month0() as usize].chars().take(3).collect();
+    format!("{} {mes} {}", d.day(), d.year())
+}
+
 /// Fecha para Atom: 2024-05-01T10:00:00Z
 fn rfc3339(d: &chrono::NaiveDateTime) -> String {
     d.format("%Y-%m-%dT%H:%M:%SZ").to_string()
@@ -125,7 +132,8 @@ struct PostView {
     title: String,
     url: String,
     date: String,
-    day: String,
+    /// fecha compacta («28 ene 2003»), para el archivo
+    fecha_corta: String,
     author: String,
     html: String,
     /// continuación («Seguir leyendo»): solo en la página de la entrada
@@ -255,7 +263,7 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
                 title: p.title.clone(),
                 url: post_path(p),
                 date: p.published_at.as_ref().map(fecha_larga).unwrap_or_default(),
-                day: pd.map(|d| d.format("%d").to_string()).unwrap_or_default(),
+                fecha_corta: pd.as_ref().map(fecha_corta).unwrap_or_default(),
                 author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
                 html: p.body_html.clone(),
                 more_html: p.body_more_html.clone().filter(|m| !m.trim().is_empty()),
@@ -623,6 +631,13 @@ mod tests {
         assert_eq!(safe_file(r, "/").unwrap(), Path::new("/x/index.html"));
         assert!(safe_file(r, "/../etc/passwd").is_err());
         assert!(safe_file(r, "/a/../../b").is_err());
+    }
+    #[test]
+    fn fecha_corta_del_archivo() {
+        let d = chrono::NaiveDate::from_ymd_opt(2003, 1, 8).unwrap().and_hms_opt(10, 0, 0).unwrap();
+        assert_eq!(fecha_corta(&d), "8 ene 2003");
+        let d = chrono::NaiveDate::from_ymd_opt(2003, 9, 28).unwrap().and_hms_opt(0, 0, 0).unwrap();
+        assert_eq!(fecha_corta(&d), "28 sep 2003");
     }
     #[test]
     fn resumen_sin_entidades() {

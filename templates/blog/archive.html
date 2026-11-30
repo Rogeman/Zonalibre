@@ -11,7 +11,7 @@
 {% for m in months %}
 <section class="mes">
   <h2>{{ m.label }}</h2>
-  <ul>{% for p in m.posts %}<li><a href="{{ p.url }}">{{ p.title|titulo }}</a> <span class="fecha">{{ p.day }}</span></li>{% endfor %}</ul>
+  <ul>{% for p in m.posts %}<li><a href="{{ p.url }}">{{ p.title|titulo }}</a> <span class="fecha archivo-meta"><time>{{ p.fecha_corta }}</time>{% if p.comment_count %} · {{ p.comment_count }} comentario{% if p.comment_count != 1 %}s{% endif %}{% endif %}</span></li>{% endfor %}</ul>
 </section>
 {% else %}
 <p class="vacio">Todavía no hay entradas.</p>

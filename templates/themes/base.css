@@ -35,6 +35,8 @@ img{max-width:100%;height:auto}
 .aviso,.vacio{opacity:.75;font-style:italic}
 .pie{padding:24px 0;font-size:.85em;opacity:.7;border-top:1px solid rgba(127,127,127,.25)}
 .mes ul{padding-left:1.1em}
+.mes li{margin:.3em 0}
+.archivo-meta{margin:0 0 0 .35em;white-space:nowrap}
 .cabecera-categoria{margin-bottom:1.5em}.cabecera-categoria h1{margin:.1em 0}
 /* Títulos con su propia tipografía */
 h1,h2,h3,.titulo-blog,.entrada-titulo{font-family:var(--fuente-titulos,var(--fuente))}
