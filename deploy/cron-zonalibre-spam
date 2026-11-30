@@ -1,0 +1,5 @@
+# Comentarios marcados como spam: se borran solos a los 30 días (hasta entonces el autor
+# puede sacar alguno de la papelera de spam en el panel). El spam anterior al 30/11/2026
+# está copiado en /var/lib/zonalibre/copias/comentarios-spam-20261130.sql.gz.
+# Instalar en /etc/cron.d/zonalibre-spam
+30 4 * * * root mysql zonalibre -e "DELETE FROM comments WHERE status = 'spam' AND created_at < NOW() - INTERVAL 30 DAY"
