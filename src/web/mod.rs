@@ -39,6 +39,8 @@ pub struct AppState {
 pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
     // al publicar desde el panel se avisa al hub WebSub (ver feeds.rs)
     crate::feeds::AVISAR_HUB.store(cfg.websub_avisar, std::sync::atomic::Ordering::Relaxed);
+    // el logo del panel lleva a la portada pública (www), sacada de la configuración
+    let _ = WWW_URL.set(format!("{}/", cfg.blog_url("www")));
     let state = AppState { cfg: Arc::new(cfg.clone()), db, limiter: Arc::new(RateLimiter::default()) };
     let panel = Router::new()
         .route("/", get(panel::home))
@@ -230,6 +232,9 @@ async fn serve_blog_file(cfg: &Config, blog: &str, path: &str) -> Response {
 
 // ---------- plantillas del panel ----------
 
+/// Portada pública (www); se fija al arrancar el servidor.
+static WWW_URL: OnceLock<String> = OnceLock::new();
+
 pub fn panel_env() -> &'static Environment<'static> {
     static ENV: OnceLock<Environment<'static>> = OnceLock::new();
     ENV.get_or_init(|| {
@@ -240,6 +245,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         // versión de los ficheros estáticos: cambia cuando cambia su contenido (evita cachés viejas)
         let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js")));
         e.add_global("asset_v", v[..10].to_string());
+        e.add_global("www_url", WWW_URL.get().cloned().unwrap_or_else(|| "https://www.zonalibre.org/".into()));
         macro_rules! t {
             ($($n:literal),*) => { $( e.add_template($n, include_str!(concat!("../../templates/panel/", $n))).unwrap(); )* };
         }

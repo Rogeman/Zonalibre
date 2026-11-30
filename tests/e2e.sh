@@ -245,7 +245,9 @@ ok "el enlace solo vale una vez" 'curl -s $R -X POST $P/restablecer -d t=${ENL#*
 code -b $J1 -X POST $P/salir -d csrf=$T >/dev/null
 ok "tras salir, la cookie vieja no vale" '[ "$(code -b $J1 $P/b/prueba)" = 303 ]'
 ok "login malo" 'curl -s $R -X POST $P/entrar -d usuario=roge -d password=mala | grep -q "incorrectos"'
+ok "el logo del panel lleva a la portada de www" 'curl -s $R $P/entrar | grep -q "class=\"marca\" href=\"http://www.localhost:8080/\""'
 ok "login bueno" '[ "$(code -c $J1 -X POST $P/entrar -d usuario=roge -d password=unacontrasenalarga)" = 303 ] && [ "$(code -b $J1 $P/b/prueba)" = 200 ]'
+ok "la barra tiene «Mis blogs» hacia el panel" 'curl -s $R -b $J1 $P/cuenta | grep -q "<a href=\"/\">Mis blogs</a>"'
 ok "cabeceras de seguridad en el panel" 'curl -s $R -I $P/entrar | grep -qi "content-security-policy"'
 # 11. títulos con etiquetas de formato: se aplican, saneadas
 T=$(csrf $J1)

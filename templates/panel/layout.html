@@ -8,9 +8,10 @@
 </head>
 <body>
 <header class="barra">
-  <a class="marca" href="/"><picture><source srcset="/static/marca-oscuro.png?v={{ asset_v }}" media="(prefers-color-scheme: dark)"><img src="/static/marca-claro.png?v={{ asset_v }}" alt="zonalibre.org" height="28"></picture></a>
+  <a class="marca" href="{{ www_url }}"><picture><source srcset="/static/marca-oscuro.png?v={{ asset_v }}" media="(prefers-color-scheme: dark)"><img src="/static/marca-claro.png?v={{ asset_v }}" alt="zonalibre.org" height="28"></picture></a>
   {% if user %}
   <nav>
+    <a href="/">Mis blogs</a>
     {% for b in blogs %}<a href="/b/{{ b.name }}" {% if blog and blog.name == b.name %}class="activo"{% endif %}>{{ b.title }}</a>{% endfor %}
     <a href="/blogs/nuevo">+ Blog</a>
     {% if user.is_admin %}<a href="/admin">Admin</a>{% endif %}
