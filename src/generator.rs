@@ -166,11 +166,34 @@ fn primera_imagen(html: &str) -> String {
     re.captures(html).map(|c| c[1].replace("&amp;", "&")).filter(|u| !u.starts_with("data:")).unwrap_or_default()
 }
 
+/// Texto con entidades HTML (&amp;, &nbsp;, &#39;, &#x2019;...) → texto normal
+fn sin_entidades(t: &str) -> String {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]{2,8});").unwrap());
+    re.replace_all(t, |c: &regex::Captures| {
+        let e = &c[1];
+        let n = if let Some(h) = e.strip_prefix("#x").or_else(|| e.strip_prefix("#X")) {
+            u32::from_str_radix(h, 16).ok()
+        } else if let Some(d) = e.strip_prefix('#') {
+            d.parse().ok()
+        } else {
+            match e {
+                "amp" => Some(38), "lt" => Some(60), "gt" => Some(62), "quot" => Some(34), "apos" => Some(39),
+                "nbsp" => Some(32), "hellip" => Some(0x2026), "mdash" => Some(0x2014), "ndash" => Some(0x2013),
+                "laquo" => Some(0xab), "raquo" => Some(0xbb), "iexcl" => Some(0xa1), "iquest" => Some(0xbf),
+                _ => None,
+            }
+        };
+        n.and_then(char::from_u32).map(|ch| ch.to_string()).unwrap_or_else(|| c[0].to_string())
+    })
+    .into_owned()
+}
+
 fn excerpt(html: &str) -> String {
     let text = ammonia::Builder::empty().clean(html).to_string();
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     // ammonia devuelve entidades HTML; el título/descripción se vuelve a escapar en la plantilla
-    let text = text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"");
+    let text = sin_entidades(&text);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out: String = text.chars().take(160).collect();
     if text.chars().count() > 160 {
         out.push('…');
@@ -579,6 +602,11 @@ mod tests {
         assert!(safe_file(r, "/../etc/passwd").is_err());
         assert!(safe_file(r, "/a/../../b").is_err());
     }
+    #[test]
+    fn resumen_sin_entidades() {
+        assert_eq!(excerpt("<p>Llevo 13 años trabajando en&nbsp;<a href=\"x\">Lledias</a> &amp; más: it&#39;s, it&#x2019;s &copy;</p>"), "Llevo 13 años trabajando en Lledias & más: it's, it’s ©");
+    }
+
     #[test]
     fn primera_imagen_de_la_entrada() {
         assert_eq!(primera_imagen(r#"<p>hola</p><img alt="x" src="/imagenes/2026/11/a.jpg"><img src="b.png">"#), "/imagenes/2026/11/a.jpg");
