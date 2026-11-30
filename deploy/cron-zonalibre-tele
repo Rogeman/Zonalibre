@@ -1,0 +1,3 @@
+# Tele-caca del blog roge: 15 fotos nuevas al azar de las galerías cada minuto (antes era PHP).
+# Instalar en /etc/cron.d/zonalibre-tele
+* * * * * roge /usr/local/sbin/zonalibre-tele
