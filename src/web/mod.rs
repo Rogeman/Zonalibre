@@ -102,6 +102,8 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/static/comentar.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/comentar.js")) }))
         .route("/static/editor.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/editor.js")) }))
         .route("/static/fuentes.css", get(|| async { static_file("text/css", fuentes_css()) }))
+        .route("/static/marca-claro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-claro.png")) }))
+        .route("/static/marca-oscuro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-oscuro.png")) }))
         .route("/static/fuentes/{fichero}", get(fuente))
         .route("/static/aspecto.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/aspecto.js")) }))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
@@ -135,6 +137,11 @@ async fn fuente(axum::extract::Path(fichero): axum::extract::Path<String>) -> Re
         Some(b) => ([(header::CONTENT_TYPE, "font/woff2"), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")], b).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// Una imagen PNG que va dentro del binario (la marca del panel)
+fn imagen_estatica(b: &'static [u8]) -> Response {
+    ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "public, max-age=86400")], b).into_response()
 }
 
 fn static_file(ct: &'static str, body: &'static str) -> Response {

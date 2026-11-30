@@ -4,7 +4,9 @@
 body{margin:0;background:var(--fondo);color:var(--texto);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--acento)}
 .barra{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:10px 16px;background:var(--carta);border-bottom:1px solid var(--linea)}
-.marca{font-size:20px;text-decoration:none;color:var(--texto)}.marca b{color:var(--acento)}
+/* la marca: el logo de zonalibre.org (letra Pricedown, naranja y gris) pintado como imagen; ver deploy/marca/hacer-marca.py */
+.marca{display:inline-flex;align-items:center;line-height:0;text-decoration:none}
+.marca img{display:block;height:28px;width:auto;filter:drop-shadow(0 0 4px rgba(247,147,30,.35))}
 .barra nav{display:flex;flex-wrap:wrap;gap:4px 14px;flex:1}
 .barra nav a{text-decoration:none;color:var(--suave)}.barra nav a.activo{color:var(--texto);font-weight:600}
 .cuenta{display:flex;gap:12px;align-items:center}.cuenta form{margin:0}

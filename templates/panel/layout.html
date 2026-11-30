@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="barra">
-  <a class="marca" href="/">zona<b>libre</b></a>
+  <a class="marca" href="/"><picture><source srcset="/static/marca-oscuro.png?v={{ asset_v }}" media="(prefers-color-scheme: dark)"><img src="/static/marca-claro.png?v={{ asset_v }}" alt="zonalibre.org" height="28"></picture></a>
   {% if user %}
   <nav>
     {% for b in blogs %}<a href="/b/{{ b.name }}" {% if blog and blog.name == b.name %}class="activo"{% endif %}>{{ b.title }}</a>{% endfor %}
