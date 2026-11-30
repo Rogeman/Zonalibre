@@ -253,7 +253,14 @@ ok "MCP: imagen de cabecera" '[ -n "$IMG" ] && mcp $TOK "{\"jsonrpc\":\"2.0\",\"
 ok "MCP: la cabecera solo con imágenes del blog" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":72,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"cabecera_imagen\":\"imagenes/../../x.png\"}}}" | grep -q "\"isError\":true"'
 ok "MCP: tema moderno con modo oscuro" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":74,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"tema\":\"moderno\",\"fuente\":\"\",\"oscuro\":true}}}" | grep -q guardado && c=$(curl -s $R http://prueba.localhost:8080/estilo.css) && echo "$c" | grep -q "prefers-color-scheme:dark" && echo "$c" | grep -q "/fuentes/inter-latin-wght-normal.woff2"'
 ok "MCP: ver_aspecto da las sugerencias de cada tema" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":75,\"method\":\"tools/call\",\"params\":{\"name\":\"ver_aspecto\",\"arguments\":{}}}" | grep -q "sugerencias"'
-mcp $TOK '{"jsonrpc":"2.0","id":73,"method":"tools/call","params":{"name":"cambiar_aspecto","arguments":{"cabecera_imagen":"","lateral":true,"tema":"clasico","oscuro":false}}}' >/dev/null
+ma=$(mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":76,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"diseno\":\"tema\",\"tema\":\"revista\",\"aplicar_sugerencias\":true,\"acento\":\"#123456\"}}}")
+c=$(curl -s $R http://prueba.localhost:8080/estilo.css); pg=$(curl -s $R http://prueba.localhost:8080/)
+ok "MCP: el tema con lo que propone (colores y ancho)" 'echo "$ma" | grep -q guardado && echo "$c" | grep -q -- "--acento:#123456" && echo "$c" | grep -q -- "--ancho:1100px"'
+ok "MCP: el tema con lo que propone (modo oscuro)" 'echo "$c" | grep -q "prefers-color-scheme:dark"'
+ok "MCP: el tema con lo que propone (cabecera y columna)" 'echo "$pg" | grep -q "<header class=\"cabecera[a-z -]* centrada\">" && ! echo "$pg" | grep -q "con-lateral"'
+ok "MCP: sin plantilla propia no se puede pasar a ella" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"diseno\":\"plantilla\"}}}" | grep -q "no tiene plantilla propia"'
+ok "MCP: las instrucciones explican cómo diseñar" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":78,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"e2e\",\"version\":\"1\"}}}" | grep -q "DISEÑAR EL BLOG"'
+mcp $TOK '{"jsonrpc":"2.0","id":73,"method":"tools/call","params":{"name":"cambiar_aspecto","arguments":{"cabecera_imagen":"","lateral":true,"tema":"clasico","oscuro":false,"listado":"completo","cabecera_centrada":false,"ancho":1000}}}' >/dev/null
 echo "$PNG" | base64 -d > $S/p.png
 echo R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7 | base64 -d > $S/a.gif
 SUB=$(mcp $TOK '{"jsonrpc":"2.0","id":71,"method":"tools/call","params":{"name":"preparar_subida","arguments":{}}}' | grep -o "$P/mcp/subir/[0-9a-f.]*" | head -1)
