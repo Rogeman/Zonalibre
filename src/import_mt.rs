@@ -165,6 +165,20 @@ pub fn https_zonalibre(html: &str) -> String {
 }
 
 /// Carpeta antigua -> nombre de subdominio válido.
+/// La carpeta que da nombre a un blog: la última de su ruta en Movable Type, saltando las genéricas
+/// de los alojamientos (/opt/kungfulife/public_html → kungfulife). `www` no se salta: en zonalibre
+/// blog/www/ era una carpeta de verdad.
+pub fn carpeta_del_blog(site_path: &str) -> String {
+    const GENERICAS: &[&str] = &["public_html", "public-html", "htdocs", "httpdocs", "html", "public", "web", "site"];
+    site_path
+        .split(['/', '\\'])
+        .filter(|c| !c.is_empty())
+        .rev()
+        .find(|c| !GENERICAS.iter().any(|g| g.eq_ignore_ascii_case(c)))
+        .unwrap_or("")
+        .to_string()
+}
+
 pub fn blog_name_from_dir(dir: &str) -> String {
     let mut n: String = deunicode::deunicode(dir)
         .to_lowercase()
@@ -333,10 +347,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
     )
     .fetch_all(&src)
     .await?;
-    let dir_of = |b: &MtBlog| -> String {
-        let p = b.blog_site_path.clone().unwrap_or_default();
-        p.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string()
-    };
+    let dir_of = |b: &MtBlog| carpeta_del_blog(b.blog_site_path.as_deref().unwrap_or(""));
     if !opts.only.is_empty() {
         blogs.retain(|b| opts.only.iter().any(|o| o.eq_ignore_ascii_case(&dir_of(b))));
     }
@@ -723,6 +734,17 @@ mod tests {
         assert_eq!(html_to_text("Hola <b>tú</b><br />¿qué tal? &amp; <a href=\"http://x\">enlace</a>"), "Hola tú\n¿qué tal? & enlace");
         assert_eq!(html_to_text("&lt;script&gt;"), "<script>");
         assert_eq!(html_to_text("mañana & año &x"), "mañana & año &x");
+    }
+
+    #[test]
+    fn carpetas_de_los_blogs() {
+        assert_eq!(carpeta_del_blog("/opt/kungfulife/public_html"), "kungfulife");
+        assert_eq!(carpeta_del_blog("/opt/kungfulife/public_html/"), "kungfulife");
+        assert_eq!(carpeta_del_blog("/var/www/foo/htdocs"), "foo");
+        assert_eq!(carpeta_del_blog("/opt/zonalibre/produccion/www/html/blog/lagranota/"), "lagranota");
+        assert_eq!(carpeta_del_blog("/opt/zonalibre/produccion/www/html/blog/www/"), "www");
+        assert_eq!(carpeta_del_blog(""), "");
+        assert_eq!(blog_name_from_dir(&carpeta_del_blog("/home/x/Public_HTML")), "blog-x");
     }
 
     #[test]
