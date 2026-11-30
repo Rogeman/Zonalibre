@@ -24,10 +24,10 @@
 <div class="galeria">
   {% for i in images %}
   <figure class="carta">
-    <a href="{{ i.url }}" target="_blank" rel="noopener"><img src="{{ i.url }}" alt="" loading="lazy"></a>
+    <a href="{{ i.url }}" target="_blank" rel="noopener">{% if i.video %}<video src="{{ i.url }}#t=0.1" muted playsinline preload="metadata"></video><span class="es-video">▶ vídeo</span>{% else %}<img src="{{ i.url }}" alt="" loading="lazy">{% endif %}</a>
     <figcaption>
       <input type="text" value="{{ i.url }}" readonly class="copiar" title="Pulsa para copiar la dirección">
-      <span class="ayuda">{{ i.width }}×{{ i.height }} · {{ i.kb }} KB{% if i.uploader %} · {{ i.uploader }}{% endif %}</span>
+      <span class="ayuda">{% if i.width %}{{ i.width }}×{{ i.height }} · {% endif %}{{ i.kb }} KB{% if i.uploader %} · {{ i.uploader }}{% endif %}</span>
       {% if i.can_delete %}
       <form method="post" action="/b/{{ blog.name }}/imagenes/{{ i.id }}/borrar" data-confirmar="¿Borrar esta imagen? Si alguna entrada la usa, dejará de verse.">
         <input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Borrar</button>

@@ -100,6 +100,12 @@ pub struct Flash {
     ok: String,
 }
 
+/// ¿Es un vídeo, por la extensión del fichero?
+fn es_video(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    [".mp4", ".m4v", ".webm", ".mov", ".ogv"].iter().any(|e| p.ends_with(e))
+}
+
 pub async fn list(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<Flash>) -> R {
     let (blog, role) = access(&st, &s, &name).await?;
     let rows = sqlx::query_as::<_, MediaRow>(
@@ -115,6 +121,8 @@ pub async fn list(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<St
         .map(|m| {
             context! {
                 url => format!("{blog_url}/{}", m.path),
+                // los vídeos (importados o subidos con las entradas) se enseñan como vídeo, no como imagen rota
+                video => es_video(&m.path),
                 can_delete => role == "owner" || m.user_id == Some(s.user.id),
                 kb => m.bytes / 1024,
                 ..minijinja::Value::from(Serde(m))
