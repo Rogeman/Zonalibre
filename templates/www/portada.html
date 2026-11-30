@@ -60,7 +60,8 @@
 .zl-crea:hover .zc-e3, .zl-crea:focus-visible .zc-e3 { animation: zc-ciclo 9s linear 6s infinite; }
 @keyframes zc-ciclo { 0% { opacity: 0; } 2% { opacity: 1; } 32% { opacity: 1; } 34% { opacity: 0; } 100% { opacity: 0; } }
 .zc-pix { image-rendering: pixelated; image-rendering: crisp-edges; }
-.zc-cubre { position: absolute; inset: 0; background-size: cover; background-position: 50% 62%; }
+/* los fondos miden 320x45 y se ven a 2 aumentos: en escritorio enteros y en móvil su parte central */
+.zc-cubre { position: absolute; inset: 0; background-size: cover; background-position: 50% 100%; }
 /* sprites: tira de 8 fotogramas en horizontal; se recorre a 10 fps */
 .zc-spr { position: absolute; bottom: 0; background-repeat: no-repeat; background-size: 800% 100%; image-rendering: pixelated; image-rendering: crisp-edges; animation: zc-fotogramas .8s steps(8, jump-none) infinite; }
 @keyframes zc-fotogramas { from { background-position: 0 0; } to { background-position: 100% 0; } }
@@ -83,9 +84,9 @@
 @keyframes zc-sirena { 0% { filter: drop-shadow(0 -3px 5px #f22); } 50% { filter: drop-shadow(0 -3px 5px #28f); } }
 /* 3: la exploradora huye del pedrusco, que rueda detrás; tiembla todo */
 .zc-e3 .zc-cubre { animation: zc-terremoto .16s linear infinite; }
-.zc-explo { left: 0; filter: drop-shadow(0 0 1px #fff2d0) drop-shadow(0 0 4px rgba(255,200,120,.7)); width: 96px; height: 96px; bottom: -6px; background-image: url(/img/crea/exploradora.png); }
-.zc-roca { right: 10px; width: 80px; height: 80px; bottom: -8px; background-image: url(/img/crea/roca.png); animation: zc-fotogramas .5s steps(8, jump-none) infinite reverse, zc-persigue 1.5s ease-in-out infinite alternate; }
-@keyframes zc-terremoto { 0%,100% { transform: translate(0,0) scale(1.05); } 25% { transform: translate(-1%,.6%) scale(1.05); } 50% { transform: translate(.8%,-.6%) scale(1.05); } 75% { transform: translate(-.6%,-.4%) scale(1.05); } }
+.zc-explo { left: 0; filter: drop-shadow(0 0 1px #fff2d0) drop-shadow(0 0 4px rgba(255,200,120,.7)); width: 96px; height: 96px; bottom: -4px; background-image: url(/img/crea/exploradora.png); }
+.zc-roca { right: 10px; width: 80px; height: 80px; bottom: 0; background-image: url(/img/crea/roca.png); animation: zc-fotogramas .5s steps(8, jump-none) infinite reverse, zc-persigue 1.5s ease-in-out infinite alternate; }
+@keyframes zc-terremoto { 0%,100% { transform: translate(0,0) scale(1.02); } 25% { transform: translate(-2px,1px) scale(1.02); } 50% { transform: translate(2px,-1px) scale(1.02); } 75% { transform: translate(-1px,-1px) scale(1.02); } }
 @keyframes zc-persigue { from { translate: 6px 0; } to { translate: -36px 0; } }
 /* pantallas táctiles: no hay ratón, así que las escenas van siempre */
 @media (hover: none) {
