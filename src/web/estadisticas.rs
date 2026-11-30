@@ -25,6 +25,9 @@ fn desde() -> NaiveDate {
 #[derive(Deserialize, Default)]
 pub struct Periodo {
     dias: Option<i64>,
+    /// "0": casilla «Ocultar robots disfrazados» (ver visitas::sql_sin_disfrazados)
+    #[serde(default)]
+    robots: String,
 }
 
 /// Una fila de lista: texto, enlace (opcional), número, porcentaje del total y un dato extra
@@ -135,21 +138,30 @@ pub async fn estadisticas(State(st): State<AppState>, Auth(s): Auth, Path(name):
     let largo = (hoy - ini).num_days() + 1;
     let ini_ant = ini - Duration::days(largo);
     let hay_anterior = ini_ant >= desde();
+    // Con la casilla, fuera los robots disfrazados de navegador (ver visitas::sql_sin_disfrazados)
+    // en todo lo que se guarda por visitante. Siempre lleva un parámetro (?) más: el primer día.
+    let sin_robots = q.robots == "0";
+    let nd: String = if sin_robots { format!(" AND {}", crate::visitas::sql_sin_disfrazados()) } else { " AND ? IS NOT NULL".into() };
+    let nd = nd.as_str();
 
     // --- cifras
     let vistas = |a: NaiveDate, z: NaiveDate| {
-        sqlx::query_scalar::<_, Option<i64>>("SELECT CAST(SUM(views) AS SIGNED) FROM visit_days WHERE blog = ? AND day >= ? AND day <= ?")
-            .bind(b.clone()).bind(a).bind(z).fetch_one(dbp)
+        let sql = if sin_robots {
+            format!("SELECT CAST(SUM(views) AS SIGNED) FROM visit_visitors WHERE blog = ? AND day >= ? AND day <= ?{nd}")
+        } else {
+            format!("SELECT CAST(SUM(views) AS SIGNED) FROM visit_days WHERE blog = ? AND day >= ? AND day <= ?{nd}")
+        };
+        sqlx::query_scalar::<_, Option<i64>>(sqlx::AssertSqlSafe(sql)).bind(b.clone()).bind(a).bind(z).bind(a).fetch_one(dbp)
     };
     let visitantes = |a: NaiveDate, z: NaiveDate| {
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(DISTINCT vhash) FROM visit_visitors WHERE blog = ? AND day >= ? AND day <= ? AND views > 0")
-            .bind(b.clone()).bind(a).bind(z).fetch_one(dbp)
+        let sql = format!("SELECT COUNT(DISTINCT vhash) FROM visit_visitors WHERE blog = ? AND day >= ? AND day <= ? AND views > 0{nd}");
+        sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).bind(b.clone()).bind(a).bind(z).bind(a).fetch_one(dbp)
     };
     let visitas = |a: NaiveDate, z: NaiveDate| {
-        sqlx::query_as::<_, (i64, Option<i64>, Option<i64>)>(
-            "SELECT COUNT(*), CAST(SUM(pages) AS SIGNED), CAST(SUM(pages = 1) AS SIGNED) FROM visit_sessions WHERE blog = ? AND day >= ? AND day <= ?",
-        )
-        .bind(b.clone()).bind(a).bind(z).fetch_one(dbp)
+        let sql = format!(
+            "SELECT COUNT(*), CAST(SUM(pages) AS SIGNED), CAST(SUM(pages = 1) AS SIGNED) FROM visit_sessions WHERE blog = ? AND day >= ? AND day <= ?{nd}"
+        );
+        sqlx::query_as::<_, (i64, Option<i64>, Option<i64>)>(sqlx::AssertSqlSafe(sql)).bind(b.clone()).bind(a).bind(z).bind(a).fetch_one(dbp)
     };
     let fin_ant = ini - Duration::days(1);
     let v_vistas = vistas(ini, hoy).await?.unwrap_or(0);
@@ -167,14 +179,14 @@ pub async fn estadisticas(State(st): State<AppState>, Auth(s): Auth, Path(name):
             .bind(&b).bind(ini).fetch_one(dbp).await?;
     let lectura = duracion(segs.unwrap_or(0) / medidas.unwrap_or(0).max(1));
     // vuelven: visitantes del periodo que ya habían venido otro día antes
-    let vuelven: i64 = sqlx::query_scalar(
+    let vuelven: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(DISTINCT v.vhash) FROM visit_visitors v WHERE v.blog = ? AND v.day >= ? AND v.views > 0
-         AND EXISTS (SELECT 1 FROM visit_visitors w WHERE w.vhash = v.vhash AND w.blog = v.blog AND w.views > 0 AND w.day < v.day)",
-    )
-    .bind(&b).bind(ini).fetch_one(dbp).await?;
+         AND EXISTS (SELECT 1 FROM visit_visitors w WHERE w.vhash = v.vhash AND w.blog = v.blog AND w.views > 0 AND w.day < v.day){nd}"
+    )))
+    .bind(&b).bind(ini).bind(ini).fetch_one(dbp).await?;
     let vuelven_pct = if v_visitantes > 0 { (vuelven as f64 * 100.0 / v_visitantes as f64).round() as i64 } else { 0 };
-    let ahora_mismo: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT vhash) FROM visit_sessions WHERE blog = ? AND last_at >= ?")
-        .bind(&b).bind(ahora - Duration::minutes(30)).fetch_one(dbp).await?;
+    let ahora_mismo: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(DISTINCT vhash) FROM visit_sessions WHERE blog = ? AND last_at >= ?{nd}")))
+        .bind(&b).bind(ahora - Duration::minutes(30)).bind(hoy - Duration::days(1)).fetch_one(dbp).await?;
     let feeds: Vec<(String, i64)> = sqlx::query_as(
         "SELECT service, MAX(subscribers) FROM visit_feeds WHERE blog = ? AND day >= ? GROUP BY service ORDER BY 2 DESC",
     )
@@ -182,10 +194,12 @@ pub async fn estadisticas(State(st): State<AppState>, Auth(s): Auth, Path(name):
     let suscriptores: i64 = feeds.iter().map(|f| f.1).sum();
 
     // --- gráficos
-    let dias: Vec<(NaiveDate, i64, i64)> = sqlx::query_as(
-        "SELECT day, CAST(views AS SIGNED), CAST(visitors AS SIGNED) FROM visit_days WHERE blog = ? AND day >= ? ORDER BY day",
-    )
-    .bind(&b).bind(ini).fetch_all(dbp).await?;
+    let dias: Vec<(NaiveDate, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(if sin_robots {
+        format!("SELECT day, CAST(SUM(views) AS SIGNED), COUNT(*) FROM visit_visitors WHERE blog = ? AND day >= ? AND views > 0{nd} GROUP BY day ORDER BY day")
+    } else {
+        format!("SELECT day, CAST(views AS SIGNED), CAST(visitors AS SIGNED) FROM visit_days WHERE blog = ? AND day >= ?{nd} ORDER BY day")
+    }))
+    .bind(&b).bind(ini).bind(ini).fetch_all(dbp).await?;
     let serie: Vec<(String, i64, i64, bool)> = (0..largo)
         .map(|i| {
             let d = ini + Duration::days(i);
@@ -236,8 +250,8 @@ pub async fn estadisticas(State(st): State<AppState>, Auth(s): Auth, Path(name):
         }
     }
     let lista_rutas = |col: &'static str| {
-        let sql = format!("SELECT {col}, COUNT(*) FROM visit_sessions WHERE blog = ? AND day >= ? GROUP BY {col} ORDER BY 2 DESC LIMIT 10");
-        sqlx::query_as::<_, (String, i64)>(sqlx::AssertSqlSafe(sql)).bind(b.clone()).bind(ini).fetch_all(dbp)
+        let sql = format!("SELECT {col}, COUNT(*) FROM visit_sessions WHERE blog = ? AND day >= ?{nd} GROUP BY {col} ORDER BY 2 DESC LIMIT 10");
+        sqlx::query_as::<_, (String, i64)>(sqlx::AssertSqlSafe(sql)).bind(b.clone()).bind(ini).bind(ini).fetch_all(dbp)
     };
     let con_enlaces = |v: Vec<(String, i64)>| {
         let urls: Vec<String> = v.iter().map(|x| format!("{blog_url}{}", x.0)).collect();
@@ -273,24 +287,25 @@ pub async fn estadisticas(State(st): State<AppState>, Auth(s): Auth, Path(name):
     let campanas = filas(dim("campana", 10).await?);
     let robots = filas(dim("robot", 15).await?);
     let paises = filas(
-        sqlx::query_as::<_, (String, i64)>(
-            "SELECT country, COUNT(DISTINCT vhash) FROM visit_visitors WHERE blog = ? AND day >= ? AND views > 0 GROUP BY country ORDER BY 2 DESC LIMIT 12",
-        )
-        .bind(&b).bind(ini).fetch_all(dbp).await?
+        sqlx::query_as::<_, (String, i64)>(sqlx::AssertSqlSafe(format!(
+            "SELECT country, COUNT(DISTINCT vhash) FROM visit_visitors WHERE blog = ? AND day >= ? AND views > 0{nd} GROUP BY country ORDER BY 2 DESC LIMIT 12"
+        )))
+        .bind(&b).bind(ini).bind(ini).fetch_all(dbp).await?
         .into_iter().map(|(c, n)| (pais(&c), n)).collect(),
     );
     let ciudades = filas(
-        sqlx::query_as::<_, (String, String, i64)>(
-            "SELECT city, country, COUNT(DISTINCT vhash) FROM visit_visitors WHERE blog = ? AND day >= ? AND views > 0 AND city <> ''
-             GROUP BY city, country ORDER BY 3 DESC LIMIT 12",
-        )
-        .bind(&b).bind(ini).fetch_all(dbp).await?
+        sqlx::query_as::<_, (String, String, i64)>(sqlx::AssertSqlSafe(format!(
+            "SELECT city, country, COUNT(DISTINCT vhash) FROM visit_visitors WHERE blog = ? AND day >= ? AND views > 0 AND city <> ''{nd}
+             GROUP BY city, country ORDER BY 3 DESC LIMIT 12"
+        )))
+        .bind(&b).bind(ini).bind(ini).fetch_all(dbp).await?
         .into_iter().map(|(c, p, n)| (format!("{c} ({})", nombre_pais(&p)), n)).collect(),
     );
     let ultima: Option<NaiveDateTime> = sqlx::query_scalar("SELECT updated_at FROM ingest_state WHERE id = 1").fetch_one(dbp).await?;
 
     page("estadisticas.html", context! {
-        blog => Serde(&blog), role => role, blog_url => blog_url, dias_periodo => dias_periodo,
+        blog => Serde(&blog), role => role, blog_url => blog_url, dias_periodo => dias_periodo, sin_robots => sin_robots,
+        disfraz_blogs => crate::visitas::DISFRAZ_BLOGS, disfraz_paginas => crate::visitas::DISFRAZ_PAGINAS,
         vistas => v_vistas, vistas_var => variacion(v_vistas, a_vistas),
         visitantes => v_visitantes, visitantes_var => variacion(v_visitantes, a_visitantes),
         visitas => v_visitas, visitas_var => variacion(v_visitas, a_visitas),
