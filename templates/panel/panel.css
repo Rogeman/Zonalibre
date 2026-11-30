@@ -139,9 +139,10 @@ table.mini{width:100%;border-collapse:collapse;font-size:14px}
 .opcion input{position:absolute;opacity:0}
 .opcion:has(input:checked){border-color:var(--acento)}
 .opcion:focus-within{outline:2px solid var(--acento);outline-offset:2px}
-.mini{display:flex;gap:3px;width:56px;height:38px;padding:3px;border:1px solid var(--suave);border-radius:3px}
-.mini i{flex:1;background:var(--linea);border-radius:1px}
-.mini b{width:14px;background:var(--acento);opacity:.7;border-radius:1px}
+/* miniaturas de la disposición en Aspecto (solo span.mini: table.mini son las tablas pequeñas de estadísticas, monitor y agentes) */
+span.mini{display:flex;gap:3px;width:56px;height:38px;padding:3px;border:1px solid var(--suave);border-radius:3px}
+span.mini i{flex:1;background:var(--linea);border-radius:1px}
+span.mini b{width:14px;background:var(--acento);opacity:.7;border-radius:1px}
 .mini-izquierda{flex-direction:row-reverse}.mini-ninguna b{display:none}
 .mini-completo,.mini-titulos{flex-direction:column}.mini-completo i:nth-child(n+3){display:none}
 .mini-titulos i{flex:0 0 4px}
