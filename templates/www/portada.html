@@ -34,32 +34,23 @@
   .zl-movil .cromos { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 0 12px 16px; }
   .zl-movil footer { padding: 14px 12px; background: #eee; border-top: 1px solid #ccc; font-size: 13px; text-align: center; color: #555; }
   .zl-movil footer a { color: #555; }
-  .zl-movil .crea { display: flex; margin: 14px 12px 4px; }
+  .zl-movil .crea { width: auto; margin: 14px 12px 6px; }
 }
-/* botón «Crea tu blog»: al pasar el ratón el fondo naranja se cambia por escenas animadas (dibujos de Codex, animación en CSS) */
-.zl-crea { position: relative; display: inline-flex; flex-direction: column; justify-content: center; align-items: center; width: 380px; max-width: 100%; height: 170px; box-sizing: border-box; padding: 0 12px; background: linear-gradient(180deg, #ffbe55 0%, #e8a33d 55%, #c66900 100%); border: 3px solid #8f4a00; border-radius: 12px; color: #fff !important; font: bold 26px Verdana, Arial, sans-serif; text-decoration: none; text-align: center; text-shadow: 0 2px 0 #8f4a00, 0 0 8px rgba(0,0,0,.25); box-shadow: 0 5px 0 #8f4a00, 0 8px 18px rgba(0,0,0,.3); overflow: hidden; isolation: isolate; transition: transform .15s, box-shadow .15s; }
-.zl-crea .zc-txt, .zl-crea .zc-sub { position: relative; z-index: 3; display: block; }
+/* botón «Crea tu blog»: ocupa todo el ancho de la columna y lo mismo de alto que los enlaces de la izquierda (de Principal a FAQ);
+   al pasar el ratón el naranja se cambia por escenas animadas (personajes de Blender retocados por Codex, fondos de Codex).
+   Los ninjas, la moto y el coche van a su tamaño real (1 píxel = 1 píxel). */
+.zl-crea { position: relative; display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; height: 96px; box-sizing: border-box; padding: 0 12px; white-space: nowrap; background: linear-gradient(180deg, #ffbe55 0%, #e8a33d 55%, #c66900 100%); border: 3px solid #8f4a00; border-radius: 10px; color: #fff !important; font: bold 26px Verdana, Arial, sans-serif; text-decoration: none; text-align: center; text-shadow: 0 2px 0 #8f4a00, 0 0 8px rgba(0,0,0,.25); box-shadow: 0 4px 0 #8f4a00, 0 6px 14px rgba(0,0,0,.25); overflow: hidden; isolation: isolate; transition: transform .15s, box-shadow .15s; }
+.zl-crea .zc-txt, .zl-crea .zc-sub { position: relative; z-index: 3; display: inline-block; }
 .zl-crea .zc-txt { letter-spacing: .5px; }
-.zl-crea .zc-sub { margin-top: 4px; font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase; color: #fff3d6; }
-.zl-crea:hover, .zl-crea:focus-visible { transform: translateY(-2px) scale(1.05); box-shadow: 0 7px 0 #8f4a00, 0 0 0 4px rgba(255,190,85,.4), 0 0 34px rgba(255,140,0,.7); outline: none; }
-.zl-crea:active { transform: translateY(3px) scale(1.02); box-shadow: 0 1px 0 #8f4a00; }
-/* con las escenas, el texto sube a una franja arriba y los personajes quedan libres debajo */
-.zl-crea:hover, .zl-crea:focus-visible { justify-content: flex-start; padding-top: 7px; }
-.zl-crea:hover .zc-txt, .zl-crea:focus-visible .zc-txt { font-size: 24px; line-height: 1.15; text-shadow: 0 3px 0 #000, 0 0 14px #000, 0 0 30px rgba(0,0,0,.9); animation: zc-latido .45s ease-in-out infinite alternate; }
-.zl-crea:hover .zc-sub, .zl-crea:focus-visible .zc-sub { margin-top: 1px; font-size: 11px; text-shadow: 0 2px 0 #000, 0 0 10px #000; }
-@keyframes zc-latido { from { transform: scale(1) rotate(-1deg); } to { transform: scale(1.06) rotate(1deg); } }
-/* escritorio: en reposo el botón se ve a 2/3 (unos 260x116) y al pasar el ratón crece a su tamaño entero
-   (380x170) por encima de lo que tiene alrededor, sin mover la página; los márgenes negativos quitan el hueco sobrante */
-.zl-crea:not(.crea) { transform: scale(.684); margin: -27px -60px; z-index: 5; }
-.zl-crea:not(.crea) .zc-txt { font-size: 34px; }
-.zl-crea:not(.crea) .zc-sub { font-size: 16px; }
-.zl-crea:not(.crea):hover, .zl-crea:not(.crea):focus-visible { transform: translateY(-2px) scale(1); z-index: 20; }
-.zl-crea:not(.crea):hover .zc-txt, .zl-crea:not(.crea):focus-visible .zc-txt { font-size: 24px; }
-.zl-crea:not(.crea):hover .zc-sub, .zl-crea:not(.crea):focus-visible .zc-sub { font-size: 11px; }
-.zl-crea:not(.crea):active { transform: translateY(2px) scale(.97); }
-/* el escenario ocupa todo el botón; sin ratón encima no se ve ni se mueve */
+.zl-crea .zc-sub { margin-top: 3px; font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase; color: #fff3d6; }
+.zl-crea:hover, .zl-crea:focus-visible { transform: translateY(-1px); box-shadow: 0 5px 0 #8f4a00, 0 0 0 3px rgba(255,190,85,.45), 0 0 22px rgba(255,140,0,.6); outline: none; }
+.zl-crea:active { transform: translateY(3px); box-shadow: 0 1px 0 #8f4a00; }
+.zl-crea:hover .zc-txt, .zl-crea:focus-visible .zc-txt { text-shadow: 0 2px 0 #000, 0 0 10px #000, 0 0 22px rgba(0,0,0,.9); animation: zc-latido .45s ease-in-out infinite alternate; }
+.zl-crea:hover .zc-sub, .zl-crea:focus-visible .zc-sub { text-shadow: 0 2px 0 #000, 0 0 8px #000; }
+@keyframes zc-latido { from { transform: scale(1) rotate(-1deg); } to { transform: scale(1.05) rotate(1deg); } }
+/* el escenario ocupa toda la franja; sin ratón encima no se ve ni se mueve */
 .zc-fondo { position: absolute; inset: 0; z-index: 1; opacity: 0; transition: opacity .3s; background: #000; }
-.zc-fondo::after { content: ""; position: absolute; inset: 0; z-index: 2; background: linear-gradient(180deg, rgba(0,0,0,.6) 0%, rgba(0,0,0,.35) 22%, transparent 34%); }
+.zc-fondo::after { content: ""; position: absolute; inset: 0; z-index: 2; background: radial-gradient(ellipse 34% 70% at 50% 50%, rgba(0,0,0,.55), transparent 80%); }
 .zc-fondo * { animation-play-state: paused !important; }
 .zl-crea:hover .zc-fondo, .zl-crea:focus-visible .zc-fondo { opacity: 1; }
 .zl-crea:hover .zc-fondo *, .zl-crea:focus-visible .zc-fondo * { animation-play-state: running !important; }
@@ -68,50 +59,54 @@
 .zl-crea:hover .zc-e2, .zl-crea:focus-visible .zc-e2 { animation: zc-ciclo 9s linear 3s infinite; }
 .zl-crea:hover .zc-e3, .zl-crea:focus-visible .zc-e3 { animation: zc-ciclo 9s linear 6s infinite; }
 @keyframes zc-ciclo { 0% { opacity: 0; } 2% { opacity: 1; } 32% { opacity: 1; } 34% { opacity: 0; } 100% { opacity: 0; } }
-/* píxel gordo, como en Lledias: un píxel del dibujo son 2 de pantalla */
 .zc-pix { image-rendering: pixelated; image-rendering: crisp-edges; }
-.zc-cubre { position: absolute; inset: 0; background-size: cover; background-position: 50% 70%; }
+.zc-cubre { position: absolute; inset: 0; background-size: cover; background-position: 50% 62%; }
 /* sprites: tira de 8 fotogramas en horizontal; se recorre a 10 fps */
 .zc-spr { position: absolute; bottom: 0; background-repeat: no-repeat; background-size: 800% 100%; image-rendering: pixelated; image-rendering: crisp-edges; animation: zc-fotogramas .8s steps(8, jump-none) infinite; }
 @keyframes zc-fotogramas { from { background-position: 0 0; } to { background-position: 100% 0; } }
 /* 1: ninjas del rock en la cima (los dos miran al centro), con relámpagos */
-.zc-ninja1, .zc-ninja2 { width: 144px; height: 144px; bottom: -14px; filter: drop-shadow(0 0 1px #ffe9b0) drop-shadow(0 0 6px rgba(255,190,90,.75)); }
-.zc-e1::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 16% 72%, rgba(255,210,120,.55), transparent 22%), radial-gradient(circle at 84% 72%, rgba(255,230,120,.55), transparent 22%); animation: zc-focos .45s ease-in-out infinite alternate; }
+.zc-ninja1, .zc-ninja2 { width: 96px; height: 96px; bottom: -2px; filter: drop-shadow(0 0 1px #ffe9b0) drop-shadow(0 0 5px rgba(255,190,90,.75)); }
+.zc-e1::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 8% 62%, rgba(255,210,120,.55), transparent 13%), radial-gradient(circle at 92% 62%, rgba(255,230,120,.55), transparent 13%); animation: zc-focos .45s ease-in-out infinite alternate; }
 @keyframes zc-focos { from { opacity: .6; } to { opacity: 1; } }
-.zc-ninja1 { left: 3%; background-image: url(/img/crea/ninja-rojo.png?v=2); transform: scaleX(-1); }
-.zc-ninja2 { right: 3%; background-image: url(/img/crea/ninja-amarillo.png?v=2); animation-delay: -.4s; }
+.zc-ninja1 { left: -10px; background-image: url(/img/crea/ninja-rojo.png?v=2); transform: scaleX(-1); }
+.zc-ninja2 { right: -10px; background-image: url(/img/crea/ninja-amarillo.png?v=2); animation-delay: -.4s; }
 .zc-flash { position: absolute; inset: 0; background: #cfe0ff; opacity: 0; animation: zc-relampago 1.6s steps(1) infinite; }
 @keyframes zc-relampago { 0%,100% { opacity: 0; } 4% { opacity: .55; } 7% { opacity: 0; } 10% { opacity: .35; } 13% { opacity: 0; } }
 /* 2: persecución: la ciudad pasa, la moto huye y el coche patrulla aprieta */
 .zc-ciudad { position: absolute; top: 0; bottom: 0; left: 0; display: flex; height: 100%; animation: zc-desliza 1.6s linear infinite; }
 .zc-ciudad img { display: block; height: 100%; width: auto; max-width: none; border: 0; }
-.zc-moto { left: 0; filter: drop-shadow(0 0 1px #fff2d0) drop-shadow(0 0 4px rgba(255,200,120,.6)); width: 168px; height: 120px; bottom: -4px; background-image: url(/img/crea/moto.png); animation: zc-fotogramas .8s steps(8, jump-none) infinite, zc-bote .2s ease-in-out infinite alternate; }
-.zc-poli { right: -14%; width: 220px; height: 100px; bottom: -2px; background-image: url(/img/crea/policia.png); animation: zc-fotogramas .8s steps(8, jump-none) infinite, zc-acecha 1.4s ease-in-out infinite alternate, zc-sirena .4s steps(1) infinite; }
+.zc-moto { left: 4px; filter: drop-shadow(0 0 1px #fff2d0) drop-shadow(0 0 3px rgba(255,200,120,.6)); width: 112px; height: 80px; bottom: -2px; background-image: url(/img/crea/moto.png); animation: zc-fotogramas .8s steps(8, jump-none) infinite, zc-bote .2s ease-in-out infinite alternate; }
+.zc-poli { right: -6px; width: 176px; height: 80px; bottom: -2px; background-image: url(/img/crea/policia.png); animation: zc-fotogramas .8s steps(8, jump-none) infinite, zc-acecha 1.4s ease-in-out infinite alternate, zc-sirena .4s steps(1) infinite; }
 @keyframes zc-desliza { from { transform: translateX(-50%); } to { transform: translateX(0); } }
-@keyframes zc-bote { from { translate: 0 0; } to { translate: 0 -3px; } }
-@keyframes zc-acecha { from { translate: 12% 0; } to { translate: -14% 0; } }
-@keyframes zc-sirena { 0% { filter: drop-shadow(0 -4px 6px #f22); } 50% { filter: drop-shadow(0 -4px 6px #28f); } }
+@keyframes zc-bote { from { translate: 0 0; } to { translate: 0 -2px; } }
+@keyframes zc-acecha { from { translate: 14px 0; } to { translate: -12px 0; } }
+@keyframes zc-sirena { 0% { filter: drop-shadow(0 -3px 5px #f22); } 50% { filter: drop-shadow(0 -3px 5px #28f); } }
 /* 3: la exploradora huye del pedrusco, que rueda detrás; tiembla todo */
 .zc-e3 .zc-cubre { animation: zc-terremoto .16s linear infinite; }
-.zc-explo { left: 1%; filter: drop-shadow(0 0 1px #fff2d0) drop-shadow(0 0 5px rgba(255,200,120,.7)); width: 150px; height: 150px; bottom: -12px; background-image: url(/img/crea/exploradora.png); }
-.zc-roca { right: 4%; width: 128px; height: 128px; bottom: -14px; background-image: url(/img/crea/roca.png); animation: zc-fotogramas .5s steps(8, jump-none) infinite reverse, zc-persigue 1.5s ease-in-out infinite alternate; }
+.zc-explo { left: 0; filter: drop-shadow(0 0 1px #fff2d0) drop-shadow(0 0 4px rgba(255,200,120,.7)); width: 96px; height: 96px; bottom: -6px; background-image: url(/img/crea/exploradora.png); }
+.zc-roca { right: 10px; width: 80px; height: 80px; bottom: -8px; background-image: url(/img/crea/roca.png); animation: zc-fotogramas .5s steps(8, jump-none) infinite reverse, zc-persigue 1.5s ease-in-out infinite alternate; }
 @keyframes zc-terremoto { 0%,100% { transform: translate(0,0) scale(1.05); } 25% { transform: translate(-1%,.6%) scale(1.05); } 50% { transform: translate(.8%,-.6%) scale(1.05); } 75% { transform: translate(-.6%,-.4%) scale(1.05); } }
-@keyframes zc-persigue { from { translate: 6% 0; } to { translate: -22% 0; } }
+@keyframes zc-persigue { from { translate: 6px 0; } to { translate: -36px 0; } }
 /* pantallas táctiles: no hay ratón, así que las escenas van siempre */
 @media (hover: none) {
-  .zl-crea { width: auto; height: 170px; justify-content: flex-start; padding-top: 7px; }
   .zc-fondo { opacity: 1; }
   .zc-fondo * { animation-play-state: running !important; }
   .zc-e1 { animation: zc-ciclo 9s linear infinite; } .zc-e2 { animation: zc-ciclo 9s linear 3s infinite; } .zc-e3 { animation: zc-ciclo 9s linear 6s infinite; }
-  .zl-crea .zc-txt { font-size: 24px; line-height: 1.15; text-shadow: 0 3px 0 #000, 0 0 14px #000, 0 0 30px rgba(0,0,0,.9); }
-  .zl-crea .zc-sub { margin-top: 1px; font-size: 11px; text-shadow: 0 2px 0 #000, 0 0 10px #000; }
+  .zl-crea .zc-txt { text-shadow: 0 2px 0 #000, 0 0 10px #000, 0 0 22px rgba(0,0,0,.9); }
+  .zl-crea .zc-sub { text-shadow: 0 2px 0 #000, 0 0 8px #000; }
 }
-/* quien prefiere menos movimiento: el botón naranja de siempre */
+/* móvil: el botón es más estrecho; el texto encoge un poco y el coche patrulla y el pedrusco asoman menos */
+@media (max-width: 480px) {
+  .zl-crea { font-size: 23px; }
+  .zc-ninja1 { left: -16px; } .zc-ninja2 { right: -16px; }
+  .zc-poli { right: -84px; }
+  .zc-explo { left: -12px; }
+  .zc-roca { right: -6px; animation: zc-fotogramas .5s steps(8, jump-none) infinite reverse; }
+}
+/* quien prefiere menos movimiento: la franja naranja de siempre */
 @media (prefers-reduced-motion: reduce) {
   .zc-fondo { display: none; }
-  .zl-crea, .zl-crea:hover { transform: none; justify-content: center; padding-top: 0; }
-  .zl-crea:not(.crea), .zl-crea:not(.crea):hover { transform: scale(.684); }
-  .zl-crea:not(.crea):hover .zc-txt { font-size: 34px; }
+  .zl-crea, .zl-crea:hover { transform: none; }
   .zl-crea .zc-txt { animation: none !important; }
 }
 </style>
@@ -209,7 +204,7 @@
                   
                 </td>
                 <td width="83%" valign="top" bgcolor="#FFFFFF"><table width="100%" border="0" cellpadding="0" cellspacing="4">
-                    <tr><td align="center" style="padding:22px 0 22px">{{ boton(registro) }}</td></tr>
+                    <tr><td style="padding:0 4px 14px">{{ boton(registro) }}</td></tr>
                   </table>
                   <table width="100%" border="0" cellspacing="0" cellpadding="0">
                     <tr>
