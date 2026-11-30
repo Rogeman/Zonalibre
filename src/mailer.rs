@@ -1,8 +1,9 @@
 //! Envío de emails.
 //!
 //! Si hay `ZL_SMTP_URL` se envía por SMTP, por ejemplo:
-//!   smtps://usuario:clave@smtp-relay.brevo.com:465      (TLS directo)
-//!   smtp://usuario:clave@smtp.ejemplo.com:587?tls=required  (STARTTLS)
+//!   smtp://usuario:clave@smtp-relay.brevo.com:587?tls=required  (STARTTLS)
+//! Hetzner bloquea la salida por los puertos 25 y 465: usar 587 (o 2525).
+//! Una `@` dentro del usuario se escribe `%40`.
 //! y el remitente sale de `ZL_MAIL_FROM` ("zonalibre <no-responder@zonalibre.org>").
 //! Si no hay SMTP (desarrollo), el email se escribe en <data_dir>/correo-saliente.log.
 

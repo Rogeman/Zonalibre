@@ -26,7 +26,7 @@ cargo run -- serve
 - Panel: http://panel.localhost:8080
 - Blogs: http://&lt;nombre&gt;.localhost:8080 (en desarrollo los sirve el propio binario; en producción, Apache)
 - En desarrollo, el primer usuario que se registra es administrador. En producción nunca: se nombra con `zonalibre make-admin <usuario>`.
-- No hay servidor de correo todavía: los emails (verificación, recuperar contraseña) se escriben en `data/correo-saliente.log`.
+- Emails (verificación, recuperar contraseña): en producción salen por SMTP de Brevo (`ZL_SMTP_URL`, `ZL_MAIL_FROM` en `/etc/zonalibre/zonalibre.env`). Sin SMTP, o si el envío falla, se escriben en `data/correo-saliente.log`.
 
 Pruebas:
 
@@ -78,7 +78,7 @@ src/auth.rs        contraseñas, sesiones, tokens de email
 src/render.rs      Markdown, saneado de HTML/CSS, slugs, validaciones
 src/themes.rs      temas y ajustes de aspecto
 src/generator.rs   genera cada blog como HTML estático
-src/mailer.rs      envío de emails (de momento, a un log)
+src/mailer.rs      envío de emails (SMTP, o a un log si no hay)
 src/media.rs       procesado de imágenes subidas
 src/web/           servidor HTTP: panel y recepción de comentarios
 templates/blog/    plantillas de los blogs
