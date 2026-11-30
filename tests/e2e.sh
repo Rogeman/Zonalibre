@@ -398,4 +398,16 @@ ok "la imagen de la baliza existe" '[ "$(code http://prueba.localhost:8080/zl-vi
 ok "página de estadísticas del blog" 'e=$(curl -s $R -b $J1 $P/b/prueba/estadisticas); echo "$e" | grep -q "Visitas por día" && echo "$e" | grep -q "Lo más leído"'
 ok "enlace a estadísticas en el panel del blog" 'curl -s $R -b $J1 $P/b/prueba | grep -q "/b/prueba/estadisticas"'
 ok "sin sesión no se ven las estadísticas" '[ "$(code $P/b/prueba/estadisticas)" != 200 ]'
+# monitor: casilla «Ocultar robots» (?robots=0)
+ok "monitor con la casilla de ocultar robots" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "name=\"robots\" value=\"0\""'
+ok "monitor sin robots responde y la casilla queda marcada" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?robots=0"); echo "$m" | grep -q "value=\"0\" checked" && ! echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "tipo=editores&amp;robots=0\|tipo=editores&robots=0"'
+# con el binario (ZL_BIN, mismo entorno que el servidor) se leen unas líneas de log: un Googlebot y una persona
+if [ -n "$ZL_BIN" ]; then
+  H=$(LC_ALL=C date -u "+%d/%b/%Y:%H:%M:%S +0000"); LG=$S/blogs.log
+  for i in 1 2 3 4 5; do echo "prueba.zonalibre.org 203.0.113.7 [$H] \"GET /$i.html HTTP/1.1\" 200 100 \"-\" \"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)\"" >> $LG; done
+  echo "prueba.zonalibre.org 198.51.100.9 [$H] \"GET /zl-visita.gif?p=/&s=o&t=c HTTP/1.1\" 200 43 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15\" \"es-ES\"" >> $LG
+  $ZL_BIN ingest-log --file $LG >/dev/null
+  ok "monitor: con robots se ve el Googlebot" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "Googlebot"'
+  ok "monitor: sin robots no aparece el Googlebot y sí la persona" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?robots=0"); ! echo "$m" | grep -q "Googlebot" && echo "$m" | grep -q "Macintosh"'
+fi
 echo; echo "RESULTADO: $pass OK, $fail fallos"

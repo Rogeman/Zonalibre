@@ -15,6 +15,9 @@ type R = Result<Response, AppError>;
 pub struct MonitorQ {
     #[serde(default)]
     tipo: String,
+    /// "0": ocultar los robots (casilla «Ocultar robots»)
+    #[serde(default)]
+    robots: String,
 }
 
 #[derive(Serialize)]
@@ -92,6 +95,10 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     let hoy = ahora.date();
     let hace = |h: i64| ahora - Duration::hours(h);
     let dbp = &st.db;
+    // Las páginas vistas, visitantes, blogs, páginas, procedencias y países ya son solo de personas
+    // (cuentan las peticiones a la baliza, ver visitas.rs). Los robots solo se mezclan en el
+    // gráfico por horas y en los visitantes más activos: eso es lo que quita la casilla.
+    let sin_robots = q.robots == "0";
 
     // --- resumen
     let (vistas_hoy, visitantes_hoy): (Option<i64>, Option<i64>) =
@@ -120,7 +127,8 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
         .map(|i| {
             let h = desde48 + Duration::hours(i);
             let fila = horas.iter().find(|r| r.0 == h);
-            (h.format("%d %H:00").to_string(), fila.and_then(|r| r.1).unwrap_or(0), fila.and_then(|r| r.2).unwrap_or(0), h.hour() == 0)
+            let bots = if sin_robots { 0 } else { fila.and_then(|r| r.2).unwrap_or(0) };
+            (h.format("%d %H:00").to_string(), fila.and_then(|r| r.1).unwrap_or(0), bots, h.hour() == 0)
         })
         .collect();
     let desde30 = hoy - Duration::days(29);
@@ -141,14 +149,21 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
         sqlx::query_as("SELECT blog, path, views FROM visit_pages WHERE day = ? ORDER BY views DESC LIMIT 15").bind(hoy).fetch_all(dbp).await?;
     let top_refs: Vec<(String, Option<i64>)> =
         sqlx::query_as("SELECT host, CAST(SUM(views) AS SIGNED) FROM visit_refs WHERE day > ? GROUP BY host ORDER BY 2 DESC LIMIT 15").bind(hoy - Duration::days(7)).fetch_all(dbp).await?;
-    let top_ips: Vec<(String, Option<i64>, Option<i64>, Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT vhash, CAST(SUM(views) AS SIGNED), CAST(SUM(bots) AS SIGNED), MAX(ua), SUBSTRING(GROUP_CONCAT(DISTINCT blog ORDER BY blog SEPARATOR ', '), 1, 120),
-                MAX(country), MAX(city)
-         FROM visit_visitors WHERE day = ? GROUP BY vhash ORDER BY SUM(views) + SUM(bots) DESC LIMIT 20",
-    )
-    .bind(hoy)
-    .fetch_all(dbp)
-    .await?;
+    // sin robots: solo quien pidió la baliza (views > 0) y no se presenta como robot
+    let (donde, orden, limite) = if sin_robots { ("AND views > 0", "SUM(views)", 40) } else { ("", "SUM(views) + SUM(bots)", 20) };
+    let mut top_ips: Vec<(String, Option<i64>, Option<i64>, Option<String>, Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT vhash, CAST(SUM(views) AS SIGNED), CAST(SUM(bots) AS SIGNED), MAX(ua), SUBSTRING(GROUP_CONCAT(DISTINCT blog ORDER BY blog SEPARATOR ', '), 1, 120),
+                    MAX(country), MAX(city)
+             FROM visit_visitors WHERE day = ? {donde} GROUP BY vhash ORDER BY {orden} DESC LIMIT {limite}"
+        )))
+        .bind(hoy)
+        .fetch_all(dbp)
+        .await?;
+    if sin_robots {
+        top_ips.retain(|v| !crate::visitas::es_bot(v.3.as_deref().unwrap_or("")));
+        top_ips.truncate(20);
+    }
     let paises: Vec<(String, i64, Option<i64>)> = sqlx::query_as(
         "SELECT country, COUNT(DISTINCT vhash), CAST(SUM(views) AS SIGNED) FROM visit_visitors WHERE day = ? AND views > 0 GROUP BY country ORDER BY 2 DESC LIMIT 15",
     )
@@ -193,7 +208,7 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
         top_blogs => Serde(top_blogs), top_paginas => Serde(top_paginas), top_refs => Serde(top_refs),
         top_ips => Serde(top_ips), fallidos => Serde(fallidos), paises => Serde(paises),
         eventos => Serde(eventos.iter().map(|e| context! { cuando => e.created_at.format("%d/%m %H:%M").to_string(), ..Value::from(Serde(e)) }).collect::<Vec<_>>()),
-        tipo => q.tipo, base_domain => &st.cfg.base_domain,
+        tipo => q.tipo, sin_robots => sin_robots, base_domain => &st.cfg.base_domain,
         ..base(&st, &s).await?
     })
 }
