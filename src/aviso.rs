@@ -7,6 +7,11 @@
 //! Va a los usuarios importados de MT con blog que no han entrado todavía en el panel nuevo, no
 //! están desactivados ni de baja (ver crate::bajas) y no lo han recibido ya (avisos_enviados).
 //! Quien tiene varios blogs recibe un solo correo con todos. Texto validado por Roge el 30/11/2026.
+//!
+//! Solo cuentan los blogs de los que es dueño o en los que escribió alguna entrada: en MT había
+//! permisos de diseñador, colaborador o roles a medida sin entradas, y el importador los trae como
+//! «author». Con esos, la primera tanda (30/11) dijo a ~46 personas que un blog ajeno era suyo.
+//! Tampoco va a la cuenta «zonalibre» (la de administración de MT, presente en cientos de blogs).
 
 use crate::config::Config;
 use crate::db::Db;
@@ -112,6 +117,8 @@ async fn destinatarios(cfg: &Config, db: &Db, solo: Option<&str>) -> Result<Vec<
               WHERE u.legacy_mt_id IS NOT NULL AND u.disabled = 0 AND u.email_verified = 0
                 AND u.no_escribir IS NULL AND u.email LIKE '%@%' AND u.email NOT LIKE '%@invalid.zonalibre.org'
                 AND NOT EXISTS (SELECT 1 FROM avisos_enviados a WHERE a.campana = ? AND a.user_id = u.id)
+                AND u.username <> 'zonalibre'
+                AND (m.role = 'owner' OR EXISTS (SELECT 1 FROM posts p WHERE p.blog_id = b.id AND p.author_id = u.id))
               ORDER BY u.id, b.title",
         )
         .bind(CAMPANA)
