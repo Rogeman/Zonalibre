@@ -36,6 +36,8 @@ pub struct AppState {
 }
 
 pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
+    // al publicar desde el panel se avisa al hub WebSub (ver feeds.rs)
+    crate::feeds::AVISAR_HUB.store(cfg.websub_avisar, std::sync::atomic::Ordering::Relaxed);
     let state = AppState { cfg: Arc::new(cfg.clone()), db, limiter: Arc::new(RateLimiter::default()) };
     let panel = Router::new()
         .route("/", get(panel::home))
@@ -199,10 +201,14 @@ async fn serve_blog_file(cfg: &Config, blog: &str, path: &str) -> Response {
     if file.is_dir() {
         file = file.join("index.html");
     }
+    // feeds: los mismos tipos que da Apache (deploy/apache-zonalibre-blogs-nuevos.conf)
+    let nombre = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let ct = match file.extension().and_then(|e| e.to_str()) {
+        _ if nombre == "feed.xml" || nombre == "atom.xml" => "application/atom+xml; charset=utf-8",
+        _ if nombre == "index.xml" || nombre == "index.rdf" => "application/rss+xml; charset=utf-8",
         Some("html") | Some("htm") | Some("php") | Some("shtml") => "text/html; charset=utf-8",
         Some("css") => "text/css",
-        Some("xml") => "application/atom+xml",
+        Some("xml") => "application/xml",
         Some("js") => "application/javascript",
         Some("png") => "image/png",
         Some("jpg") | Some("jpeg") => "image/jpeg",

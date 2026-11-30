@@ -41,6 +41,10 @@ pub struct Config {
     pub legacy_blogs_dir: PathBuf,
     /// Base GeoIP (mmdb de ciudades)
     pub geoip_path: PathBuf,
+    /// Hub WebSub que anuncian los feeds (ZL_WEBSUB_HUB; vacío = ninguno). Ver feeds.rs.
+    pub websub_hub: String,
+    /// Avisar al hub al publicar (ZL_WEBSUB_AVISAR; por defecto sí en producción y no en desarrollo)
+    pub websub_avisar: bool,
 }
 
 fn dotenv() -> HashMap<String, String> {
@@ -83,6 +87,8 @@ impl Config {
             portada_dir: Some(get("ZL_PORTADA_DIR", if dev { "data/portada" } else { "" })).filter(|s| !s.is_empty()).map(PathBuf::from),
             legacy_blogs_dir: get("ZL_LEGACY_BLOGS", "/opt/zonalibre/produccion/www/html/blog").into(),
             geoip_path: get("ZL_GEOIP", "/var/lib/zonalibre/geo/ciudad.mmdb").into(),
+            websub_hub: get("ZL_WEBSUB_HUB", crate::feeds::HUB_POR_DEFECTO),
+            websub_avisar: get("ZL_WEBSUB_AVISAR", if dev { "0" } else { "1" }) == "1",
         }
     }
 

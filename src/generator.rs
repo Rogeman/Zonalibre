@@ -59,7 +59,7 @@ pub fn fecha_corta(d: &chrono::NaiveDateTime) -> String {
 }
 
 /// Fecha para Atom: 2024-05-01T10:00:00Z
-fn rfc3339(d: &chrono::NaiveDateTime) -> String {
+pub(crate) fn rfc3339(d: &chrono::NaiveDateTime) -> String {
     d.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
@@ -218,7 +218,7 @@ fn es_video(url: &str) -> bool {
     [".mp4", ".webm", ".mov", ".m4v", ".ogv"].iter().any(|e| sin.ends_with(e))
 }
 
-fn excerpt(html: &str) -> String {
+pub(crate) fn excerpt(html: &str) -> String {
     let text = ammonia::Builder::empty().clean(html).to_string();
     // ammonia devuelve entidades HTML; el título/descripción se vuelve a escapar en la plantilla
     let text = sin_entidades(&text);
@@ -504,10 +504,15 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let html = env().get_template("404.html")?.render(base_ctx.clone())?;
     write(&tmp, "/404.html", &html)?;
 
-    // Feed Atom
-    write(&tmp, "/feed.xml", &atom_feed(cfg, &blog, &posts, &views))?;
-
     } // fin del modo de temas de zonalibre
+
+    // Feeds (los de siempre y las direcciones de Movable Type), también en los blogs con plantillas
+    // de MT: sustituyen a los que hicieran sus plantillas. Ver feeds.rs.
+    let feeds = crate::feeds::generar(cfg, &blog, &posts);
+    let feed_cambia = std::fs::read_to_string(root.join("feed.xml")).ok().as_deref() != Some(feeds[0].1.as_str());
+    for (ruta, xml) in &feeds {
+        write(&tmp, ruta, xml)?;
+    }
 
     // Lápidas: URLs antiguas de entradas importadas que ya no se publican.
     // Apache responde 410 si existe .borrados/<ruta>, en vez de servir la copia vieja.
@@ -570,6 +575,9 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         std::fs::remove_dir_all(&old)?;
     }
     tracing::info!("blog {} generado ({}): {} entradas en {:?}", blog.name, blog.design, posts.len(), started.elapsed());
+    if feed_cambia {
+        crate::feeds::avisar_hub(cfg, &blog.name);
+    }
     // la portada de www enseña los últimos posts de todos los blogs
     if SIN_PORTADA.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(());
@@ -578,29 +586,6 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         tracing::warn!("no se pudo generar la portada: {e:#}");
     }
     Ok(())
-}
-
-fn atom_feed(cfg: &Config, blog: &Blog, posts: &[Post], views: &[PostView]) -> String {
-    let base = cfg.blog_url(&blog.name);
-    let e = render::escape;
-    let updated = rfc3339(&posts.first().map(|p| p.updated_at).unwrap_or_else(db::now));
-    let mut x = format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n<title>{}</title>\n<link href=\"{base}/\"/>\n<link rel=\"self\" href=\"{base}/feed.xml\"/>\n<id>{base}/</id>\n<updated>{updated}</updated>\n",
-        e(&blog.title)
-    );
-    for (p, v) in posts.iter().zip(views.iter()).take(20) {
-        x.push_str(&format!(
-            "<entry>\n<title>{}</title>\n<link href=\"{base}{}\"/>\n<id>{base}{}</id>\n<published>{}</published>\n<updated>{}</updated>\n<content type=\"html\">{}</content>\n</entry>\n",
-            e(&crate::render::sin_etiquetas(&p.title)),
-            v.url,
-            v.url,
-            p.published_at.as_ref().map(rfc3339).unwrap_or_default(),
-            rfc3339(&p.updated_at),
-            e(&format!("{}{}", p.body_html, p.body_more_html.as_deref().unwrap_or("")))
-        ));
-    }
-    x.push_str("</feed>\n");
-    x
 }
 
 /// Borra la carpeta generada de un blog (al eliminar el blog).

@@ -60,6 +60,17 @@ ok "sin onerror" '! echo "$page" | grep -q "onerror"'
 ok "sin javascript:" '! echo "$page" | grep -q "javascript:"'
 ok "enlace para comentar en el panel" 'echo "$page" | grep -q "href=\"$P/comentar/$PID\"" && ! echo "$page" | grep -q "<form"'
 ok "feed atom" 'curl -s $R http://prueba.localhost:8080/feed.xml | grep -q "<entry>"'
+# los feeds de siempre y las direcciones de Movable Type: contenido actual, tipo correcto y hub WebSub
+F=http://prueba.localhost:8080
+for f in feed.xml atom.xml index.xml index.rdf; do
+  ok "feed $f: entrada nueva y hub" 'c=$(curl -s $R $F/'$f'); echo "$c" | grep -q "$F/[0-9]\{4\}/[0-9]\{2\}/primera-entrada-senores.html" && echo "$c" | grep -q "rel=\"hub\" href=\"https\?://"'
+done
+ok "feeds Atom: application/atom+xml" '[ "$(curl -s $R -o /dev/null -w "%{content_type}" $F/feed.xml)" = "application/atom+xml; charset=utf-8" ] && [ "$(curl -s $R -o /dev/null -w "%{content_type}" $F/atom.xml)" = "application/atom+xml; charset=utf-8" ]'
+ok "feeds RSS: application/rss+xml" '[ "$(curl -s $R -o /dev/null -w "%{content_type}" $F/index.xml)" = "application/rss+xml; charset=utf-8" ] && [ "$(curl -s $R -o /dev/null -w "%{content_type}" $F/index.rdf)" = "application/rss+xml; charset=utf-8" ]'
+ok "index.xml es RSS 2.0 e index.rdf RSS 1.0" 'curl -s $R $F/index.xml | grep -q "<rss version=\"2.0\"" && curl -s $R $F/index.rdf | grep -q "<rdf:RDF"'
+ok "feeds sin emails ni Movable Type" '! curl -s $R $F/feed.xml $F/atom.xml $F/index.xml $F/index.rdf | grep -qi "@\|movable type"'
+# si el servidor avisa a un hub de pruebas (ZL_WEBSUB_HUB + ZL_WEBSUB_AVISAR=1), lo que recibió está en $HUBLOG
+[ -z "$HUBLOG" ] || ok "aviso al hub WebSub: solo hub.mode y la URL del feed" 'sleep 1; grep -qx "hub.mode=publish&hub.url=http%3A%2F%2Fprueba.localhost%3A8080%2Ffeed.xml" $HUBLOG && ! grep -vq "^hub.mode=publish&hub.url=http%3A%2F%2Fprueba.localhost%3A8080%2F[a-z]*.\(xml\|rdf\)$" $HUBLOG'
 ok "archivo" 'curl -s $R http://prueba.localhost:8080/archivo/ | grep -q "Primera entrada"'
 ok "404 propio" '[ "$(code http://prueba.localhost:8080/no-existe.html)" = 404 ]'
 ok "path traversal bloqueado" '[ "$(code --path-as-is http://prueba.localhost:8080/../../Cargo.toml)" != 200 ]'

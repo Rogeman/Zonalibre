@@ -4,6 +4,7 @@ mod auth;
 mod categorias;
 mod config;
 mod db;
+mod feeds;
 mod generator;
 mod geo;
 mod import_mt;
