@@ -37,18 +37,20 @@
   .zl-movil .crea { display: flex; margin: 14px 12px 4px; }
 }
 /* botón «Crea tu blog»: al pasar el ratón el fondo naranja se cambia por escenas animadas (dibujos de Codex, animación en CSS) */
-.zl-crea { position: relative; display: inline-flex; flex-direction: column; justify-content: center; align-items: center; width: 380px; max-width: 100%; height: 130px; box-sizing: border-box; padding: 0 12px; background: linear-gradient(180deg, #ffbe55 0%, #e8a33d 55%, #c66900 100%); border: 3px solid #8f4a00; border-radius: 12px; color: #fff !important; font: bold 26px Verdana, Arial, sans-serif; text-decoration: none; text-align: center; text-shadow: 0 2px 0 #8f4a00, 0 0 8px rgba(0,0,0,.25); box-shadow: 0 5px 0 #8f4a00, 0 8px 18px rgba(0,0,0,.3); overflow: hidden; isolation: isolate; transition: transform .15s, box-shadow .15s; }
+.zl-crea { position: relative; display: inline-flex; flex-direction: column; justify-content: center; align-items: center; width: 380px; max-width: 100%; height: 170px; box-sizing: border-box; padding: 0 12px; background: linear-gradient(180deg, #ffbe55 0%, #e8a33d 55%, #c66900 100%); border: 3px solid #8f4a00; border-radius: 12px; color: #fff !important; font: bold 26px Verdana, Arial, sans-serif; text-decoration: none; text-align: center; text-shadow: 0 2px 0 #8f4a00, 0 0 8px rgba(0,0,0,.25); box-shadow: 0 5px 0 #8f4a00, 0 8px 18px rgba(0,0,0,.3); overflow: hidden; isolation: isolate; transition: transform .15s, box-shadow .15s; }
 .zl-crea .zc-txt, .zl-crea .zc-sub { position: relative; z-index: 3; display: block; }
 .zl-crea .zc-txt { letter-spacing: .5px; }
 .zl-crea .zc-sub { margin-top: 4px; font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase; color: #fff3d6; }
 .zl-crea:hover, .zl-crea:focus-visible { transform: translateY(-2px) scale(1.05); box-shadow: 0 7px 0 #8f4a00, 0 0 0 4px rgba(255,190,85,.4), 0 0 34px rgba(255,140,0,.7); outline: none; }
 .zl-crea:active { transform: translateY(3px) scale(1.02); box-shadow: 0 1px 0 #8f4a00; }
-.zl-crea:hover .zc-txt, .zl-crea:focus-visible .zc-txt { font-size: 30px; text-shadow: 0 3px 0 #000, 0 0 14px #000, 0 0 30px rgba(0,0,0,.9); animation: zc-latido .45s ease-in-out infinite alternate; }
-.zl-crea:hover .zc-sub, .zl-crea:focus-visible .zc-sub { text-shadow: 0 2px 0 #000, 0 0 10px #000; }
+/* con las escenas, el texto sube a una franja arriba y los personajes quedan libres debajo */
+.zl-crea:hover, .zl-crea:focus-visible { justify-content: flex-start; padding-top: 7px; }
+.zl-crea:hover .zc-txt, .zl-crea:focus-visible .zc-txt { font-size: 24px; line-height: 1.15; text-shadow: 0 3px 0 #000, 0 0 14px #000, 0 0 30px rgba(0,0,0,.9); animation: zc-latido .45s ease-in-out infinite alternate; }
+.zl-crea:hover .zc-sub, .zl-crea:focus-visible .zc-sub { margin-top: 1px; font-size: 11px; text-shadow: 0 2px 0 #000, 0 0 10px #000; }
 @keyframes zc-latido { from { transform: scale(1) rotate(-1deg); } to { transform: scale(1.06) rotate(1deg); } }
 /* el escenario ocupa todo el botón; sin ratón encima no se ve ni se mueve */
 .zc-fondo { position: absolute; inset: 0; z-index: 1; opacity: 0; transition: opacity .3s; background: #000; }
-.zc-fondo::after { content: ""; position: absolute; inset: 0; z-index: 2; background: radial-gradient(ellipse 55% 50% at 50% 48%, rgba(0,0,0,.5), transparent 75%); }
+.zc-fondo::after { content: ""; position: absolute; inset: 0; z-index: 2; background: linear-gradient(180deg, rgba(0,0,0,.6) 0%, rgba(0,0,0,.35) 22%, transparent 34%); }
 .zc-fondo * { animation-play-state: paused !important; }
 .zl-crea:hover .zc-fondo, .zl-crea:focus-visible .zc-fondo { opacity: 1; }
 .zl-crea:hover .zc-fondo *, .zl-crea:focus-visible .zc-fondo * { animation-play-state: running !important; }
@@ -88,17 +90,17 @@
 @keyframes zc-persigue { from { translate: 6% 0; } to { translate: -22% 0; } }
 /* pantallas táctiles: no hay ratón, así que las escenas van siempre */
 @media (hover: none) {
-  .zl-crea { width: auto; height: auto; aspect-ratio: 380 / 140; }
+  .zl-crea { width: auto; height: 170px; justify-content: flex-start; padding-top: 7px; }
   .zc-fondo { opacity: 1; }
   .zc-fondo * { animation-play-state: running !important; }
   .zc-e1 { animation: zc-ciclo 9s linear infinite; } .zc-e2 { animation: zc-ciclo 9s linear 3s infinite; } .zc-e3 { animation: zc-ciclo 9s linear 6s infinite; }
-  .zl-crea .zc-txt { text-shadow: 0 3px 0 #000, 0 0 14px #000, 0 0 30px rgba(0,0,0,.9); }
-  .zl-crea .zc-sub { text-shadow: 0 2px 0 #000, 0 0 10px #000; }
+  .zl-crea .zc-txt { font-size: 24px; line-height: 1.15; text-shadow: 0 3px 0 #000, 0 0 14px #000, 0 0 30px rgba(0,0,0,.9); }
+  .zl-crea .zc-sub { margin-top: 1px; font-size: 11px; text-shadow: 0 2px 0 #000, 0 0 10px #000; }
 }
 /* quien prefiere menos movimiento: el botón naranja de siempre */
 @media (prefers-reduced-motion: reduce) {
   .zc-fondo { display: none; }
-  .zl-crea, .zl-crea:hover { transform: none; }
+  .zl-crea, .zl-crea:hover { transform: none; justify-content: center; padding-top: 0; }
   .zl-crea .zc-txt { animation: none !important; }
 }
 </style>
