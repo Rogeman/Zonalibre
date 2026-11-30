@@ -73,7 +73,8 @@
 .zc-ninja2 { right: -10px; background-image: url(/img/crea/ninja-amarillo.png?v=2); animation-delay: -.4s; }
 .zc-flash { position: absolute; inset: 0; background: #cfe0ff; opacity: 0; animation: zc-relampago 1.6s steps(1) infinite; }
 @keyframes zc-relampago { 0%,100% { opacity: 0; } 4% { opacity: .55; } 7% { opacity: 0; } 10% { opacity: .35; } 13% { opacity: 0; } }
-/* 2: persecución: la ciudad pasa, la moto huye y el coche patrulla aprieta */
+/* 2: persecución: el cielo con el sol se queda quieto (pegado a la izquierda, también en móvil) y los edificios pasan por delante; la moto huye y el coche patrulla aprieta */
+.zc-cielo { background-position: 0 100%; }
 .zc-ciudad { position: absolute; top: 0; bottom: 0; left: 0; display: flex; height: 100%; animation: zc-desliza 1.6s linear infinite; }
 .zc-ciudad img { display: block; height: 100%; width: auto; max-width: none; border: 0; }
 .zc-moto { left: 4px; filter: drop-shadow(0 0 1px #fff2d0) drop-shadow(0 0 3px rgba(255,200,120,.6)); width: 112px; height: 80px; bottom: -2px; background-image: url(/img/crea/moto.png); animation: zc-fotogramas .8s steps(8, jump-none) infinite, zc-bote .2s ease-in-out infinite alternate; }
