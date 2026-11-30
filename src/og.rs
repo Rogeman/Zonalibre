@@ -1,0 +1,550 @@
+//! Etiquetas Open Graph (og:*, twitter:*) de las páginas de los blogs: lo que leen WhatsApp,
+//! Telegram, X, Facebook... para enseñar la vista previa de un enlace (título, resumen e imagen).
+//!
+//! Se meten al escribir cada página (ver `generator::write`), igual en los temas de zonalibre
+//! que en las plantillas de Movable Type, que no tienen un <head> que controlemos.
+//!
+//! La imagen: la primera de la entrada que sirva; si no, la cabecera del blog; si no, la de
+//! zonalibre (www/img/compartir.jpg). De las imágenes del blog se publica una copia reducida
+//! (/compartir/...jpg: JPEG de menos de 300 KB y 1200 px como mucho), porque WhatsApp no enseña
+//! las grandes.
+
+use crate::config::Config;
+use crate::render::escape;
+use anyhow::{bail, Context, Result};
+use image::{DynamicImage, ImageReader, Limits};
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+
+/// La imagen de zonalibre, en www (deploy/www/img/compartir.jpg, la hizo Codex)
+pub const IMAGEN_ZL: &str = "/img/compartir.jpg";
+pub const IMAGEN_ZL_ANCHO: u32 = 1200;
+pub const IMAGEN_ZL_ALTO: u32 = 630;
+/// Carpeta de las copias reducidas dentro del blog (y en sus imágenes subidas, como caché)
+pub const CARPETA: &str = "compartir";
+const MAX_LADO: u32 = 1200;
+const MAX_BYTES: usize = 300 * 1024;
+/// Facebook y WhatsApp no usan imágenes de menos de 200 px de lado: se busca otra
+const MIN_LADO: u32 = 200;
+/// Imágenes de una entrada que se miran como mucho (las primeras suelen ser iconos en los blogs viejos)
+const MAX_CANDIDATAS: usize = 6;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Imagen {
+    pub url: String,
+    /// tamaño (si se conoce: las de otras webs no se descargan)
+    pub tam: Option<(u32, u32)>,
+    pub alt: String,
+}
+
+pub fn imagen_zl(cfg: &Config) -> Imagen {
+    Imagen { url: format!("{}{IMAGEN_ZL}", www_url(cfg)), tam: Some((IMAGEN_ZL_ANCHO, IMAGEN_ZL_ALTO)), alt: "zonalibre.org".into() }
+}
+
+pub fn www_url(cfg: &Config) -> String {
+    format!("{}://www.{}", cfg.scheme, cfg.base_domain)
+}
+
+/// Lo que se sabe de una entrada para su vista previa
+pub struct Entrada {
+    pub titulo: String,
+    pub resumen: String,
+    /// AAAA-MM-DDTHH:MM:SSZ
+    pub publicada: Option<String>,
+    pub imagen: Option<Imagen>,
+}
+
+/// Las etiquetas de todas las páginas de un blog
+pub struct Blog {
+    pub url: String,
+    pub titulo: String,
+    pub descripcion: String,
+    /// cabecera del blog o la de zonalibre
+    pub imagen: Imagen,
+    /// por ruta de la entrada (post_path)
+    pub entradas: HashMap<String, Entrada>,
+}
+
+impl Blog {
+    /// La página con sus etiquetas (si es HTML con <head>/<html> y no las tiene ya)
+    pub fn en_pagina(&self, ruta: &str, html: &str) -> String {
+        let bajo = html.to_ascii_lowercase();
+        if bajo.contains("property=\"og:") || bajo.contains("property='og:") || !(bajo.contains("<html") || bajo.contains("<head")) {
+            return html.to_string();
+        }
+        let canonica = match ruta.strip_suffix("index.html") {
+            Some(d) if d.ends_with('/') => d,
+            _ => ruta,
+        };
+        let url = format!("{}{canonica}", self.url);
+        let sitio = sin_html(&self.titulo);
+        let sitio = if sitio.trim().is_empty() { "zonalibre".to_string() } else { sitio };
+        let desc_pagina = meta_description(html).filter(|d| !d.trim().is_empty());
+        let tags = match self.entradas.get(ruta) {
+            Some(e) => etiquetas(&Pagina {
+                titulo: &sin_html(&e.titulo),
+                descripcion: desc_pagina.as_deref().unwrap_or(&e.resumen),
+                url: &url,
+                articulo: true,
+                sitio: &sitio,
+                imagen: e.imagen.as_ref().unwrap_or(&self.imagen),
+                publicada: e.publicada.as_deref(),
+            }),
+            None => {
+                let titulo = titulo_de(html).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| sitio.clone());
+                let desc = desc_pagina.unwrap_or_else(|| sin_html(&self.descripcion));
+                etiquetas(&Pagina { titulo: &titulo, descripcion: &desc, url: &url, articulo: false, sitio: &sitio, imagen: &self.imagen, publicada: None })
+            }
+        };
+        meter_en_head(html, &tags)
+    }
+}
+
+pub struct Pagina<'a> {
+    pub titulo: &'a str,
+    pub descripcion: &'a str,
+    pub url: &'a str,
+    /// og:type article (entrada) o website
+    pub articulo: bool,
+    pub sitio: &'a str,
+    pub imagen: &'a Imagen,
+    pub publicada: Option<&'a str>,
+}
+
+/// Las etiquetas, una por línea (textos sin escapar: se escapan aquí)
+pub fn etiquetas(p: &Pagina) -> String {
+    let mut s = String::new();
+    let mut prop = |k: &str, v: &str| s.push_str(&format!("<meta property=\"{k}\" content=\"{}\">\n", escape(v)));
+    prop("og:title", p.titulo);
+    if !p.descripcion.is_empty() {
+        prop("og:description", p.descripcion);
+    }
+    prop("og:url", p.url);
+    prop("og:type", if p.articulo { "article" } else { "website" });
+    prop("og:site_name", p.sitio);
+    prop("og:locale", "es_ES");
+    prop("og:image", &p.imagen.url);
+    if let Some((w, h)) = p.imagen.tam {
+        prop("og:image:width", &w.to_string());
+        prop("og:image:height", &h.to_string());
+    }
+    prop("og:image:alt", if p.imagen.alt.trim().is_empty() { p.titulo } else { &p.imagen.alt });
+    if let Some(f) = p.publicada.filter(|_| p.articulo) {
+        prop("article:published_time", f);
+    }
+    s.push_str("<meta name=\"twitter:card\" content=\"summary_large_image\">\n");
+    s
+}
+
+/// Mete `tags` al final del <head> (o tras <html>, o al principio)
+pub fn meter_en_head(html: &str, tags: &str) -> String {
+    let bajo = html.to_ascii_lowercase();
+    let fin_de = |abre: &str| bajo.find(abre).and_then(|i| bajo[i..].find('>').map(|j| i + j + 1));
+    let p = bajo.find("</head").or_else(|| fin_de("<head")).or_else(|| fin_de("<html"));
+    match p {
+        Some(p) => {
+            let salto = if html[..p].ends_with('\n') { "" } else { "\n" };
+            format!("{}{salto}{tags}{}", &html[..p], &html[p..])
+        }
+        None => format!("{tags}{html}"),
+    }
+}
+
+/// Texto plano de un trozo de HTML (sin etiquetas ni entidades, espacios juntos)
+fn sin_html(s: &str) -> String {
+    crate::generator::sin_entidades(&crate::render::sin_etiquetas(s)).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// El <title> de la página, en texto plano
+fn titulo_de(html: &str) -> Option<String> {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?is)<title\b[^>]*>(.*?)</title").unwrap());
+    re.captures(html).map(|c| sin_html(&c[1]))
+}
+
+/// El content de <meta name="description">, en texto plano
+fn meta_description(html: &str) -> Option<String> {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(r#"(?is)<meta\b[^>]*?\bname\s*=\s*["']?description["']?[^>]*?\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')|<meta\b[^>]*?\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*?\bname\s*=\s*["']?description\b"#).unwrap()
+    });
+    let c = re.captures(html)?;
+    let v = c.get(1).or(c.get(2)).or(c.get(3)).or(c.get(4))?.as_str();
+    Some(sin_html(v))
+}
+
+/// Todas las imágenes de una entrada, en orden: (src, alt). Como `generator::primera_imagen`:
+/// imágenes, vídeos subidos (se descartan luego) y vídeos de YouTube (su miniatura).
+pub fn imagenes(html: &str) -> Vec<(String, String)> {
+    static RE: OnceLock<(regex::Regex, regex::Regex)> = OnceLock::new();
+    let (re, alt) = RE.get_or_init(|| {
+        (
+            regex::Regex::new(r#"(?i)<(?:img|video)\b[^>]*?\ssrc\s*=\s*["']([^"']+)["'][^>]*>|<iframe\b[^>]*?\ssrc\s*=\s*["'](?:https?:)?//(?:www\.)?youtube(?:-nocookie)?\.com/embed/([A-Za-z0-9_-]{6,20})"#).unwrap(),
+            regex::Regex::new(r#"(?i)\salt\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap(),
+        )
+    });
+    let mut out = Vec::new();
+    for c in re.captures_iter(html) {
+        if let Some(id) = c.get(2) {
+            out.push((format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", id.as_str()), String::new()));
+            continue;
+        }
+        let src = c[1].replace("&amp;", "&");
+        if src.starts_with("data:") {
+            continue;
+        }
+        let a = alt.captures(&c[0]).and_then(|a| a.get(1).or(a.get(2))).map(|a| sin_html(a.as_str())).unwrap_or_default();
+        out.push((src, a));
+    }
+    out
+}
+
+/// De dónde sale una imagen de una entrada
+#[derive(Debug, PartialEq)]
+pub enum Origen {
+    /// fichero del propio blog (o de www antiguo): ruta en el servidor (con / al principio) y
+    /// `www`: si es de la web de zonalibre y no del blog
+    Local { ruta: String, www: bool },
+    /// imagen de otra web (https), se enlaza tal cual
+    Fuera(String),
+}
+
+/// Dónde está la imagen `src` de una página de `pagina` (ruta en el blog) del blog `nombre`.
+/// None: no sirve (vídeo, http de otra web, ruta rara...).
+pub fn origen(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<Origen> {
+    let src = src.trim();
+    if src.is_empty() || crate::generator::es_video(src) {
+        return None;
+    }
+    let src = src.split(['#', '?']).next().unwrap_or("");
+    let src = if src.starts_with("//") { format!("https:{src}") } else { src.to_string() };
+    let dominio = cfg.base_domain.to_ascii_lowercase();
+    let (ruta, www) = if let Some((esquema, resto)) = src.split_once("://") {
+        if !esquema.eq_ignore_ascii_case("http") && !esquema.eq_ignore_ascii_case("https") {
+            return None;
+        }
+        let (host, ruta) = resto.split_once('/').map(|(h, r)| (h, format!("/{r}"))).unwrap_or((resto, "/".into()));
+        let host = host.to_ascii_lowercase();
+        let blog = format!("{}.{dominio}", nombre.to_ascii_lowercase());
+        if host == blog {
+            (ruta, false)
+        } else if host == dominio || host == format!("www.{dominio}") {
+            // blogs antiguos: www.zonalibre.org/blog/<nombre>/...
+            let pre = format!("/blog/{}/", nombre.to_ascii_lowercase());
+            match ruta.to_ascii_lowercase().starts_with(&pre) {
+                true => (ruta[pre.len() - 1..].to_string(), false),
+                false => (ruta, true),
+            }
+        } else if host.ends_with(&format!(".{dominio}")) {
+            // otro blog de zonalibre: ya va por https
+            return Some(Origen::Fuera(format!("https://{host}{ruta}")));
+        } else if esquema.eq_ignore_ascii_case("https") {
+            return Some(Origen::Fuera(src));
+        } else {
+            return None;
+        }
+    } else if src.split('/').next().unwrap_or("").contains(':') {
+        // javascript:, mailto:...
+        return None;
+    } else if src.starts_with('/') {
+        (src, false)
+    } else {
+        // relativa a la página
+        let dir = pagina.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        (format!("{dir}/{src}"), false)
+    };
+    let ruta = normalizar(&decodificar(&ruta))?;
+    Some(Origen::Local { ruta, www })
+}
+
+/// /a/./b/../c → /a/c; None si se sale de la raíz o tiene algo raro
+fn normalizar(ruta: &str) -> Option<String> {
+    let mut partes: Vec<&str> = Vec::new();
+    for p in ruta.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                partes.pop()?;
+            }
+            p if p.contains('\\') || p.contains('\0') => return None,
+            p => partes.push(p),
+        }
+    }
+    (!partes.is_empty()).then(|| format!("/{}", partes.join("/")))
+}
+
+fn decodificar(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut o = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 3 <= b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                o.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        o.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&o).into_owned()
+}
+
+/// Ruta (dentro del blog) de la copia para compartir de una imagen: /compartir/<ruta>.jpg
+/// (foto.png → foto-png.jpg; las de www, en /compartir/www/...)
+pub fn ruta_copia(ruta: &str, www: bool) -> String {
+    let r = ruta.trim_start_matches('/');
+    let (tallo, ext) = match r.rsplit_once('.') {
+        Some((t, e)) if !e.contains('/') => (t, e.to_ascii_lowercase()),
+        _ => (r, String::new()),
+    };
+    let nombre = if ext == "jpg" || ext == "jpeg" || ext.is_empty() { format!("{tallo}.jpg") } else { format!("{tallo}-{ext}.jpg") };
+    format!("/{CARPETA}/{}{nombre}", if www { "www/" } else { "" })
+}
+
+/// El fichero de una ruta local, si existe: en las imágenes subidas, en la carpeta ya generada
+/// del blog o en la copia antigua (del blog o de www)
+pub fn fichero_local(cfg: &Config, nombre: &str, ruta: &str, www: bool) -> Option<PathBuf> {
+    let rel = Path::new(ruta.trim_start_matches('/'));
+    if rel.as_os_str().is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    let raices: Vec<PathBuf> = if www {
+        cfg.legacy_blogs_dir.parent().map(|p| vec![p.to_path_buf()]).unwrap_or_default()
+    } else {
+        vec![cfg.uploads_dir.join(nombre), cfg.sites_dir.join(nombre), cfg.legacy_blogs_dir.join(nombre)]
+    };
+    raices.into_iter().map(|r| r.join(rel)).find(|f| f.is_file())
+}
+
+/// Hace (si no está ya, o la original es más nueva) la copia reducida de `origen` en `destino`
+/// y devuelve su tamaño. Error si no es una imagen que se pueda leer.
+pub fn copia_reducida(origen: &Path, destino: &Path) -> Result<(u32, u32)> {
+    let fecha = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let (Some(d), Some(o)) = (fecha(destino), fecha(origen)) {
+        if d >= o {
+            if let Ok(t) = image::image_dimensions(destino) {
+                return Ok(t);
+            }
+        }
+    }
+    let datos = std::fs::read(origen).with_context(|| format!("leyendo {}", origen.display()))?;
+    if datos.len() > 40 * 1024 * 1024 {
+        bail!("imagen demasiado grande");
+    }
+    let (bytes, w, h) = reducir(&datos)?;
+    if let Some(d) = destino.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = destino.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&tmp, &bytes)?;
+    std::fs::rename(&tmp, destino)?;
+    Ok((w, h))
+}
+
+/// JPEG de calidad media, de 1200 px de lado como mucho y menos de 300 KB
+pub fn reducir(datos: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
+    let mut reader = ImageReader::new(std::io::Cursor::new(datos)).with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(12_000);
+    limits.max_image_height = Some(12_000);
+    // poca memoria: al regenerar todos los blogs se reducen varias a la vez junto al servidor
+    limits.max_alloc = Some(160 * 1024 * 1024);
+    reader.limits(limits);
+    let img = reader.decode().context("imagen que no se puede leer")?;
+    // transparencias sobre blanco
+    let img = if img.color().has_alpha() {
+        let mut fondo = image::RgbaImage::from_pixel(img.width(), img.height(), image::Rgba([255, 255, 255, 255]));
+        image::imageops::overlay(&mut fondo, &img.to_rgba8(), 0, 0);
+        DynamicImage::ImageRgba8(fondo)
+    } else {
+        img
+    };
+    let mut lado = MAX_LADO;
+    loop {
+        let r = if img.width() > lado || img.height() > lado { img.resize(lado, lado, image::imageops::FilterType::Lanczos3) } else { img.clone() };
+        let rgb = DynamicImage::ImageRgb8(r.to_rgb8());
+        for calidad in [75u8, 60, 45] {
+            let mut out = std::io::Cursor::new(Vec::new());
+            rgb.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, calidad))?;
+            let out = out.into_inner();
+            if out.len() < MAX_BYTES {
+                return Ok((out, rgb.width(), rgb.height()));
+            }
+        }
+        if lado <= 400 {
+            bail!("no baja de 300 KB");
+        }
+        lado = lado * 3 / 4;
+    }
+}
+
+/// Lo que hace falta para la imagen de una entrada (se resuelve aparte: lee y escribe ficheros)
+pub struct Pedido {
+    /// clave (ruta de la entrada, o "" para la cabecera del blog)
+    pub clave: String,
+    /// candidatas, en orden: (origen, alt)
+    pub candidatas: Vec<(Origen, String)>,
+}
+
+/// Elige la imagen de cada pedido: la primera candidata que sirva. Las locales se reducen
+/// (copia en <uploads_dir>/<blog>/compartir/..., que se publica con las imágenes subidas del blog).
+/// Trabajo de disco y CPU: llamarlo con spawn_blocking.
+pub fn resolver(cfg: &Config, nombre: &str, pedidos: Vec<Pedido>) -> HashMap<String, Imagen> {
+    let blog_url = cfg.blog_url(nombre);
+    let cache = cfg.uploads_dir.join(nombre);
+    let mut hechas: HashMap<String, Option<(u32, u32)>> = HashMap::new();
+    let mut out = HashMap::new();
+    for p in pedidos {
+        for (o, alt) in p.candidatas.into_iter().take(MAX_CANDIDATAS) {
+            let img = match o {
+                Origen::Fuera(url) => {
+                    let tam = url.starts_with("https://i.ytimg.com/").then_some((480, 360));
+                    Some(Imagen { url, tam, alt })
+                }
+                Origen::Local { ruta, www } => {
+                    let copia = ruta_copia(&ruta, www);
+                    let tam = *hechas.entry(copia.clone()).or_insert_with(|| {
+                        let f = fichero_local(cfg, nombre, &ruta, www)?;
+                        match copia_reducida(&f, &cache.join(copia.trim_start_matches('/'))) {
+                            Ok(t) => Some(t),
+                            Err(e) => {
+                                tracing::debug!("blog {nombre}: sin copia para compartir de {ruta}: {e:#}");
+                                None
+                            }
+                        }
+                    });
+                    tam.filter(|&(w, h)| w >= MIN_LADO && h >= MIN_LADO).map(|t| Imagen { url: format!("{blog_url}{copia}"), tam: Some(t), alt })
+                }
+            };
+            if let Some(i) = img {
+                out.insert(p.clave.clone(), i);
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> Config {
+        let mut c = Config::from_env();
+        c.scheme = "https".into();
+        c.base_domain = "zonalibre.org".into();
+        c
+    }
+
+    #[test]
+    fn origenes() {
+        let c = cfg();
+        let l = |r: &str, www| Some(Origen::Local { ruta: r.into(), www });
+        assert_eq!(origen(&c, "roge", "/2026/11/a.html", "/imagenes/2026/11/a.jpg"), l("/imagenes/2026/11/a.jpg", false));
+        assert_eq!(origen(&c, "roge", "/2026/11/a.html", "https://roge.zonalibre.org/imagenes/x%20y.jpg?v=2"), l("/imagenes/x y.jpg", false));
+        assert_eq!(origen(&c, "Roge", "/2026/11/a.html", "http://www.zonalibre.org/blog/roge/archives/f.gif"), l("/archives/f.gif", false));
+        assert_eq!(origen(&c, "roge", "/2026/11/a.html", "http://www.zonalibre.org/img/x.jpg"), l("/img/x.jpg", true));
+        assert_eq!(origen(&c, "roge", "/archives/000123.html", "fotos/a.jpg"), l("/archives/fotos/a.jpg", false));
+        assert_eq!(origen(&c, "roge", "/archives/000123.html", "../a.jpg"), l("/a.jpg", false));
+        assert_eq!(origen(&c, "roge", "/a.html", "../../etc/passwd"), None);
+        assert_eq!(origen(&c, "roge", "/a.html", "http://otra.com/a.jpg"), None);
+        assert_eq!(origen(&c, "roge", "/a.html", "https://otra.com/a.jpg"), Some(Origen::Fuera("https://otra.com/a.jpg".into())));
+        assert_eq!(origen(&c, "roge", "/a.html", "http://kungfulife.zonalibre.org/a.jpg"), Some(Origen::Fuera("https://kungfulife.zonalibre.org/a.jpg".into())));
+        assert_eq!(origen(&c, "roge", "/a.html", "//otra.com/a.jpg"), Some(Origen::Fuera("https://otra.com/a.jpg".into())));
+        assert_eq!(origen(&c, "roge", "/a.html", "/imagenes/v.mp4#t=0.001"), None);
+        assert_eq!(origen(&c, "roge", "/a.html", "javascript:alert(1)"), None);
+    }
+
+    #[test]
+    fn rutas_de_las_copias() {
+        assert_eq!(ruta_copia("/imagenes/2026/11/a.jpg", false), "/compartir/imagenes/2026/11/a.jpg");
+        assert_eq!(ruta_copia("/imagenes/2026/11/a.PNG", false), "/compartir/imagenes/2026/11/a-png.jpg");
+        assert_eq!(ruta_copia("/img/a.gif", true), "/compartir/www/img/a-gif.jpg");
+    }
+
+    #[test]
+    fn imagenes_de_una_entrada() {
+        let i = imagenes(r#"<p>x</p><img src="data:image/png;base64,xx"><img alt="Un &amp; gato" src="/a.jpg"><iframe src="https://www.youtube.com/embed/gLQnHg616Qc"></iframe>"#);
+        assert_eq!(i, vec![("/a.jpg".into(), "Un & gato".into()), ("https://i.ytimg.com/vi/gLQnHg616Qc/hqdefault.jpg".into(), String::new())]);
+    }
+
+    #[test]
+    fn reduce_las_grandes_a_jpeg_ligero() {
+        // ruido: lo peor para el JPEG
+        let mut img = image::RgbImage::new(3000, 2000);
+        let mut x: u32 = 12345;
+        for p in img.pixels_mut() {
+            x = x.wrapping_mul(1103515245).wrapping_add(12345);
+            *p = image::Rgb([(x >> 16) as u8, (x >> 8) as u8, x as u8]);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let (bytes, w, h) = reducir(&png.into_inner()).unwrap();
+        assert!(bytes.len() < MAX_BYTES, "{}", bytes.len());
+        assert!(w <= 1200 && h <= 1200 && w * 2 == h * 3, "{w}x{h}");
+        assert_eq!(image::guess_format(&bytes).unwrap(), image::ImageFormat::Jpeg);
+    }
+
+    #[test]
+    fn copia_en_cache_y_eleccion() {
+        let dir = std::env::temp_dir().join(format!("zl-og-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = cfg();
+        c.uploads_dir = dir.join("uploads");
+        c.sites_dir = dir.join("sites");
+        c.legacy_blogs_dir = dir.join("antiguo/blog");
+        let sube = |rel: &str, w: u32, h: u32| {
+            let f = c.uploads_dir.join("b").join(rel);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            DynamicImage::new_rgba8(w, h).save(&f).unwrap();
+        };
+        sube("imagenes/icono.png", 32, 32);
+        sube("imagenes/foto.png", 1600, 900);
+        let l = |r: &str| (Origen::Local { ruta: r.into(), www: false }, String::new());
+        let pedidos = vec![
+            Pedido { clave: "/a.html".into(), candidatas: vec![l("/no-existe.jpg"), l("/imagenes/icono.png"), l("/imagenes/foto.png")] },
+            Pedido { clave: "/b.html".into(), candidatas: vec![l("/imagenes/icono.png")] },
+        ];
+        let r = resolver(&c, "b", pedidos);
+        let a = &r["/a.html"];
+        assert_eq!(a.url, "https://b.zonalibre.org/compartir/imagenes/foto-png.jpg");
+        assert_eq!(a.tam, Some((1200, 675)));
+        assert!(c.uploads_dir.join("b/compartir/imagenes/foto-png.jpg").is_file());
+        assert!(!r.contains_key("/b.html"), "un icono no vale");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn etiquetas_en_la_pagina() {
+        let c = cfg();
+        let mut entradas = HashMap::new();
+        entradas.insert(
+            "/2026/11/a.html".to_string(),
+            Entrada { titulo: "Hola <b>&amp;</b> \"adiós\"".into(), resumen: "Resumen".into(), publicada: Some("2026-11-30T10:00:00Z".into()), imagen: None },
+        );
+        let b = Blog { url: "https://roge.zonalibre.org".into(), titulo: "Roge".into(), descripcion: "El blog".into(), imagen: imagen_zl(&c), entradas };
+        let html = b.en_pagina("/2026/11/a.html", "<html><head><title>x</title><meta name=\"description\" content=\"Lo de la página\"></head><body></body></html>");
+        assert!(html.contains("<meta property=\"og:title\" content=\"Hola &amp; &quot;adiós&quot;\">"), "{html}");
+        assert!(html.contains("og:description\" content=\"Lo de la página\""));
+        assert!(html.contains("og:type\" content=\"article\""));
+        assert!(html.contains("article:published_time\" content=\"2026-11-30T10:00:00Z\""));
+        assert!(html.contains("og:image\" content=\"https://www.zonalibre.org/img/compartir.jpg\""));
+        assert!(html.contains("og:image:width\" content=\"1200\""));
+        assert!(html.contains("twitter:card\" content=\"summary_large_image\""));
+        assert!(html.find("og:title").unwrap() < html.find("</head>").unwrap());
+        // portada de MT sin <head>: tras <html>; sin description, la del blog; index.html → /
+        let html = b.en_pagina("/index.html", "<HTML><TITLE>Mi &amp; blog</TITLE><BODY>x</BODY></HTML>");
+        assert!(html.contains("og:url\" content=\"https://roge.zonalibre.org/\""));
+        assert!(html.contains("og:title\" content=\"Mi &amp; blog\""));
+        assert!(html.contains("og:description\" content=\"El blog\""));
+        assert!(html.contains("og:type\" content=\"website\"") && !html.contains("article:"));
+        assert!(html.starts_with("<HTML>\n<meta property=\"og:title\""));
+        // ya las tiene, o no es una página
+        let ya = "<html><head><meta property=\"og:title\" content=\"x\"></head></html>";
+        assert_eq!(b.en_pagina("/x.html", ya), ya);
+        assert_eq!(b.en_pagina("/x.html", "hola"), "hola");
+    }
+}

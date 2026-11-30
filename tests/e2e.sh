@@ -207,6 +207,28 @@ ok "la entrada muestra la imagen" 'curl -s $R http://prueba.localhost:8080/ | gr
 ok "galería lista las 2 imágenes" '[ "$(curl -s $R -b $J1 $P/b/prueba/imagenes | grep -c "<figure")" = 2 ]'
 code -b $J1 -X POST $P/b/prueba/imagenes/$IMGID/borrar -d csrf=$T >/dev/null
 ok "imagen borrada deja de servirse" '[ "$(code $img)" = 404 ]'
+# 9b2. vista previa al compartir (Open Graph): la entrada con foto usa una copia reducida (JPEG < 300 KB);
+# la que no tiene imagen, la de zonalibre
+python3 -c "
+import zlib,struct
+w,h=1800,1000
+rows=b''.join(b'\x00'+b''.join(bytes([x*255//w,y*255//h,(x+y)%256//2+64]) for x in range(w)) for y in range(h))
+c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+open('$S/og.png','wb').write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+c(b'IDAT',zlib.compress(rows))+c(b'IEND',b''))
+"
+ogimg=$(curl -s $R -b $J1 -F csrf=$T -F archivo=@$S/og.png $P/b/prueba/imagenes | python3 -c "import json,sys;print(json.load(sys.stdin)['url'])" 2>/dev/null)
+code -b $J1 -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo="Foto para compartir" -d formato=markdown --data-urlencode "texto=Mira qué foto ![Un atardecer]($ogimg)" -d accion=publicar >/dev/null
+code -b $J1 -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo="Sin foto" -d formato=markdown --data-urlencode "texto=Solo texto." -d accion=publicar >/dev/null
+F=http://prueba.localhost:8080
+ogp=$(curl -s $R $F/ | grep -o 'href="/[0-9]\{4\}/[0-9]\{2\}/foto-para-compartir\.html"' | head -1 | sed 's/href="//;s/"//')
+ogh=$(curl -s $R "$F$ogp")
+ogu=$(echo "$ogh" | grep -o '<meta property="og:image" content="[^"]*"' | sed 's/.*content="//;s/"$//')
+ok "og: la entrada con foto lleva su copia reducida" 'echo "$ogu" | grep -q "^$F/compartir/imagenes/[0-9]\{4\}/[0-9]\{2\}/foto-para-compartir/og-png\.jpg$"'
+ok "og: etiquetas de la entrada" 'echo "$ogh" | grep -q "<meta property=\"og:title\" content=\"Foto para compartir\">" && echo "$ogh" | grep -q "og:type\" content=\"article\"" && echo "$ogh" | grep -q "article:published_time\" content=\"20" && echo "$ogh" | grep -q "og:url\" content=\"$F$ogp\"" && echo "$ogh" | grep -q "og:image:alt\" content=\"Un atardecer\"" && echo "$ogh" | grep -q "og:image:width\" content=\"1200\"" && echo "$ogh" | grep -q "twitter:card\" content=\"summary_large_image\"" && echo "$ogh" | grep -q "og:locale\" content=\"es_ES\""'
+ok "og: la copia reducida es un JPEG de menos de 300 KB" 'h=$(curl -s $R -o $S/og.jpg -w "%{http_code} %{content_type}" "$ogu"); [ "$h" = "200 image/jpeg" ] && [ $(wc -c < $S/og.jpg) -lt 307200 ] && [ "$(head -c 3 $S/og.jpg | od -An -tx1 | tr -d " ")" = ffd8ff ]'
+ogs=$(curl -s $R $F/ | grep -o 'href="/[0-9]\{4\}/[0-9]\{2\}/sin-foto\.html"' | head -1 | sed 's/href="//;s/"//')
+ok "og: la entrada sin imagen usa la de zonalibre" 'curl -s $R "$F$ogs" | grep -q "<meta property=\"og:image\" content=\"http://www.localhost:8080/img/compartir.jpg\">"'
+ok "og: la portada del blog es website" 'p=$(curl -s $R $F/); echo "$p" | grep -q "og:type\" content=\"website\"" && echo "$p" | grep -q "og:url\" content=\"$F/\"" && echo "$p" | grep -q "og:site_name\" content=\"Blog de prueba\""'
 # 9c. administración
 ok "admin: lista de blogs" 'curl -s $R -b $J1 $P/admin | grep -q "/b/prueba"'
 ok "admin: buscador sin resultados" 'curl -s $R -b $J1 "$P/admin?q=noexisteblogxyz" | grep -q "No hay blogs"'

@@ -112,6 +112,11 @@ fn pagina_mudada(url: &str, titulo: &str) -> String {
 }
 
 fn write(root: &Path, url_path: &str, content: &str) -> Result<()> {
+    write_og(root, url_path, content, None)
+}
+
+/// Como `write`, y las páginas llevan además las etiquetas Open Graph del blog (ver og.rs)
+fn write_og(root: &Path, url_path: &str, content: &str, og: Option<&crate::og::Blog>) -> Result<()> {
     let f = safe_file(root, url_path)?;
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d)?;
@@ -119,7 +124,11 @@ fn write(root: &Path, url_path: &str, content: &str) -> Result<()> {
     // las páginas llevan la baliza de visitas (ver visitas.rs); la 404 y las redirecciones no
     let pagina = (url_path.ends_with('/') || url_path.ends_with(".html") || url_path.ends_with(".htm")) && url_path != "/404.html";
     let content = if pagina && !content.contains("http-equiv=\"refresh\"") {
-        std::borrow::Cow::Owned(crate::visitas::con_baliza(content, url_path))
+        let c = match og {
+            Some(og) => og.en_pagina(url_path, content),
+            None => content.to_string(),
+        };
+        std::borrow::Cow::Owned(crate::visitas::con_baliza(&c, url_path))
     } else {
         std::borrow::Cow::Borrowed(content)
     };
@@ -213,7 +222,7 @@ pub(crate) fn sin_entidades(t: &str) -> String {
 }
 
 /// ¿La imagen de la tarjeta es un vídeo subido? (por la extensión, sin el #t=… del final)
-fn es_video(url: &str) -> bool {
+pub(crate) fn es_video(url: &str) -> bool {
     let sin = url.split(['#', '?']).next().unwrap_or("").to_ascii_lowercase();
     [".mp4", ".webm", ".mov", ".m4v", ".ogv"].iter().any(|e| sin.ends_with(e))
 }
@@ -371,6 +380,52 @@ fn con_base(html: &str, tag: &str) -> String {
     }
 }
 
+/// Las etiquetas Open Graph del blog: título, resumen e imagen de cada entrada (la primera que
+/// sirva, en copia reducida), y la imagen del resto de páginas (la cabecera o la de zonalibre).
+async fn og_del_blog(cfg: &Config, blog: &Blog, settings: &Settings, posts: &[Post]) -> crate::og::Blog {
+    use crate::og;
+    let mut pedidos: Vec<og::Pedido> = posts
+        .iter()
+        .map(|p| {
+            let ruta = post_path(p);
+            let candidatas = og::imagenes(&p.body_html).into_iter().filter_map(|(src, alt)| og::origen(cfg, &blog.name, &ruta, &src).map(|o| (o, alt))).collect();
+            og::Pedido { clave: ruta, candidatas }
+        })
+        .collect();
+    if !settings.cabecera_imagen.is_empty() {
+        pedidos.push(og::Pedido { clave: String::new(), candidatas: vec![(og::Origen::Local { ruta: format!("/{}", settings.cabecera_imagen), www: false }, String::new())] });
+    }
+    let (c, nombre) = (cfg.clone(), blog.name.clone());
+    let mut imagenes = tokio::task::spawn_blocking(move || og::resolver(&c, &nombre, pedidos)).await.unwrap_or_default();
+    let titulo = render::sin_etiquetas(&blog.title);
+    let imagen = match imagenes.remove("") {
+        Some(mut i) => {
+            i.alt = format!("Cabecera de {}", if titulo.trim().is_empty() { &blog.name } else { titulo.trim() });
+            i
+        }
+        None => og::imagen_zl(cfg),
+    };
+    og::Blog {
+        url: cfg.blog_url(&blog.name),
+        titulo: if titulo.trim().is_empty() { blog.name.clone() } else { blog.title.clone() },
+        descripcion: blog.description.clone(),
+        imagen,
+        entradas: posts
+            .iter()
+            .map(|p| {
+                let ruta = post_path(p);
+                let imagen = imagenes.remove(&ruta).map(|mut i| {
+                    if i.alt.trim().is_empty() {
+                        i.alt = render::sin_etiquetas(&p.title);
+                    }
+                    i
+                });
+                (ruta, og::Entrada { titulo: p.title.clone(), resumen: excerpt(&p.body_html), publicada: p.published_at.as_ref().map(rfc3339), imagen })
+            })
+            .collect(),
+    }
+}
+
 /// Regenera un blog completo.
 pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let candado = candado(blog_id);
@@ -379,6 +434,8 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let started = std::time::Instant::now();
     let (posts, views, cats) = preparar(db, &blog).await?;
     let settings = Settings::parse(&blog.settings);
+    let og = og_del_blog(cfg, &blog, &settings, &posts).await;
+    let og = Some(&og);
 
     let root = cfg.sites_dir.join(&blog.name);
     let tmp = cfg.sites_dir.join(format!(".tmp-{}", blog.name));
@@ -396,7 +453,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
             (files, unknown)
         };
         for (path, content) in &files {
-            if let Err(e) = write(&tmp, path, content) {
+            if let Err(e) = write_og(&tmp, path, content, og) {
                 tracing::warn!("blog {}: no se escribe {path}: {e:#}", blog.name);
             }
         }
@@ -433,7 +490,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
                 next_url => if i + 1 < n { Some(page_url(i + 1)) } else { None },
             }
         })?;
-        write(&tmp, &page_url(i), &html)?;
+        write_og(&tmp, &page_url(i), &html, og)?;
     }
 
     // Una página por categoría (con sus páginas, como la portada)
@@ -451,7 +508,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
                     next_url => if i + 1 < trozos.len() { Some(url(i + 1)) } else { None },
                 }
             })?;
-            write(&tmp, &url(i), &html)?;
+            write_og(&tmp, &url(i), &html, og)?;
         }
     }
 
@@ -478,7 +535,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
                 comment_action => format!("{}/comentar/{}", cfg.panel_url, p.id),
             }
         })?;
-        write(&tmp, &v.url, &html)?;
+        write_og(&tmp, &v.url, &html, og)?;
     }
 
     // Archivo por meses
@@ -500,7 +557,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         }
     }
     let html = env().get_template("archive.html")?.render(context! { ..base_ctx.clone(), ..context! { months => Serde(months) } })?;
-    write(&tmp, "/archivo/", &html)?;
+    write_og(&tmp, "/archivo/", &html, og)?;
     let html = env().get_template("404.html")?.render(base_ctx.clone())?;
     write(&tmp, "/404.html", &html)?;
 
