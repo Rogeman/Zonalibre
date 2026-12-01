@@ -35,6 +35,7 @@
   var vistas = {};
   vistas[location.pathname] = true;
   var cargando = false;
+  var parado = false; // tras un fallo, solo con el botón «Cargar más»
   var tandas = [{ url: location.pathname + location.search, el: actual.items[0] }];
 
   // El aviso de estado sustituye a «Entradas anteriores»; «Entradas más recientes» se queda
@@ -94,6 +95,7 @@
       })
       .catch(function () {
         cargando = false;
+        parado = true;
         pon("");
         estado.className = "scroll-estado error";
         estado.appendChild(document.createTextNode("No se pudieron cargar más entradas. "));
@@ -101,7 +103,7 @@
         b.type = "button";
         b.className = "scroll-mas";
         b.textContent = "Cargar más";
-        b.addEventListener("click", cargar);
+        b.addEventListener("click", function () { parado = false; cargar(); });
         estado.appendChild(b);
       });
   }
@@ -114,12 +116,12 @@
   }
 
   function comprobar() {
-    if (!url || cargando) return;
+    if (!url || cargando || parado) return;
     if (centinela.getBoundingClientRect().top < window.innerHeight + 900) cargar();
   }
 
   var obs = new IntersectionObserver(function (es) {
-    if (es.some(function (e) { return e.isIntersecting; })) cargar();
+    if (es.some(function (e) { return e.isIntersecting; })) comprobar();
   }, { rootMargin: "0px 0px 900px 0px" });
   obs.observe(centinela);
 
@@ -131,6 +133,8 @@
     pendiente = true;
     requestAnimationFrame(function () {
       pendiente = false;
+      // un salto grande (ir al final de golpe) puede pasar el centinela sin que lo vea el observador
+      comprobar();
       var u = tandas[0].url;
       for (var i = 0; i < tandas.length; i++) {
         if (tandas[i].el.getBoundingClientRect().top < window.innerHeight / 3) u = tandas[i].url;
