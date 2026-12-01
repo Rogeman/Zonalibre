@@ -415,10 +415,21 @@ pub fn tarjeta(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<St
         None => {
             let resto = src.trim().strip_prefix("http://")?;
             let host = resto.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
-            let vale = host.ends_with(".ggpht.com") || host.ends_with(".googleusercontent.com") || host == "imgs.xkcd.com";
+            let vale = [".ggpht.com", ".googleusercontent.com", ".flickr.com", ".staticflickr.com"].iter().any(|d| host.ends_with(d)) || host == "imgs.xkcd.com";
             (vale && !crate::generator::es_video(src)).then(|| format!("https://{resto}"))
         }
-        Some(Origen::Fuera(url)) => Some(url),
+        Some(Origen::Fuera(url)) => {
+            // de otro blog de zonalibre: se mira si está
+            let dominio = format!(".{}", cfg.base_domain.to_ascii_lowercase());
+            let resto = url.strip_prefix("https://").unwrap_or("");
+            let (host, ruta) = resto.split_once('/').unwrap_or((resto, ""));
+            match host.strip_suffix(dominio.as_str()) {
+                Some(otro) if !otro.is_empty() && !otro.contains('.') && otro != "www" => {
+                    fichero_local(cfg, otro, &decodificar(&format!("/{ruta}")), false).map(|_| url)
+                }
+                _ => Some(url),
+            }
+        }
         Some(Origen::Local { ruta, www }) => {
             let f = fichero_local(cfg, nombre, &ruta, www)?;
             let ext = ruta.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -602,6 +613,13 @@ mod tests {
         assert_eq!(t("http://otra.com/a.jpg"), None);
         assert_eq!(t("https://otra.com/a.jpg").as_deref(), Some("https://otra.com/a.jpg"));
         assert_eq!(t("http://lh3.ggpht.com/x/s800/a.JPG").as_deref(), Some("https://lh3.ggpht.com/x/s800/a.JPG"));
+        assert_eq!(t("http://static.flickr.com/38/1.jpg?v=0").as_deref(), Some("https://static.flickr.com/38/1.jpg?v=0"));
+        // de otro blog de zonalibre: solo si está
+        let otro = c.sites_dir.join("otro/fotos");
+        std::fs::create_dir_all(&otro).unwrap();
+        std::fs::write(otro.join("a.jpg"), b"x").unwrap();
+        assert_eq!(t("http://otro.zonalibre.org/fotos/a.jpg").as_deref(), Some("https://otro.zonalibre.org/fotos/a.jpg"));
+        assert_eq!(t("http://otro.zonalibre.org/fotos/no.jpg"), None);
         // la carpeta personal de www (~usuario), y lo que no está en www
         let casa = dir.join("zl/home/pepe/public_html/fotos");
         std::fs::create_dir_all(&casa).unwrap();
