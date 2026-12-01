@@ -184,3 +184,8 @@ button.pagina.activa{border-color:var(--acento);color:var(--acento)}
 .temas .tema b{font-size:14px}
 .apagado{opacity:.5}
 .ver-oscuro{margin:0!important;font-size:14px}
+/* importar de Facebook */
+.barra-progreso{width:100%;height:14px;margin:6px 0}
+.zips-subidos{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;margin:0 0 16px}
+table.importar td{vertical-align:top}
+table.importar tr.ya{opacity:.6}

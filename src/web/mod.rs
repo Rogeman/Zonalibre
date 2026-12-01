@@ -8,6 +8,7 @@ mod editor;
 mod estadisticas;
 mod historial;
 mod images;
+mod importar;
 mod mcp;
 mod oauth;
 mod monitor;
@@ -95,6 +96,10 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/comentarios/{id}/{accion}", post(panel::moderate_comment))
         .route("/b/{blog}/imagenes", get(images::list).post(images::upload).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD + 64 * 1024)))
         .route("/b/{blog}/imagenes/{id}/borrar", post(images::delete))
+        .route("/b/{blog}/importar", get(importar::pagina))
+        .route("/b/{blog}/importar/subir", post(importar::subir).layer(axum::extract::DefaultBodyLimit::disable()))
+        .route("/b/{blog}/importar/facebook", post(importar::importar))
+        .route("/b/{blog}/importar/cancelar", post(importar::cancelar))
         .route("/admin", get(admin::blogs))
         .route("/admin/usuarios", get(admin::usuarios))
         .route("/admin/monitor", get(monitor::monitor))
@@ -111,6 +116,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/static/marca-claro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-claro.png")) }))
         .route("/static/marca-oscuro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-oscuro.png")) }))
         .route("/static/fuentes/{fichero}", get(fuente))
+        .route("/static/importar.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/importar.js")) }))
         .route("/static/aspecto.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/aspecto.js")) }))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
 
@@ -252,7 +258,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         t!(
             "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
-            "appearance.html", "settings.html", "comments.html", "images.html",
+            "appearance.html", "settings.html", "comments.html", "images.html", "importar.html",
             "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html"
         );
         e

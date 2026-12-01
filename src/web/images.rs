@@ -44,6 +44,7 @@ pub async fn upload(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
 
 /// Imagen ya guardada en un blog.
 pub struct Guardada {
+    pub id: i64,
     pub url: String,
     pub ancho: u32,
     pub alto: u32,
@@ -53,34 +54,49 @@ pub struct Guardada {
 /// Error de fuera: fallo interno. Error de dentro: la imagen no vale (mensaje para el usuario).
 /// `nombre` es el nombre original del fichero: de él sale el de la imagen (imagenes/AAAA/MM/<nombre>.<ext>).
 pub async fn guardar(st: &AppState, blog: &crate::db::Blog, user_id: i64, data: Vec<u8>, nombre: Option<&str>, via: &str) -> anyhow::Result<Result<Guardada, String>> {
+    let g = guardar_en(st, blog, user_id, data, nombre, &media::carpeta_del_mes()).await?;
+    if let Ok(g) = &g {
+        let rel = g.url.rsplit_once(&format!("{}/", st.cfg.blog_url(&blog.name))).map(|x| x.1).unwrap_or(&g.url);
+        crate::actividad::registrar(&st.db, "imagen_subida", Some(user_id), Some(blog.id), &format!("{rel}{via}")).await;
+    }
+    Ok(g)
+}
+
+/// Como `guardar`, pero en la carpeta que se pida (imagenes/AAAA/MM/<slug> al importar) y sin
+/// apuntarlo en la actividad.
+pub async fn guardar_en(st: &AppState, blog: &crate::db::Blog, user_id: i64, data: Vec<u8>, nombre: Option<&str>, carpeta: &str) -> anyhow::Result<Result<Guardada, String>> {
     // decodificar y recodificar fuera del hilo del servidor
     let processed = match tokio::task::spawn_blocking(move || media::process(&data)).await? {
         Ok(p) => p,
         Err(e) => return Ok(Err(e.to_string())),
     };
-    let rel = ruta_libre(st, blog, &media::carpeta_del_mes(), &media::nombre_base(nombre), processed.ext).await?;
+    let rel = ruta_libre(st, blog, carpeta, &media::nombre_base(nombre), processed.ext).await?;
     let file = st.cfg.uploads_dir.join(&blog.name).join(media::safe_rel(&rel)?);
     std::fs::create_dir_all(file.parent().unwrap())?;
     std::fs::write(&file, &processed.bytes)?;
-    // enlazarla ya en el blog publicado, para poder verla antes de regenerar
-    let live = st.cfg.sites_dir.join(&blog.name).join(&rel);
-    if st.cfg.sites_dir.join(&blog.name).exists() {
-        std::fs::create_dir_all(live.parent().unwrap())?;
-        if std::fs::hard_link(&file, &live).is_err() {
-            std::fs::copy(&file, &live)?;
-        }
-    }
-    sqlx::query("INSERT INTO media (blog_id, user_id, path, width, height, bytes) VALUES (?, ?, ?, ?, ?, ?)")
+    enlazar_en_el_sitio(st, blog, &rel, &file)?;
+    let id: i64 = sqlx::query_scalar("INSERT INTO media (blog_id, user_id, path, width, height, bytes) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
         .bind(blog.id)
         .bind(user_id)
         .bind(&rel)
         .bind(processed.width as i32)
         .bind(processed.height as i32)
         .bind(processed.bytes.len() as i64)
-        .execute(&st.db)
+        .fetch_one(&st.db)
         .await?;
-    crate::actividad::registrar(&st.db, "imagen_subida", Some(user_id), Some(blog.id), &format!("{rel}{via}")).await;
-    Ok(Ok(Guardada { url: format!("{}/{rel}", st.cfg.blog_url(&blog.name)), ancho: processed.width, alto: processed.height }))
+    Ok(Ok(Guardada { id, url: format!("{}/{rel}", st.cfg.blog_url(&blog.name)), ancho: processed.width, alto: processed.height }))
+}
+
+/// Enlaza un fichero recién guardado en el blog publicado, para poder verlo antes de regenerar.
+pub(super) fn enlazar_en_el_sitio(st: &AppState, blog: &crate::db::Blog, rel: &str, file: &std::path::Path) -> anyhow::Result<()> {
+    let live = st.cfg.sites_dir.join(&blog.name).join(media::safe_rel(rel)?);
+    if st.cfg.sites_dir.join(&blog.name).exists() {
+        std::fs::create_dir_all(live.parent().unwrap())?;
+        if std::fs::hard_link(file, &live).is_err() {
+            std::fs::copy(file, &live)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -153,7 +169,7 @@ pub async fn delete(State(st): State<AppState>, Auth(s): Auth, Path((name, id)):
 }
 
 /// carpeta/nombre.ext, o carpeta/nombre-2.ext... si ya existe (en la base o en disco).
-async fn ruta_libre(st: &AppState, blog: &crate::db::Blog, carpeta: &str, nombre: &str, ext: &str) -> anyhow::Result<String> {
+pub(super) async fn ruta_libre(st: &AppState, blog: &crate::db::Blog, carpeta: &str, nombre: &str, ext: &str) -> anyhow::Result<String> {
     for i in 1..1000 {
         let rel = if i == 1 { format!("{carpeta}/{nombre}.{ext}") } else { format!("{carpeta}/{nombre}-{i}.{ext}") };
         let en_base: Option<i64> = sqlx::query_scalar("SELECT id FROM media WHERE blog_id = ? AND path = ?").bind(blog.id).bind(&rel).fetch_optional(&st.db).await?;

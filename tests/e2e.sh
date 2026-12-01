@@ -425,6 +425,76 @@ ok "sin sesión no se ven las estadísticas" '[ "$(code $P/b/prueba/estadisticas
 # monitor: casilla «Ocultar robots» (?robots=0)
 ok "monitor con la casilla de ocultar robots (sin JS en línea, que la CSP bloquea)" 'm=$(curl -s $R -b $J1 $P/admin/monitor); echo "$m" | grep -q "name=\"robots\" value=\"0\"" && echo "$m" | grep -q "data-auto" && ! echo "$m" | grep -q " on[a-z]*=\""'
 ok "monitor sin robots responde y la casilla queda marcada" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?robots=0"); echo "$m" | grep -q "value=\"0\" checked" && ! echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "tipo=editores&amp;robots=0\|tipo=editores&robots=0"'
+# 19. importar de Facebook: zip FALSO hecho aquí (texto en UTF-8 metido en latin-1, como lo escribe Facebook)
+python3 -I - "$S/fb.zip" <<'EOF'
+import json, struct, sys, zipfile, zlib
+def fb(s): return s.encode("utf-8").decode("latin-1")   # «á» -> «Ã¡»
+def png(w, h):
+    raw = b"".join(b"\0" + b"\xff\x80\x00" * w for _ in range(h))
+    ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+M = "your_facebook_activity/posts/media/Fotos_1/"
+posts = [
+  {"timestamp": 1431000000, "title": fb("Usuaria Falsa ha actualizado su estado."),
+   "data": [{"post": fb("Día de playa en Llanes con @[100001:Amiga Falsa]\n\nMirad qué ola: https://ejemplo.org/ola?fbclid=XYZ")}],
+   "attachments": [{"data": [{"media": {"uri": M + "foto1.png", "description": fb("¡Qué agua!")}}]}]},
+  {"timestamp": 1431100000, "data": [{"post": fb("Vídeo de las olas")}],
+   "attachments": [{"data": [{"media": {"uri": M + "video1.mp4"}}]}]},
+  {"timestamp": 1431200000, "title": "Usuaria Falsa ha compartido un enlace.",
+   "attachments": [{"data": [{"external_context": {"url": "https://l.facebook.com/l.php?u=https%3A%2F%2Fejemplo.org%2Farticulo&h=AT1", "name": fb("Un artículo de ejemplo")}}]}]},
+  {"timestamp": 1431300000, "title": "Usuaria Falsa ha actualizado su foto del perfil.",
+   "attachments": [{"data": [{"media": {"uri": M + "perfil.png"}}]}]},
+  {"timestamp": 1431400000, "title": fb("Usuaria Falsa está con Amiga Falsa."), "tags": [{"name": "Amiga Falsa"}]},
+  {"timestamp": 1431500000, "data": [{"post": "<script>alert(1)</script> Texto con codigo"}]},
+]
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("your_facebook_activity/posts/your_posts__check_ins__photos_and_videos_1.json", json.dumps(posts))
+    z.writestr(M + "foto1.png", png(4, 3))
+    z.writestr(M + "perfil.png", png(2, 2))
+    z.writestr(M + "video1.mp4", b"\0\0\0\x18ftypmp42" + b"\0" * 200)
+    z.writestr("your_facebook_activity/comments_and_reactions/comments.json", json.dumps([{"timestamp": 1431000001, "data": [{"comment": {"comment": "COMENTARIO-AJENO", "author": "Otra Persona"}}]}]))
+    z.writestr("your_facebook_activity/posts/other_people's_posts_to_your_timeline.json", json.dumps([{"timestamp": 1431000002, "data": [{"post": "PUBLICACION-AJENA"}]}]))
+    z.writestr("../../zl-zip-slip.txt", "fuera")
+EOF
+T=$(csrf $J1)
+ok "enlace a importar de Facebook en el panel del blog" 'curl -s $R -b $J1 $P/b/prueba | grep -q "/b/prueba/importar"'
+ok "página de importar con las instrucciones y el JS aparte" 'i=$(curl -s $R -b $J1 $P/b/prueba/importar); echo "$i" | grep -q "Descargar tu información" && echo "$i" | grep -q "/static/importar.js" && ! echo "$i" | grep -q " on[a-z]*=\"" && ! echo "$i" | grep -q "<script>"'
+ok "importar.js se sirve" '[ "$(code $P/static/importar.js)" = 200 ]'
+ok "subir sin CSRF -> 400" '[ "$(code -b $J1 -F csrf=malo -F archivo=@$S/fb.zip $P/b/prueba/importar/subir)" = 400 ]'
+ok "subir sin sesión no entra" 'curl -s $R -o /dev/null -w "%{http_code} %{redirect_url}" -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/subir | grep -q "^40[13]\|/entrar"'
+echo "esto no es un zip" > $S/falso.zip
+ok "lo que no es un zip se rechaza" 'curl -s $R -b $J1 -F csrf=$T -F archivo=@$S/falso.zip $P/b/prueba/importar/subir | grep -q "no es un fichero zip"'
+ok "subir el zip" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/subir)" = 303 ]'
+V=$(curl -s $R -b $J1 $P/b/prueba/importar)
+ok "vista previa con las tildes bien" 'echo "$V" | grep -q "Día de playa en Llanes con Amiga Falsa" && ! echo "$V" | grep -q "Ã"'
+ok "vista previa: foto de perfil y «está con» sin marcar" 'echo "$V" | grep -q "sin marcar: cambio de foto del perfil" && echo "$V" | grep -q "sin marcar: solo dice con quién estabas"'
+ok "vista previa: 4 marcadas de 6" '[ "$(echo "$V" | grep -c "name=\"p\" value=\"fb-")" = 6 ] && [ "$(echo "$V" | grep -o "value=\"fb-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | wc -l | tr -d " ")" = 4 ]'
+ok "no lee comentarios ni publicaciones de otras personas" '! echo "$V" | grep -q "COMENTARIO-AJENO\|PUBLICACION-AJENA"'
+FBK=$(echo "$V" | grep -o "value=\"fb-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
+ok "importar sin CSRF -> 400" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/facebook -d csrf=malo -d estado=publicar $FBK)" = 400 ]'
+ok "importar las marcadas, publicadas" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/facebook -d csrf=$T -d estado=publicar $FBK)" = 303 ]'
+fbfin(){ for i in $(seq 1 40); do curl -s $R -b $J1 $P/b/prueba/importar | grep -q "Importación terminada" && return 0; sleep 0.5; done; return 1; }
+ok "la importación termina" 'fbfin'
+ok "4 entradas importadas, 2 medios" 'v=$(curl -s $R -b $J1 $P/b/prueba/importar); echo "$v" | grep -q "4 entradas nuevas publicadas" && echo "$v" | grep -q "Fotos y vídeos: 2"'
+FP=$(curl -s $R http://prueba.localhost:8080/2015/05/dia-de-playa-en-llanes-con-amiga-falsa.html)
+ok "entrada con su fecha original y su texto" 'echo "$FP" | grep -q "7 de mayo de 2015" && echo "$FP" | grep -q "Día de playa en Llanes con Amiga Falsa" && echo "$FP" | grep -q "¡Qué agua!"'
+ok "la mención queda como texto, sin enlace a Facebook" '! echo "$FP" | grep -q "facebook.com\|@\[" && echo "$FP" | grep -q "con Amiga Falsa"'
+ok "enlace del texto sin fbclid" 'echo "$FP" | grep -q "href=\"https://ejemplo.org/ola\""'
+FIMG=$(echo "$FP" | grep -o "http://prueba.localhost:8080/imagenes/2015/05/[^\"]*\.png" | head -1)
+ok "la foto está en la galería del blog" '[ -n "$FIMG" ] && [ "$(code $FIMG)" = 200 ] && curl -s $R -b $J1 $P/b/prueba/imagenes | grep -q "imagenes/2015/05/dia-de-playa"'
+VP=$(curl -s $R http://prueba.localhost:8080/2015/05/video-de-las-olas.html)
+FVID=$(echo "$VP" | grep -o "http://prueba.localhost:8080/imagenes/2015/05/[^\"#]*\.mp4" | head -1)
+ok "el vídeo está en la entrada y en el blog" 'echo "$VP" | grep -q "<video" && [ -n "$FVID" ] && [ "$(code $FVID)" = 200 ]'
+ok "el enlace compartido queda como enlace" 'curl -s $R http://prueba.localhost:8080/2015/05/un-articulo-de-ejemplo.html | grep -q "href=\"https://ejemplo.org/articulo\""'
+ok "sin <script> en lo importado" 'f=$(find data/sites/prueba/2015/05 -name "*texto-con-codigo.html"); [ -n "$f" ] && grep -q "Texto con codigo" $f && ! grep -q "<script>alert" $f'
+ok "sin datos de terceros ni zip-slip" '! grep -rq "COMENTARIO-AJENO\|PUBLICACION-AJENA" data/sites/prueba && [ ! -e ../zl-zip-slip.txt ] && [ ! -e zl-zip-slip.txt ] && [ -z "$(find data -name "zl-zip-slip*")" ]'
+ok "los zips se borran al terminar" '[ -z "$(find data/importaciones -name "*.zip" 2>/dev/null)" ]'
+n_antes=$(find data/sites/prueba/2015 -name "*.html" | wc -l)
+code -b $J1 -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/subir >/dev/null
+V2=$(curl -s $R -b $J1 $P/b/prueba/importar)
+ok "el mismo zip otra vez: salen como ya importadas" '[ "$(echo "$V2" | grep -c "ya importada")" = 4 ] && ! echo "$V2" | grep -q "checked data-propuesta"'
+code -b $J1 -X POST $P/b/prueba/importar/facebook -d csrf=$T -d estado=publicar $FBK >/dev/null
+ok "importar dos veces no duplica" 'fbfin && curl -s $R -b $J1 $P/b/prueba/importar | grep -q "0 entradas nuevas publicadas, 4 ya estaban importadas" && [ "$(find data/sites/prueba/2015 -name "*.html" | wc -l)" = "$n_antes" ]'
 # con el binario (ZL_BIN, mismo entorno que el servidor) se leen unas líneas de log: un Googlebot y una persona
 if [ -n "$ZL_BIN" ]; then
   H=$(LC_ALL=C date -u "+%d/%b/%Y:%H:%M:%S +0000"); LG=$S/blogs.log

@@ -1,0 +1,111 @@
+{% extends "layout.html" %}
+{% block title %}Importar de Facebook · {{ blog.title }}{% endblock %}
+{% block main %}
+<h1>{{ blog.title }}</h1>
+<nav class="subnav">
+  <a href="/b/{{ blog.name }}">Entradas</a>
+  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
+  <a href="/b/{{ blog.name }}/estadisticas">Estadísticas</a>
+  <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
+  {% if role == "owner" %}
+  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
+  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
+  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
+  {% endif %}
+</nav>
+<h2>Importar tus publicaciones de Facebook</h2>
+
+{% if progreso and progreso.activo %}
+<div class="carta" id="progreso" data-activo="1">
+  <p><b>Importando…</b> {{ progreso.hechas }} de {{ progreso.total }} publicaciones.</p>
+  <progress max="{{ progreso.total }}" value="{{ progreso.hechas }}" class="barra-progreso"></progress>
+  <p class="ayuda">Fotos y vídeos copiados: {{ progreso.medios }}. Puedes cerrar esta página: la importación sigue sola. <a href="/b/{{ blog.name }}/importar">Actualizar</a></p>
+</div>
+{% elif progreso %}
+<div class="carta" id="resultado">
+  {% if progreso.error %}<p class="error">{{ progreso.error }}</p>{% endif %}
+  <p><b>Importación terminada:</b> {{ progreso.importadas }} entradas nuevas{% if progreso.publicar %} publicadas{% else %} en borrador{% endif %}{% if progreso.repetidas %}, {{ progreso.repetidas }} ya estaban importadas{% endif %}.</p>
+  <p class="ayuda">Fotos y vídeos: {{ progreso.medios }}{% if progreso.medios_fallidos %} ({{ progreso.medios_fallidos }} no se pudieron importar: formato no admitido, demasiado grandes o no venían en el zip){% endif %}.</p>
+  <p><a class="boton" href="/b/{{ blog.name }}">Ver las entradas</a></p>
+</div>
+{% endif %}
+
+{% if not (progreso and progreso.activo) %}
+{% if aviso %}<p class="error">{{ aviso }}</p>{% endif %}
+
+{% if partes == 0 %}
+<div class="carta">
+  <p>Facebook no deja leer las publicaciones de un perfil desde fuera, pero te da una copia de todo:</p>
+  <ol>
+    <li>En Facebook, entra en <b>Configuración → Centro de cuentas → Tu información y permisos → Descargar tu información</b>.</li>
+    <li>Elige <b>Descargar en el dispositivo</b> y, en <b>Seleccionar tipos de información</b>, marca solo <b>Publicaciones</b>.</li>
+    <li>Formato: <b>JSON</b> (no HTML). Calidad de fotos y vídeos: <b>media</b> basta. Periodo: <b>desde siempre</b>.</li>
+    <li>Si tienes muchos vídeos, elige un tamaño de archivo de <b>2 GB</b>: Facebook lo partirá en varios zips y aquí puedes subirlos uno tras otro.</li>
+    <li>Cuando Facebook te avise de que está lista, descárgala y súbela aquí.</li>
+  </ol>
+  <p class="ayuda">Solo se importan tus publicaciones: los comentarios y «me gusta» de otras personas no se leen, y las menciones a amigos quedan como texto, sin enlace a su perfil.</p>
+</div>
+{% endif %}
+
+{% if puede_mas %}
+<form class="carta" id="form-subida" method="post" action="/b/{{ blog.name }}/importar/subir" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="archivo">{% if partes %}Subir otra parte del zip{% else %}Subir el zip de Facebook{% endif %}</label>
+  <input id="archivo" name="archivo" type="file" accept=".zip,application/zip" required>
+  <p class="ayuda">Hasta {{ max_gb }} GB por zip. Desde el móvil, mejor con wifi.</p>
+  <progress id="subida-progreso" class="barra-progreso" max="100" value="0" hidden></progress>
+  <p id="subida-estado" class="ayuda"></p>
+  <button>Subir</button>
+</form>
+{% endif %}
+
+{% if partes %}
+<div class="ayuda zips-subidos">Has subido {{ partes }} zip{% if partes > 1 %}s{% endif %} ({{ mb }} MB).
+  <form method="post" action="/b/{{ blog.name }}/importar/cancelar" class="en-linea" data-confirmar="¿Borrar los zips subidos? Lo ya importado no se toca.">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Borrar los zips y empezar de nuevo</button>
+  </form>
+</div>
+{% endif %}
+
+{% if filas %}
+<form method="post" action="/b/{{ blog.name }}/importar/facebook" id="form-importar">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="carta">
+    <p><b>{{ filas|length }} publicaciones</b> en el zip. {% if propuestas %}Marcadas, las {{ propuestas }} que tienen texto, fotos o enlaces tuyos y no se han importado aún{% else %}No queda ninguna con contenido tuyo por importar{% endif %}{% if faltan %}; {{ faltan }} fotos o vídeos no vienen en este zip (si Facebook te dio varias partes, súbelas también){% endif %}.</p>
+    <p class="herramientas">
+      <button type="button" data-marcar="todas">Marcar todas</button>
+      <button type="button" data-marcar="ninguna">Desmarcar todas</button>
+      <button type="button" data-marcar="propuestas">Solo las propuestas</button>
+      <span id="contador" class="ayuda"></span>
+    </p>
+    <p>
+      <label class="en-linea"><input type="radio" name="estado" value="borrador" checked> Como borradores (las revisas y publicas tú)</label><br>
+      <label class="en-linea"><input type="radio" name="estado" value="publicar"> Publicadas ya, con su fecha original</label>
+    </p>
+    <button>Importar las marcadas</button>
+  </div>
+  <table class="lista importar">
+    <tr><th></th><th>Publicación</th><th>Fecha</th></tr>
+    {% for f in filas %}
+    <tr{% if f.ya %} class="ya"{% endif %}>
+      <td><input type="checkbox" name="p" value="{{ f.clave }}" id="p-{{ loop.index }}"{% if not f.descartar and not f.ya %} checked data-propuesta="1"{% endif %}{% if f.ya %} disabled{% endif %}></td>
+      <td><label for="p-{{ loop.index }}"><b>{{ f.titulo }}</b></label>
+        {% if f.extracto %}<br><span class="ayuda">{{ f.extracto }}</span>{% endif %}
+        <br>{% if f.ya %}<span class="etiqueta pub">ya importada</span> {% endif %}
+        {% if f.fotos %}<span class="etiqueta">{{ f.fotos }} foto{% if f.fotos > 1 %}s{% endif %}</span> {% endif %}
+        {% if f.videos %}<span class="etiqueta">{{ f.videos }} vídeo{% if f.videos > 1 %}s{% endif %}</span> {% endif %}
+        {% if f.enlaces %}<span class="etiqueta">enlace</span> {% endif %}
+        {% if f.faltan %}<span class="etiqueta">faltan {{ f.faltan }} en el zip</span> {% endif %}
+        {% if f.descartar and not f.ya %}<span class="etiqueta">sin marcar: {{ f.descartar }}</span>{% endif %}
+      </td>
+      <td>{{ f.fecha }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</form>
+{% endif %}
+{% endif %}
+<script src="/static/editor.js?v={{ asset_v }}"></script>
+<script src="/static/importar.js?v={{ asset_v }}"></script>
+{% endblock %}
