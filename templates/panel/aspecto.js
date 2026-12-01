@@ -127,6 +127,14 @@
     });
   });
 
+  // que la imagen de cabecera elegida se vea aunque esté abajo en la rejilla (tiene scroll propio)
+  var rejilla = document.getElementById("imagenes-cabecera");
+  var elegida = rejilla && rejilla.querySelector("input:checked");
+  if (elegida && elegida.value) {
+    var op = elegida.parentNode;
+    if (op.offsetTop > rejilla.clientHeight) rejilla.scrollTop = op.offsetTop - 8;
+  }
+
   // subir una imagen para la cabecera
   var subir = document.getElementById("subir-cabecera");
   var estadoSubida = document.getElementById("estado-subida");

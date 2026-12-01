@@ -151,11 +151,17 @@ span.mini b{width:14px;background:var(--acento);opacity:.7;border-radius:1px}
 .mini-titulos i{flex:0 0 4px}
 .mini-resumen{flex-wrap:wrap}.mini-resumen i{flex:0 0 calc(50% - 2px);height:calc(50% - 2px)}
 .mini-completo b,.mini-titulos b,.mini-resumen b{display:none}
-.imagenes-cabecera{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:230px;overflow:auto}
-.imagen-op{margin:0!important;border:2px solid var(--linea);border-radius:6px;overflow:hidden;cursor:pointer;aspect-ratio:16/10;display:flex!important;align-items:center;justify-content:center;font-weight:400!important;font-size:13px}
-.imagen-op input{position:absolute;opacity:0}
-.imagen-op img{width:100%;height:100%;object-fit:cover;display:block}
+/* miniaturas para elegir la cabecera. La altura sale del padding-top (16:9) y no de aspect-ratio:
+   Safari/iOS aplastaba las filas a unos pocos píxeles con aspect-ratio+overflow dentro de una rejilla con scroll */
+.imagenes-cabecera{position:relative;display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));grid-auto-rows:auto;align-content:start;gap:8px;max-height:min(320px,60vh);overflow-y:auto;overscroll-behavior:contain;padding:4px;margin:0 -4px}
+.imagen-op{position:relative;display:block!important;margin:0!important;min-height:44px;border:2px solid var(--linea);border-radius:6px;overflow:hidden;cursor:pointer;font-weight:400!important;font-size:13px;background:var(--linea)}
+.imagen-op::before{content:"";display:block;padding-top:56.25%}
+.imagen-op input{position:absolute;opacity:0;pointer-events:none}
+.imagen-op img,.imagen-op>span{position:absolute;inset:0;width:100%;height:100%}
+.imagen-op img{object-fit:cover;display:block}
+.imagen-op>span{display:flex;align-items:center;justify-content:center;text-align:center;background:var(--carta)}
 .imagen-op:has(input:checked){border-color:var(--acento);box-shadow:0 0 0 2px var(--acento)}
+.imagen-op:has(input:checked)::after{content:"✓";position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;background:var(--acento);color:#fff;font:700 14px/22px system-ui,sans-serif;text-align:center}
 .imagen-op:focus-within{outline:2px solid var(--acento);outline-offset:2px}
 .subir{font-weight:400!important;font-size:14px}
 .vista{position:sticky;top:12px}
