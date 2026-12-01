@@ -50,24 +50,136 @@ fn markdown_to_html(src: &str) -> String {
 /// de un vídeo de esos sitios. YouTube va por youtube-nocookie y todo con sandbox (sin salir de la página).
 pub fn video_incrustado(src: &str) -> Option<String> {
     use std::sync::OnceLock;
-    static RE: OnceLock<(regex::Regex, regex::Regex)> = OnceLock::new();
-    let (yt, vm) = RE.get_or_init(|| {
+    static RE: OnceLock<(regex::Regex, regex::Regex, regex::Regex, regex::Regex)> = OnceLock::new();
+    let (yt, vm, ini_yt, ini_vm) = RE.get_or_init(|| {
         (
-            regex::Regex::new(r"^(?:https?:)?//(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)/embed/([A-Za-z0-9_-]{6,20})(?:[?#].*)?$").unwrap(),
-            regex::Regex::new(r"^(?:https?:)?//player\.vimeo\.com/video/([0-9]{3,12})(?:[?#].*)?$").unwrap(),
+            regex::Regex::new(r"^(?:https?:)?//(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)/embed/([A-Za-z0-9_-]{6,20})(?:[?#](.*))?$").unwrap(),
+            regex::Regex::new(r"^(?:https?:)?//player\.vimeo\.com/video/([0-9]{3,12})(?:[?#](.*))?$").unwrap(),
+            regex::Regex::new(r"(?:^|[?&#])start=([0-9]{1,6})(?:[&#]|$)").unwrap(),
+            regex::Regex::new(r"(?:^|[?&#])t=([0-9]{1,6})s?(?:[&#]|$)").unwrap(),
         )
     });
     let src = src.trim().replace("&amp;", "&");
+    let inicio = |re: &regex::Regex, resto: Option<regex::Match>| -> Option<u32> {
+        resto.and_then(|r| re.captures(r.as_str())).and_then(|c| c[1].parse().ok()).filter(|n| *n > 0)
+    };
     let (url, titulo) = if let Some(c) = yt.captures(&src) {
-        (format!("https://www.youtube-nocookie.com/embed/{}", &c[1]), "Vídeo de YouTube")
+        let ini = inicio(ini_yt, c.get(2)).map(|n| format!("?start={n}")).unwrap_or_default();
+        (format!("https://www.youtube-nocookie.com/embed/{}{ini}", &c[1]), "Vídeo de YouTube")
     } else if let Some(c) = vm.captures(&src) {
-        (format!("https://player.vimeo.com/video/{}?dnt=1", &c[1]), "Vídeo de Vimeo")
+        let ini = inicio(ini_vm, c.get(2)).map(|n| format!("#t={n}s")).unwrap_or_default();
+        (format!("https://player.vimeo.com/video/{}?dnt=1{ini}", &c[1]), "Vídeo de Vimeo")
     } else {
         return None;
     };
+    // 16:9 al ancho de la columna (también en el móvil); width/height para navegadores sin aspect-ratio
     Some(format!(
-        r#"<iframe src="{url}" title="{titulo}" width="560" height="315" style="max-width:100%;border:0" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>"#
+        r#"<iframe src="{url}" title="{titulo}" width="560" height="315" style="display:block;width:100%;max-width:100%;height:auto;aspect-ratio:16/9;border:0" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>"#
     ))
+}
+
+/// Segundos de un `t=`/`start=` de YouTube o Vimeo: «90», «90s», «1m30s», «1h2m3s».
+fn segundos(v: &str) -> Option<u32> {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"^(?:([0-9]{1,6})|(?:([0-9]{1,3})h)?(?:([0-9]{1,4})m)?(?:([0-9]{1,6})s)?)$").unwrap());
+    let c = re.captures(v)?;
+    let n = |i: usize| c.get(i).and_then(|m| m.as_str().parse::<u32>().ok()).unwrap_or(0);
+    let s = if c.get(1).is_some() { n(1) } else { n(2) * 3600 + n(3) * 60 + n(4) };
+    Some(s).filter(|s| *s > 0)
+}
+
+/// Dirección del reproductor (youtube.com/embed o player.vimeo.com) para el enlace normal de un vídeo:
+/// youtube.com/watch?v=, youtu.be/, /shorts/, /live/, m.youtube.com y vimeo.com/NÚMERO, con su `t=`.
+/// None si no es exactamente un enlace de vídeo de esos sitios.
+pub fn enlace_de_video(url: &str) -> Option<String> {
+    use std::sync::OnceLock;
+    static RE: OnceLock<[regex::Regex; 5]> = OnceLock::new();
+    let [watch, corto, ruta, vimeo, id] = RE.get_or_init(|| {
+        [
+            regex::Regex::new(r"^(?:https?://)?(?:www\.|m\.)?youtube\.com/watch/?\?([^#]*)(?:#(.*))?$").unwrap(),
+            regex::Regex::new(r"^(?:https?://)?youtu\.be/([A-Za-z0-9_-]{6,20})/?(?:\?([^#]*))?(?:#(.*))?$").unwrap(),
+            regex::Regex::new(r"^(?:https?://)?(?:www\.|m\.)?youtube\.com/(?:shorts|live|embed)/([A-Za-z0-9_-]{6,20})/?(?:\?([^#]*))?(?:#(.*))?$").unwrap(),
+            regex::Regex::new(r"^(?:https?://)?(?:www\.)?vimeo\.com/([0-9]{3,12})/?(?:\?([^#]*))?(?:#(.*))?$").unwrap(),
+            regex::Regex::new(r"^[A-Za-z0-9_-]{6,20}$").unwrap(),
+        ]
+    });
+    let url = url.trim().replace("&amp;", "&");
+    // parámetros de la consulta y del fragmento (#t=1m30s)
+    let param = |partes: &[Option<regex::Match>], nombre: &str| -> Option<String> {
+        partes.iter().flatten().flat_map(|m| m.as_str().split('&')).find_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            (k == nombre).then(|| v.to_string())
+        })
+    };
+    let inicio = |partes: &[Option<regex::Match>]| param(partes, "t").or_else(|| param(partes, "start")).and_then(|v| segundos(&v));
+    if let Some(c) = vimeo.captures(&url) {
+        let t = inicio(&[c.get(2), c.get(3)]).map(|n| format!("#t={n}s")).unwrap_or_default();
+        return Some(format!("https://player.vimeo.com/video/{}{t}", &c[1]));
+    }
+    let (vid, t) = if let Some(c) = watch.captures(&url) {
+        let partes = [c.get(1), c.get(2)];
+        (param(&partes, "v")?, inicio(&partes))
+    } else if let Some(c) = corto.captures(&url).or_else(|| ruta.captures(&url)) {
+        (c[1].to_string(), inicio(&[c.get(2), c.get(3)]))
+    } else {
+        return None;
+    };
+    if !id.is_match(&vid) {
+        return None;
+    }
+    Some(format!("https://www.youtube.com/embed/{vid}{}", t.map(|n| format!("?start={n}")).unwrap_or_default()))
+}
+
+/// Como WordPress: el enlace de un vídeo de YouTube o Vimeo solo en su línea o párrafo (en texto o como
+/// <a> cuyo texto es la propia URL) pasa a ser el vídeo. Dentro de una frase sigue siendo un enlace.
+fn incrustar_enlaces_de_video(html: &str) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    const URL: &str = r#"(?:https?://)?(?:(?:www\.|m\.)?youtube\.com|youtu\.be|(?:www\.)?vimeo\.com)/[^\s<>"']+"#;
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(&format!(r#"(?is)<a\b[^>]*>(?:\s|&nbsp;)*({URL})(?:\s|&nbsp;)*</a\s*>|({URL})"#)).unwrap()
+    });
+    if !html.contains("youtu") && !html.contains("vimeo.com") {
+        return html.to_string();
+    }
+    // etiquetas que separan líneas: lo que hay entre una de estas (o un salto) y la siguiente es «una línea»
+    fn separa(etiqueta: &str) -> bool {
+        let nombre: String = etiqueta.trim_start_matches('<').trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        matches!(
+            nombre.to_ascii_lowercase().as_str(),
+            "p" | "div" | "br" | "li" | "ul" | "ol" | "blockquote" | "center" | "td" | "th" | "tr" | "table" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hr" | "figure" | "section" | "article"
+        )
+    }
+    fn limpio_antes(antes: &str) -> bool {
+        let a = antes.replace("&nbsp;", " ");
+        let a = a.trim_end_matches([' ', '\t', '\u{a0}']);
+        a.is_empty() || a.ends_with('\n') || (a.ends_with('>') && a.rfind('<').is_some_and(|i| separa(&a[i..])))
+    }
+    fn limpio_despues(despues: &str) -> bool {
+        let d = despues.replace("&nbsp;", " ");
+        let d = d.trim_start_matches([' ', '\t', '\u{a0}']);
+        d.is_empty() || d.starts_with('\n') || d.starts_with('\r') || (d.starts_with('<') && separa(d))
+    }
+    let mut out = String::with_capacity(html.len());
+    let mut ultimo = 0;
+    for c in re.captures_iter(html) {
+        let m = c.get(0).unwrap();
+        let url = c.get(1).or(c.get(2)).unwrap().as_str();
+        let antes = &html[..m.start()];
+        // la línea anterior/siguiente basta para decidir; no hace falta mirar todo el documento
+        let linea_antes = &antes[antes.rfind('\n').unwrap_or(0)..];
+        let despues = &html[m.end()..];
+        let linea_despues = &despues[..despues.find('\n').unwrap_or(despues.len())];
+        let sola = limpio_antes(linea_antes) && limpio_despues(linea_despues);
+        if let Some(src) = enlace_de_video(url).filter(|_| sola) {
+            out.push_str(&html[ultimo..m.start()]);
+            out.push_str(&format!(r#"<iframe src="{src}"></iframe>"#));
+            ultimo = m.end();
+        }
+    }
+    out.push_str(&html[ultimo..]);
+    out
 }
 
 /// Cambia los iframes de vídeos permitidos por marcas (para que el saneador no los quite) y devuelve
@@ -95,7 +207,7 @@ fn apartar_videos(html: &str) -> (String, Vec<String>) {
 }
 
 pub fn sanitize_html(html: &str) -> String {
-    let (html, videos) = apartar_videos(html);
+    let (html, videos) = apartar_videos(&incrustar_enlaces_de_video(html));
     let mut s = ajustar_al_ancho(&sanitize_html_sin_videos(&html));
     for (i, v) in videos.iter().enumerate() {
         s = s.replace(&format!("\u{E000}zlvideo{i}\u{E001}"), v);
@@ -519,5 +631,87 @@ mod tests_portada_video {
         assert_eq!(h2.matches("#t=").count(), 1, "{h2}");
         let p = super::sanitize_html(r#"<video controls poster="https://x.org/p.jpg" src="https://x.org/v.mp4"></video>"#);
         assert!(!p.contains("#t="));
+    }
+}
+
+#[cfg(test)]
+mod tests_enlaces_de_video {
+    use super::{enlace_de_video, post_html, sanitize_html};
+
+    const YT: &str = "https://www.youtube.com/embed/dQw4w9WgXcQ";
+
+    #[test]
+    fn formatos_de_enlace() {
+        let e = |u: &str| enlace_de_video(u);
+        assert_eq!(e("https://www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(), Some(YT));
+        assert_eq!(e("https://youtube.com/watch?feature=share&v=dQw4w9WgXcQ&list=PL1").as_deref(), Some(YT));
+        assert_eq!(e("http://m.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(), Some(YT));
+        assert_eq!(e("youtu.be/dQw4w9WgXcQ").as_deref(), Some(YT));
+        assert_eq!(e("https://youtu.be/dQw4w9WgXcQ?si=abc").as_deref(), Some(YT));
+        assert_eq!(e("https://www.youtube.com/shorts/dQw4w9WgXcQ").as_deref(), Some(YT));
+        assert_eq!(e("https://www.youtube.com/live/dQw4w9WgXcQ?feature=shared").as_deref(), Some(YT));
+        assert_eq!(e("https://vimeo.com/76979871").as_deref(), Some("https://player.vimeo.com/video/76979871"));
+        // inicio
+        assert_eq!(e("https://youtu.be/dQw4w9WgXcQ?t=90").as_deref(), Some("https://www.youtube.com/embed/dQw4w9WgXcQ?start=90"));
+        assert_eq!(e("https://www.youtube.com/watch?t=1m30s&amp;v=dQw4w9WgXcQ").as_deref(), Some("https://www.youtube.com/embed/dQw4w9WgXcQ?start=90"));
+        assert_eq!(e("https://www.youtube.com/watch?v=dQw4w9WgXcQ&start=42s").as_deref(), Some("https://www.youtube.com/embed/dQw4w9WgXcQ?start=42"));
+        assert_eq!(e("https://www.youtube.com/watch?v=dQw4w9WgXcQ#t=1h0m5s").as_deref(), Some("https://www.youtube.com/embed/dQw4w9WgXcQ?start=3605"));
+        assert_eq!(e("https://vimeo.com/76979871#t=2m").as_deref(), Some("https://player.vimeo.com/video/76979871#t=120s"));
+        assert_eq!(e("https://youtu.be/dQw4w9WgXcQ?t=raro").as_deref(), Some(YT));
+        // malos
+        for malo in [
+            "https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
+            "https://evil.com/youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4\"onload=x",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ'><script>",
+            "https://www.youtube.com/watch?list=PL1",
+            "https://www.youtube.com/channel/UCabcdefgh",
+            "https://youtu.be/",
+            "https://vimeo.com/channels/staffpicks",
+            "javascript:alert(1)//youtu.be/dQw4w9WgXcQ",
+        ] {
+            assert_eq!(e(malo), None, "{malo}");
+        }
+    }
+
+    #[test]
+    fn solo_en_su_linea() {
+        let nc = "youtube-nocookie.com/embed/dQw4w9WgXcQ";
+        // texto en su párrafo, <a> con la URL de texto, entre <br>, en un <div> del editor, en markdown
+        for bueno in [
+            "<p>https://www.youtube.com/watch?v=dQw4w9WgXcQ</p>",
+            r#"<p>Mira:</p><p><a href="https://youtu.be/dQw4w9WgXcQ">https://youtu.be/dQw4w9WgXcQ</a></p>"#,
+            "<p>antes<br>https://youtu.be/dQw4w9WgXcQ<br>después</p>",
+            "<div>hola</div><div>&nbsp;https://youtu.be/dQw4w9WgXcQ </div>",
+            "texto\nhttps://youtu.be/dQw4w9WgXcQ\nmás texto",
+            "https://youtu.be/dQw4w9WgXcQ",
+        ] {
+            let h = sanitize_html(bueno);
+            assert!(h.contains(nc) && h.contains("sandbox=\"allow-scripts allow-same-origin allow-presentation\""), "{bueno} → {h}");
+        }
+        let md = post_html("markdown", "Un vídeo:\n\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s\n\nY sigue.");
+        assert!(md.contains(&format!("{nc}?start=90\"")), "{md}");
+        assert!(md.contains("aspect-ratio:16/9"), "{md}");
+        let md = post_html("markdown", "Línea uno\nhttps://youtu.be/dQw4w9WgXcQ\nlínea tres");
+        assert!(md.contains(nc), "{md}");
+        // dentro de una frase o con otro texto en el enlace: sigue siendo enlace
+        for malo in [
+            "<p>Mira https://youtu.be/dQw4w9WgXcQ qué bueno</p>",
+            "<p>https://youtu.be/dQw4w9WgXcQ, qué bueno</p>",
+            r#"<p><a href="https://youtu.be/dQw4w9WgXcQ">este vídeo</a></p>"#,
+            r#"<p>Ver <a href="https://youtu.be/dQw4w9WgXcQ">https://youtu.be/dQw4w9WgXcQ</a></p>"#,
+            "<p><b>https://youtu.be/dQw4w9WgXcQ</b> en negrita y más</p>",
+            "<p>https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ</p>",
+            "<p>evil.com/?u=https://youtu.be/dQw4w9WgXcQ</p>",
+            "<p>https://www.youtube.com/watch?v=dQw4\"w9WgXcQ</p>",
+        ] {
+            let h = sanitize_html(malo);
+            assert!(!h.contains("<iframe"), "{malo} → {h}");
+        }
+        // dos seguidos, y saneado dos veces no cambia
+        let h = sanitize_html("<p>https://youtu.be/dQw4w9WgXcQ</p><p>https://vimeo.com/76979871</p>");
+        assert!(h.contains(nc) && h.contains("player.vimeo.com/video/76979871?dnt=1"), "{h}");
+        assert_eq!(sanitize_html(&h), h);
     }
 }

@@ -44,11 +44,12 @@
         <button type="button" data-accion="mas" title="Lo de encima se ve en la portada; lo de debajo, al pulsar «Seguir leyendo»">✂ Seguir leyendo</button>
       </div>
       <div class="visual" id="visual" contenteditable="true">{{ contenido_visual|safe }}</div>
+      <p class="ayuda">Pega el enlace de un vídeo de YouTube o Vimeo en una línea aparte y se verá el vídeo.</p>
     </div>
     <div id="zona-md" {% if formato != "markdown" %}class="oculto"{% endif %}>
       <textarea id="texto-md" class="codigo">{% if post and post.format == "markdown" %}{{ post.body_source }}{% elif post %}{{ contenido_html }}{% endif %}</textarea>
       <p><button type="button" class="secundario" data-accion="subir-md">Subir imagen</button> <button type="button" class="secundario" data-accion="mas-md" title="Lo de encima se ve en la portada; lo de debajo, al pulsar «Seguir leyendo»">✂ Seguir leyendo</button></p>
-      <p class="ayuda">✂ Seguir leyendo pone la marca <code>&lt;!--more--&gt;</code>: en la portada solo se verá lo de encima, con un enlace al resto. **negrita**, *cursiva*, [enlace](https://…), ![imagen](https://…), # título, &gt; cita, - lista</p>
+      <p class="ayuda">✂ Seguir leyendo pone la marca <code>&lt;!--more--&gt;</code>: en la portada solo se verá lo de encima, con un enlace al resto. **negrita**, *cursiva*, [enlace](https://…), ![imagen](https://…), # título, &gt; cita, - lista. Pega el enlace de un vídeo de YouTube o Vimeo en una línea aparte y se verá el vídeo.</p>
     </div>
     <input type="file" id="archivo-editor" accept="image/jpeg,image/png,image/gif,image/webp" class="oculto">
     <p id="estado-subida" class="ayuda"></p>

@@ -747,6 +747,10 @@ mod tests {
         assert_eq!(primera_imagen(&format!("<img src=\"/a.jpg\">{video}")), "/a.jpg");
         assert_eq!(primera_imagen(&format!("<img src=\"data:image/png;base64,xx\">{video}")), "https://i.ytimg.com/vi/gLQnHg616Qc/hqdefault.jpg");
         assert_eq!(primera_imagen(r#"<iframe src="https://player.vimeo.com/video/1"></iframe>"#), "");
+        // enlace de YouTube pegado solo en su línea: ya sale como vídeo, con su miniatura (portada y OG)
+        let pegado = render::post_html("html", "<p>mira</p><p>https://youtu.be/gLQnHg616Qc?t=30</p>");
+        assert_eq!(primera_imagen(&pegado), "https://i.ytimg.com/vi/gLQnHg616Qc/hqdefault.jpg");
+        assert_eq!(crate::og::imagenes(&pegado), vec![("https://i.ytimg.com/vi/gLQnHg616Qc/hqdefault.jpg".to_string(), String::new())]);
         // vídeo subido: la tarjeta lo usa (y sabe que es un vídeo)
         let v = primera_imagen(r#"<p>a</p><video preload="metadata" controls="" src="https://b.zonalibre.org/imagenes/2023/04/x/liftpot.mp4#t=0.001"></video><img src="/a.jpg">"#);
         assert_eq!(v, "https://b.zonalibre.org/imagenes/2023/04/x/liftpot.mp4#t=0.001");

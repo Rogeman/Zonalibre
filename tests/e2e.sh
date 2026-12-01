@@ -278,6 +278,13 @@ ENL=$(curl -s $R -b $J1 -X POST $P/admin/usuarios/$ANAID/enlace -d csrf=$T | gre
 ok "admin: genera enlace de contraseña" '[ -n "$ENL" ]'
 ok "el enlace cambia la contraseña de ana" '[ "$(code -X POST $P/restablecer -d t=${ENL#*t=} -d password=claveponeradmin123)" = 303 ] && [ "$(code -X POST $P/entrar -d usuario=ana -d password=claveponeradmin123)" = 303 ]'
 ok "el enlace solo vale una vez" 'curl -s $R -X POST $P/restablecer -d t=${ENL#*t=} -d password=otraclavedistinta1 | grep -q "caducado"'
+# 9z. enlace de YouTube solo en su línea → vídeo incrustado (como en WordPress); dentro de una frase, enlace
+vbody='<p>Mirad esto:</p><div>https://youtu.be/dQw4w9WgXcQ?t=1m30s</div><p>Y en una frase https://www.youtube.com/watch?v=jNQXAC9IVRw sigue siendo texto.</p>'
+curl -s $R -b $J1 -o /dev/null -X POST $P/b/prueba/post/nuevo -d csrf=$T --data-urlencode "titulo=Un vídeo pegado" -d formato=html --data-urlencode "texto=$vbody" -d accion=publicar
+VE=$(curl -s $R http://prueba.localhost:8080/$(date -u +%Y/%m)/un-video-pegado.html)
+ok "enlace de YouTube suelto → vídeo con inicio, nocookie y sandbox" 'echo "$VE" | grep -q "<iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=90\"[^>]*aspect-ratio:16/9[^>]*sandbox=\"allow-scripts allow-same-origin allow-presentation\""'
+ok "enlace de YouTube dentro de una frase: no se incrusta" '! echo "$VE" | grep -q "embed/jNQXAC9IVRw"'
+ok "editor: ayuda para pegar vídeos" 'curl -s $R -b $J1 $P/b/prueba/post/nuevo | grep -q "Pega el enlace de un vídeo de YouTube o Vimeo en una línea aparte"'
 # 10. sesión: logout invalida la cookie
 code -b $J1 -X POST $P/salir -d csrf=$T >/dev/null
 ok "tras salir, la cookie vieja no vale" '[ "$(code -b $J1 $P/b/prueba)" = 303 ]'
