@@ -385,6 +385,20 @@ pub fn reescribir(html: &str, nuevas: &HashMap<String, String>) -> String {
     h
 }
 
+/// Quita las <img> de esas direcciones (y el enlace que las envuelve, si apunta a la misma)
+pub fn quitar_imagenes(html: &str, urls: &[String]) -> String {
+    static IMG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<img\b[^>]*>"#).unwrap());
+    static SRC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)\ssrc=["']([^"']+)["']"#).unwrap());
+    if urls.is_empty() {
+        return html.to_string();
+    }
+    IMG.replace_all(html, |c: &regex::Captures| {
+        let fuera = SRC.captures(&c[0]).is_some_and(|m| urls.contains(&entidades(&m[1])));
+        if fuera { String::new() } else { c[0].to_string() }
+    })
+    .into_owned()
+}
+
 /// Nombre de fichero de una URL (para la galería)
 pub fn nombre_de_url(u: &str) -> String {
     base(u.split(['?', '#']).next().unwrap_or(u)).to_string()

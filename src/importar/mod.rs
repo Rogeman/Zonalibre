@@ -1,4 +1,4 @@
-//! Importadores de otros sitios (Facebook, Twitter/X, WordPress): todos dan una lista de
+//! Importadores de otros sitios (Facebook, Twitter/X, WordPress, LinkedIn): todos dan una lista de
 //! `Publicacion` y el panel (src/web/importar.rs) hace lo demás: vista previa con casillas,
 //! guardar fotos y vídeos, crear las entradas y no repetirlas.
 //!
@@ -10,6 +10,7 @@
 
 pub mod descargas;
 pub mod facebook;
+pub mod linkedin;
 pub mod twitter;
 pub mod wordpress;
 
@@ -38,10 +39,11 @@ pub enum Red {
     Facebook,
     Twitter,
     WordPress,
+    LinkedIn,
 }
 
 impl Red {
-    pub const TODAS: [Red; 3] = [Red::Facebook, Red::Twitter, Red::WordPress];
+    pub const TODAS: [Red; 4] = [Red::Facebook, Red::Twitter, Red::WordPress, Red::LinkedIn];
 
     pub fn de(id: &str) -> Option<Red> {
         Red::TODAS.into_iter().find(|r| r.id() == id)
@@ -52,6 +54,7 @@ impl Red {
             Red::Facebook => "facebook",
             Red::Twitter => "twitter",
             Red::WordPress => "wordpress",
+            Red::LinkedIn => "linkedin",
         }
     }
     pub fn nombre(self) -> &'static str {
@@ -59,6 +62,7 @@ impl Red {
             Red::Facebook => "Facebook",
             Red::Twitter => "Twitter / X",
             Red::WordPress => "WordPress",
+            Red::LinkedIn => "LinkedIn",
         }
     }
     /// Comienzo de las claves de sus publicaciones (posts.import_key)
@@ -67,11 +71,17 @@ impl Red {
             Red::Facebook => "fb-",
             Red::Twitter => "tw-",
             Red::WordPress => "wp-",
+            Red::LinkedIn => "li-",
         }
     }
     /// ¿Admite el .xml suelto, además del zip?
     pub fn admite_xml(self) -> bool {
         self == Red::WordPress
+    }
+    /// Las fotos de fuera que no se pueden bajar se quitan (LinkedIn: su CDN caduca y quedarían rotas);
+    /// en WordPress se quedan con su dirección de antes.
+    pub fn quita_fotos_fallidas(self) -> bool {
+        self == Red::LinkedIn
     }
     pub fn leer(self, f: &mut Fuente) -> Result<Exportacion> {
         let indice = Indice::nuevo(&f.zips);
@@ -79,6 +89,7 @@ impl Red {
             Red::Facebook => facebook::leer(&mut f.zips, &indice),
             Red::Twitter => twitter::leer(&mut f.zips, &indice),
             Red::WordPress => wordpress::leer(f),
+            Red::LinkedIn => linkedin::leer(&mut f.zips, &indice),
         }
     }
 }
@@ -139,6 +150,8 @@ pub struct Publicacion {
     pub url_antigua: Option<String>,
     /// fotos de fuera que hay que bajarse además de las del texto (adjuntos de WordPress)
     pub adjuntos: Vec<String>,
+    /// fotos de fuera que van tras el texto (LinkedIn); si no se pueden bajar, no se ponen
+    pub fotos: Vec<String>,
     /// por qué se propone no importarla (None: tiene contenido propio)
     pub descartar: Option<&'static str>,
 }
@@ -160,6 +173,7 @@ impl Publicacion {
             comentarios: Vec::new(),
             url_antigua: None,
             adjuntos: Vec::new(),
+            fotos: Vec::new(),
             descartar: None,
         }
     }
@@ -425,8 +439,9 @@ pub struct MedioGuardado {
     pub alto: u32,
 }
 
-/// Cuerpo de la entrada en HTML. `guardados` va en el mismo orden que `p.medios`.
-pub fn cuerpo_html(p: &Publicacion, guardados: &[Option<MedioGuardado>]) -> String {
+/// Cuerpo de la entrada en HTML. `guardados` va en el mismo orden que `p.medios`; `fotos`, las de
+/// `p.fotos` ya bajadas (su dirección nueva).
+pub fn cuerpo_html(p: &Publicacion, guardados: &[Option<MedioGuardado>], fotos: &[String]) -> String {
     let mut out = match &p.html {
         Some(h) => h.clone(),
         None => parrafos(&p.texto),
@@ -442,6 +457,9 @@ pub fn cuerpo_html(p: &Publicacion, guardados: &[Option<MedioGuardado>]) -> Stri
         if !d.is_empty() && d != texto_plano {
             out.push_str(&parrafos(d));
         }
+    }
+    for f in fotos {
+        out.push_str(&format!("<p><img src=\"{}\" alt=\"\"></p>\n", escape(f)));
     }
     for e in &p.enlaces {
         if p.texto.contains(&e.url) {

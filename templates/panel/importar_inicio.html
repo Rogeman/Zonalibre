@@ -24,6 +24,12 @@
     <a class="boton" href="/b/{{ blog.name }}/importar/wordpress">Importar de WordPress</a>
   </section>
   <section class="carta">
+    <h3>LinkedIn</h3>
+    <p class="ayuda">Tus publicaciones y tus artículos, con su fecha y sus fotos. Lo que compartiste sin escribir nada sale sin marcar. No se importan comentarios, reacciones, contactos ni mensajes.</p>
+    {% set red = "linkedin" %}{% include "importar_ayuda.html" %}
+    <a class="boton" href="/b/{{ blog.name }}/importar/linkedin">Importar de LinkedIn</a>
+  </section>
+  <section class="carta">
     <h3>Movable Type (zonalibre antiguo)</h3>
     {% if de_mt %}
     <p class="ayuda">Este blog ya viene del zonalibre antiguo: sus {{ de_mt }} entradas están importadas, con sus direcciones de siempre.</p>

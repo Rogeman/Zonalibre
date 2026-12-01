@@ -223,7 +223,7 @@ mod tests {
         assert!(playa.medios[0].ubicacion.is_some());
         assert_eq!(playa.enlaces[0].url, "https://ejemplo.org/");
         assert_eq!(titulo(playa), "Día de playa con Ana Pérez");
-        let html = cuerpo_html(playa, &[Some(MedioGuardado { url: "https://b.org/imagenes/f.jpg".into(), ancho: 10, alto: 5 })]);
+        let html = cuerpo_html(playa, &[Some(MedioGuardado { url: "https://b.org/imagenes/f.jpg".into(), ancho: 10, alto: 5 })], &[]);
         assert!(html.contains("<img src=\"https://b.org/imagenes/f.jpg\""), "{html}");
         assert!(html.contains("<p>¡Qué agua!</p>") && html.contains("<a href=\"https://ejemplo.org/\">Ejemplo</a>"), "{html}");
         assert!(!html.contains("@[") && !html.contains("facebook.com"), "{html}");

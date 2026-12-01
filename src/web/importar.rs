@@ -1,4 +1,4 @@
-//! Sección «Importar» del panel de cada blog: el mismo flujo para Facebook, Twitter/X y WordPress.
+//! Sección «Importar» del panel de cada blog: el mismo flujo para Facebook, Twitter/X, WordPress y LinkedIn.
 //! Subir el zip (o sus partes, o el .xml de WordPress) → vista previa con casillas → importar las
 //! elegidas como borradores, publicadas o (WordPress) como estaban. El trabajo va en segundo plano
 //! y la página enseña cómo va. Cada red es solo un lector: src/importar/.
@@ -27,7 +27,7 @@ pub const MAX_PARTE: u64 = 4 * 1024 * 1024 * 1024;
 /// Entre todas las partes
 const MAX_LOTE: u64 = 12 * 1024 * 1024 * 1024;
 const MAX_PARTES: usize = 10;
-/// Imágenes de fuera (WordPress) que se bajan por entrada
+/// Imágenes de fuera (WordPress, LinkedIn) que se bajan por entrada
 const MAX_DESCARGAS_POR_ENTRADA: usize = 60;
 
 fn bad(m: impl Into<String>) -> AppError {
@@ -169,14 +169,15 @@ pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Path((name, red))
                     .into_iter()
                     .collect();
                 for p in &exp.publicaciones {
-                    let fotos = p.medios.iter().filter(|m| m.tipo == Tipo::Foto).count();
+                    let fotos_zip = p.medios.iter().filter(|m| m.tipo == Tipo::Foto).count();
+                    let fotos = fotos_zip + p.fotos.len();
                     filas.push(Fila {
                         clave: p.clave.clone(),
                         fecha: generator::fecha_larga(&p.fecha),
                         titulo: imp::titulo(p),
                         extracto: imp::extracto(p),
                         fotos,
-                        videos: p.medios.len() - fotos,
+                        videos: p.medios.len() - fotos_zip,
                         faltan: p.medios.iter().filter(|m| m.ubicacion.is_none()).count(),
                         enlaces: p.enlaces.len(),
                         comentarios: p.comentarios.len(),
@@ -403,8 +404,21 @@ async fn trabajo(st: &AppState, blog: &Blog, uid: i64, red: Red, dir: &std::path
                 }
             }
         }
-        let mut fuente = imp::cuerpo_html(p, &guardados);
-        // fotos de fuera (WordPress): se bajan y se cambian sus direcciones; si no se puede, se queda la de antes
+        // fotos de fuera que van tras el texto (LinkedIn): si no se pueden bajar, no se ponen
+        let mut fotos = Vec::new();
+        for u in p.fotos.iter().take(MAX_DESCARGAS_POR_ENTRADA) {
+            match bajar_imagen(st, blog, uid, u, &sitio).await {
+                Ok((id, nueva)) => {
+                    ids.push(id);
+                    fotos.push(nueva);
+                    actualizar(k, |x| x.medios += 1);
+                }
+                Err(e) => fallo_de_descarga(k, red, blog, u, &e),
+            }
+        }
+        let mut fuente = imp::cuerpo_html(p, &guardados, &fotos);
+        // fotos de fuera en el HTML (WordPress, artículos de LinkedIn): se bajan y se cambian sus
+        // direcciones; si no se puede, en WordPress se queda la de antes y en LinkedIn se quita
         if p.html.is_some() {
             let mut urls = wordpress::imagenes(&fuente);
             for a in &p.adjuntos {
@@ -413,6 +427,7 @@ async fn trabajo(st: &AppState, blog: &Blog, uid: i64, red: Red, dir: &std::path
                 }
             }
             let mut nuevas = HashMap::new();
+            let mut fallidas = Vec::new();
             for u in urls.into_iter().take(MAX_DESCARGAS_POR_ENTRADA) {
                 match bajar_imagen(st, blog, uid, &u, &sitio).await {
                     Ok((id, nueva)) => {
@@ -421,17 +436,15 @@ async fn trabajo(st: &AppState, blog: &Blog, uid: i64, red: Red, dir: &std::path
                         actualizar(k, |x| x.medios += 1);
                     }
                     Err(e) => {
-                        tracing::info!("importar de WordPress ({}): {u}: {e:#}", blog.name);
-                        actualizar(k, |x| {
-                            x.medios_fallidos += 1;
-                            if x.avisos.len() < 50 {
-                                x.avisos.push(format!("{u} ({e})"));
-                            }
-                        });
+                        fallo_de_descarga(k, red, blog, &u, &e);
+                        fallidas.push(u);
                     }
                 }
             }
             fuente = wordpress::reescribir(&fuente, &nuevas);
+            if red.quita_fotos_fallidas() {
+                fuente = wordpress::quitar_imagenes(&fuente, &fallidas);
+            }
         }
         let (html, mas) = render::post_html_partido("html", &fuente);
         let publicar = match estado {
@@ -505,6 +518,17 @@ async fn trabajo(st: &AppState, blog: &Blog, uid: i64, red: Red, dir: &std::path
     }
     crate::actividad::registrar(&st.db, &format!("importacion_{}", red.id()), Some(uid), Some(blog.id), &format!("{importadas} entradas ({publicadas} publicadas)")).await;
     Ok(())
+}
+
+/// Una foto de fuera que no se ha podido bajar: se cuenta y se avisa
+fn fallo_de_descarga(k: &str, red: Red, blog: &Blog, u: &str, e: &anyhow::Error) {
+    tracing::info!("importar de {} ({}): {u}: {e:#}", red.nombre(), blog.name);
+    actualizar(k, |x| {
+        x.medios_fallidos += 1;
+        if x.avisos.len() < 50 {
+            x.avisos.push(format!("{u} ({e})"));
+        }
+    });
 }
 
 /// Slug libre en el blog

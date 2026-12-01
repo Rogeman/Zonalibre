@@ -701,6 +701,50 @@ code -b $J1 -F csrf=$T -F archivo=@$S/wp.xml $P/b/prueba/importar/wordpress/subi
 ok "WordPress: el mismo .xml otra vez sale como ya importado" '[ "$(curl -s $R -b $J1 $P/b/prueba/importar/wordpress | grep -c "ya importada")" = 2 ]'
 code -b $J1 -X POST $P/b/prueba/importar/wordpress/importar -d csrf=$T -d estado=original $WPK >/dev/null
 ok "WordPress: importar dos veces no duplica" 'wpfin && curl -s $R -b $J1 $P/b/prueba/importar/wordpress | grep -q "0 entradas nuevas, 2 ya estaban importadas" && [ "$(curl -s $R http://prueba.localhost:8080/2014/07/viaje-llanes.html | grep -c "Lectora Falsa")" = 1 ]'
+# 22. importar de LinkedIn: zip FALSO (Shares.csv con comillas y saltos de línea, artículos en HTML);
+# las fotos se bajan del mismo servidor de pruebas, y las que ya no están se quitan con aviso
+cp $S/wpweb/wp-content/uploads/playa.png $S/wpweb/wp-content/uploads/li-foto.png
+python3 -I - "$S/linkedin.zip" "$WU" <<'EOF'
+import sys, zipfile
+z, wu = sys.argv[1], sys.argv[2]
+shares = ('﻿Date,ShareLink,ShareCommentary,SharedUrl,MediaUrl,Visibility\r\n'
+  '2024-03-05 09:15:00,https://www.linkedin.com/feed/update/urn%3Ali%3Ashare%3A111,"Primera línea con ""comillas"", coma\r\n\r\nSegundo párrafo con {hashtag|\\#|blogs} y @[Persona Falsa](urn:li:person:abc)",https://ejemplo.org/articulo,' + wu + '/li-foto.png,PUBLIC\r\n'
+  '2024-03-06 10:00:00,https://www.linkedin.com/feed/update/urn%3Ali%3Ashare%3A222,,https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A999,,CONNECTIONS\r\n'
+  '2024-03-07 11:00:00,https://www.linkedin.com/feed/update/urn%3Ali%3Ashare%3A333,Mira este vídeo,https://www.youtube.com/watch?v=dQw4w9WgXcQ,,PUBLIC\r\n'
+  '2024-03-08 12:00:00,https://www.linkedin.com/feed/update/urn%3Ali%3Ashare%3A444,Foto que ya no está,,' + wu + '/caducada.png,PUBLIC\r\n')
+art = ('<html><head><title>Mi artículo de LinkedIn</title></head><body><h1><a href="https://www.linkedin.com/pulse/mi-articulo-falso">Mi artículo de LinkedIn</a></h1>'
+  '<p class="created">Created on 2023-01-10 08:00</p><p class="published">Published on 2023-01-11 09:30</p>'
+  '<div><p>Cuerpo del artículo con <strong>negrita</strong>.</p><img src="' + wu + '/galeria.png"><p>Antes</p><img src="' + wu + '/no-esta.png"><p>Después</p></div>'
+  '<script>alert("LI-XSS")</script></body></html>')
+borr = '<html><body><h1>Artículo a medias</h1><p class="created">Created on 2023-02-01 10:00</p><p>BORRADOR-LI</p></body></html>'
+with zipfile.ZipFile(z, 'w') as f:
+    f.writestr('Shares.csv', shares)
+    f.writestr('Articles/Articles/mi-articulo.html', art)
+    f.writestr('Articles/Articles/a-medias.html', borr)
+    f.writestr('Comments.csv', 'Date,Link,Message\n2024-01-01,x,DATO-DE-OTRO\n')
+    f.writestr('messages.csv', 'FROM,TO,CONTENT\nAna,Roge,DATO-DE-OTRO\n')
+    f.writestr('Connections.csv', 'First Name,Last Name\nDATO-DE-OTRO,X\n')
+    f.writestr('../fuera.csv', 'x')
+EOF
+ok "LinkedIn: en la sección Importar, con sus instrucciones" 'curl -s $R -b $J1 $P/b/prueba/importar | grep -q "/b/prueba/importar/linkedin" && curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -q "Obtener una copia de tus datos"'
+ok "LinkedIn: subir el zip" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/linkedin.zip $P/b/prueba/importar/linkedin/subir)" = 303 ]'
+LV=$(curl -s $R -b $J1 $P/b/prueba/importar/linkedin)
+ok "LinkedIn: 6 publicaciones, marcadas las 4 con contenido propio, nada de otras personas" '[ "$(echo "$LV" | grep -c "name=\"p\" value=\"li-")" = 6 ] && [ "$(echo "$LV" | grep -c "name=\"p\" value=\"li-[0-9a-f]*\" id=\"p-[0-9]*\" checked")" = 4 ] && echo "$LV" | grep -q "compartido sin texto propio" && echo "$LV" | grep -q "borrador sin publicar en LinkedIn" && ! echo "$LV" | grep -q "DATO-DE-OTRO"'
+LIK=$(echo "$LV" | grep -o "value=\"li-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
+ok "LinkedIn: importar publicadas" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/linkedin/importar -d csrf=$T -d estado=publicar $LIK)" = 303 ]'
+lifin(){ for i in $(seq 1 60); do curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -q "Importación terminada" && return 0; sleep 0.5; done; return 1; }
+ok "LinkedIn: 4 entradas, 2 fotos bajadas y avisa de las 2 que ya no están" 'lifin && v=$(curl -s $R -b $J1 $P/b/prueba/importar/linkedin); echo "$v" | grep -q "4 entradas nuevas" && echo "$v" | grep -q "Fotos y vídeos: 2 (2 no se pudieron" && echo "$v" | grep -q "caducada.png" && echo "$v" | grep -q "no-esta.png"'
+LA=$(grep -rl "Segundo párrafo" data/sites/prueba/2024/03 2>/dev/null | head -1)
+ok "LinkedIn: publicación con su fecha, párrafos, comillas, hashtag, mención como texto, enlace y foto" '[ -n "$LA" ] && grep -q "5 de marzo de 2024" $LA && grep -q "comillas" $LA && grep -q "#blogs y Persona Falsa" $LA && ! grep -q "urn:li\|{hashtag" $LA && grep -q "ejemplo.org/articulo" $LA && grep -q "imagenes/2024/03/[a-z0-9-]*/li-foto.png" $LA && ! grep -q "127.0.0.1:$WPPORT" $LA'
+ok "LinkedIn: el enlace de YouTube como vídeo" 'grep -rl "Mira este vídeo" data/sites/prueba/2024/03 | head -1 | xargs grep -q "youtube-nocookie.com/embed/dQw4w9WgXcQ"'
+ok "LinkedIn: la foto caducada no se pone" 'f=$(grep -rl "Foto que ya no está" data/sites/prueba/2024/03 | head -1); [ -n "$f" ] && ! grep -q "caducada.png" $f'
+LART=$(curl -s $R http://prueba.localhost:8080/2023/01/mi-articulo-de-linkedin.html)
+ok "LinkedIn: artículo con título, fecha, cuerpo, su foto bajada, sin la que falta ni el script" 'echo "$LART" | grep -q "Mi artículo de LinkedIn" && echo "$LART" | grep -q "11 de enero de 2023" && echo "$LART" | grep -q "<strong>negrita</strong>" && echo "$LART" | grep -q "imagenes/2023/01/mi-articulo-de-linkedin/galeria.png" && ! echo "$LART" | grep -q "no-esta.png\|LI-XSS\|Created on"'
+ok "LinkedIn: lista de direcciones antiguas y nuevas" 'curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -q "https://www.linkedin.com/pulse/mi-articulo-falso http://prueba.localhost:8080/2023/01/mi-articulo-de-linkedin.html"'
+code -b $J1 -F csrf=$T -F archivo=@$S/linkedin.zip $P/b/prueba/importar/linkedin/subir >/dev/null
+ok "LinkedIn: el mismo zip otra vez sale como ya importado" '[ "$(curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -c "ya importada")" = 4 ]'
+code -b $J1 -X POST $P/b/prueba/importar/linkedin/importar -d csrf=$T -d estado=publicar $LIK >/dev/null
+ok "LinkedIn: importar dos veces no duplica" 'lifin && curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -q "0 entradas nuevas publicadas, 4 ya estaban importadas"'
 kill $WPPID 2>/dev/null
 # con el binario (ZL_BIN, mismo entorno que el servidor) se leen unas líneas de log: un Googlebot y una persona
 if [ -n "$ZL_BIN" ]; then
