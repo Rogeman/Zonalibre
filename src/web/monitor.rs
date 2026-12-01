@@ -15,9 +15,14 @@ type R = Result<Response, AppError>;
 pub struct MonitorQ {
     #[serde(default)]
     tipo: String,
-    /// "0": ocultar los robots (casilla «Ocultar robots»)
+    /// "1": ver los robots; "0" o sin parámetro: ocultarlos (casilla «Ocultar robots», marcada
+    /// por defecto)
     #[serde(default)]
     robots: String,
+    /// "1" cuando llega del formulario: la casilla desmarcada no se envía, así que sin `robots`
+    /// significa «ver los robots»
+    #[serde(default)]
+    filtro: String,
 }
 
 #[derive(Serialize)]
@@ -100,7 +105,8 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     // La casilla quita además los robots declarados del gráfico por horas y de los visitantes, y
     // los robots disfrazados de navegador (muchos blogs o páginas en un día, ver
     // visitas::sql_sin_disfrazados) de todo lo que se puede recalcular por visitante.
-    let sin_robots = q.robots == "0";
+    // Por defecto se ocultan; se ven con ?robots=1 o al desmarcar la casilla (filtro=1 sin robots).
+    let sin_robots = !(q.robots == "1" || (q.filtro == "1" && q.robots != "0"));
     let desde30 = hoy - Duration::days(29);
     let nd = crate::visitas::sql_sin_disfrazados();
 

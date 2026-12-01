@@ -19,12 +19,13 @@
   "comentario_aprobar": "Aprueba un comentario", "comentario_spam_": "Marca spam", "comentario_borrar": "Borra un comentario",
   "comentario_pendiente": "Devuelve a pendientes", "admin_enlace_clave": "Admin: enlace de contraseña"
 } %}
-{% set rq = "&robots=0" if sin_robots else "" %}
+{% set rq = "" if sin_robots else "&robots=1" %}
 {% set nd %}{% if sin_robots %} <span class="ayuda" title="Aquí no se puede saber si quien lo hizo era un robot">· incluye robots</span>{% endif %}{% endset %}
 {% set ndd %}{% if sin_robots %} <span class="ayuda" title="Estos datos no se guardan por visitante: los robots disfrazados de navegador siguen dentro">· incluye robots disfrazados</span>{% endif %}{% endset %}
 
 <form method="get" class="filtro-robots" data-auto>
   {% if tipo %}<input type="hidden" name="tipo" value="{{ tipo }}">{% endif %}
+  <input type="hidden" name="filtro" value="1">
   <label><input type="checkbox" name="robots" value="0" {% if sin_robots %}checked{% endif %}> Ocultar robots</label>
   <noscript><button type="submit">Aplicar</button></noscript>
   <span class="ayuda">Quita los robots que dicen serlo y también los disfrazados de navegador: quien en un día lee {{ disfraz_blogs }} blogs distintos o más, o {{ disfraz_paginas }} páginas o más, no cuenta como persona.</span>

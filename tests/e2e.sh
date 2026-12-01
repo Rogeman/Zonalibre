@@ -468,9 +468,12 @@ ok "la imagen de la baliza existe" '[ "$(code http://prueba.localhost:8080/zl-vi
 ok "página de estadísticas del blog" 'e=$(curl -s $R -b $J1 $P/b/prueba/estadisticas); echo "$e" | grep -q "Visitas por día" && echo "$e" | grep -q "Lo más leído"'
 ok "enlace a estadísticas en el panel del blog" 'curl -s $R -b $J1 $P/b/prueba | grep -q "/b/prueba/estadisticas"'
 ok "sin sesión no se ven las estadísticas" '[ "$(code $P/b/prueba/estadisticas)" != 200 ]'
-# monitor: casilla «Ocultar robots» (?robots=0)
+# monitor: casilla «Ocultar robots», marcada por defecto (?robots=1 o desmarcarla los muestra)
 ok "monitor con la casilla de ocultar robots (sin JS en línea, que la CSP bloquea)" 'm=$(curl -s $R -b $J1 $P/admin/monitor); echo "$m" | grep -q "name=\"robots\" value=\"0\"" && echo "$m" | grep -q "data-auto" && ! echo "$m" | grep -q " on[a-z]*=\""'
-ok "monitor sin robots responde y la casilla queda marcada" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?robots=0"); echo "$m" | grep -q "value=\"0\" checked" && ! echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "tipo=editores&amp;robots=0\|tipo=editores&robots=0"'
+ok "monitor: por defecto oculta los robots (casilla marcada)" 'm=$(curl -s $R -b $J1 $P/admin/monitor); echo "$m" | grep -q "value=\"0\" checked" && ! echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "name=\"filtro\" value=\"1\""'
+ok "monitor: ?robots=0 también oculta" 'curl -s $R -b $J1 "$P/admin/monitor?robots=0" | grep -q "value=\"0\" checked"'
+ok "monitor: desmarcar la casilla (filtro=1 sin robots) muestra los robots" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?filtro=1"); ! echo "$m" | grep -q "value=\"0\" checked" && echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "tipo=editores&\(amp;\)\{0,1\}robots=1"'
+ok "monitor: ?robots=1 muestra los robots" 'curl -s $R -b $J1 "$P/admin/monitor?robots=1" | grep -q "Peticiones de robots hoy"'
 # 19. importar de Facebook: zip FALSO hecho aquí (texto en UTF-8 metido en latin-1, como lo escribe Facebook)
 python3 -I - "$S/fb.zip" <<'EOF'
 import json, struct, sys, zipfile, zlib
@@ -707,9 +710,10 @@ if [ -n "$ZL_BIN" ]; then
   # robot disfrazado: un Chrome normal que pide la baliza en 8 blogs distintos el mismo día
   for b in prueba b2 b3 b4 b5 b6 b7 b8; do echo "$b.zonalibre.org 192.0.2.50 [$H] \"GET /zl-visita.gif?p=/&s=o&t=c HTTP/1.1\" 200 43 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Granja\" \"en-US\"" >> $LG; done
   $ZL_BIN ingest-log --file $LG >/dev/null
-  ok "monitor: con robots se ve el Googlebot" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "Googlebot"'
+  ok "monitor: con robots se ve el Googlebot" 'curl -s $R -b $J1 "$P/admin/monitor?robots=1" | grep -q "Googlebot"'
   ok "monitor: sin robots no aparece el Googlebot y sí la persona" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?robots=0"); ! echo "$m" | grep -q "Googlebot" && echo "$m" | grep -q "Macintosh"'
-  ok "monitor: con robots se ve el robot disfrazado" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "Granja"'
+  ok "monitor: con robots se ve el robot disfrazado" 'curl -s $R -b $J1 "$P/admin/monitor?robots=1" | grep -q "Granja"'
+  ok "monitor: por defecto no se ve el disfrazado" '! curl -s $R -b $J1 $P/admin/monitor | grep -q "Granja"'
   ok "monitor: sin robots no se ve el disfrazado ni cuenta sus páginas" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?robots=0"); ! echo "$m" | grep -q "Granja" && echo "$m" | grep -q "Páginas vistas hoy</span><b>1<"'
   ok "estadísticas del autor: con robots disfrazados cuenta 2 páginas" 'curl -s $R -b $J1 $P/b/prueba/estadisticas | grep -q "Páginas vistas</span><b>2<"'
   ok "estadísticas del autor: con la casilla solo la persona" 'e=$(curl -s $R -b $J1 "$P/b/prueba/estadisticas?dias=30&robots=0"); echo "$e" | grep -q "Páginas vistas</span><b>1<" && echo "$e" | grep -q "value=\"0\" checked" && echo "$e" | grep -q "dias=7&\(amp;\)\{0,1\}robots=0"'
