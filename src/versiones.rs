@@ -299,6 +299,7 @@ fn nombre_ajuste(k: &str) -> &str {
         "cabecera_centrada" => "título centrado",
         "listado" => "portada",
         "oscuro" => "modo oscuro",
+        "scroll_continuo" => "scroll continuo",
         otro => otro,
     }
 }

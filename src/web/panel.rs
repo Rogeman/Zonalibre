@@ -957,6 +957,8 @@ pub struct AppearanceForm {
     pub(super) ver_oscuro: Option<String>,
     #[serde(default)]
     oscuro: Option<String>,
+    #[serde(default)]
+    scroll_continuo: Option<String>,
 }
 
 /// ¿Es `path` una imagen de este blog? (para la cabecera)
@@ -1002,6 +1004,7 @@ pub(super) async fn ajustes_del_form(st: &AppState, blog: &Blog, f: &AppearanceF
         about: f.sobre.chars().take(5000).collect(),
         custom_css: if restaurar { old.custom_css } else { f.css.chars().take(20_000).collect() },
         posts_per_page: f.por_pagina,
+        scroll_continuo: f.scroll_continuo.is_some(),
     };
     settings.normalizar();
     Ok((tema, settings))

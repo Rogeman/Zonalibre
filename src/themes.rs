@@ -280,6 +280,8 @@ pub struct Settings {
     pub listado: String,
     /// Modo oscuro automático: con el sistema del lector en oscuro, los colores oscuros del tema
     pub oscuro: bool,
+    /// Portada y categorías con scroll continuo: al llegar al final se cargan solas las siguientes
+    pub scroll_continuo: bool,
 }
 
 pub const LATERALES: &[(&str, &str)] = &[("derecha", "A la derecha"), ("izquierda", "A la izquierda"), ("ninguna", "Sin columna")];

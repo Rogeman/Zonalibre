@@ -252,6 +252,20 @@ ok "og: la copia reducida es un JPEG de menos de 300 KB" 'h=$(curl -s $R -o $S/o
 ogs=$(curl -s $R $F/ | grep -o 'href="/[0-9]\{4\}/[0-9]\{2\}/sin-foto\.html"' | head -1 | sed 's/href="//;s/"//')
 ok "og: la entrada sin imagen usa la de zonalibre" 'curl -s $R "$F$ogs" | grep -q "<meta property=\"og:image\" content=\"http://www.localhost:8080/img/compartir.jpg\">"'
 ok "og: la portada del blog es website" 'p=$(curl -s $R $F/); echo "$p" | grep -q "og:type\" content=\"website\"" && echo "$p" | grep -q "og:url\" content=\"$F/\"" && echo "$p" | grep -q "og:site_name\" content=\"Blog de prueba\""'
+# 9b2. scroll continuo (opción de Aspecto): el JS lo sirve el panel y solo va donde hay página siguiente
+code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=clasico -d lateral=on -d listado=resumen -d por_pagina=2 -d scroll_continuo=on >/dev/null
+sp=$(curl -s $R $F/)
+ok "scroll continuo: la portada carga el JS del panel" 'echo "$sp" | grep -q "<script src=\"$P/static/scroll-continuo.js?v=[0-9a-f]\{10\}\" defer></script>"'
+ok "scroll continuo: el enlace a la página siguiente sigue en el HTML" 'echo "$sp" | grep -q "<a href=\"/pagina/2/\">"'
+ok "scroll continuo: la página 2 existe y tiene tarjetas" 'curl -s $R $F/pagina/2/ | grep -q "class=\"tarjeta\""'
+ok "scroll continuo: las entradas no llevan el JS" 'u=$(echo "$sp" | grep -o "href=\"/[0-9]\{4\}/[0-9]\{2\}/[^\"]*\.html\"" | head -1 | sed "s/href=\"//;s/\"//"); ! curl -s $R "$F$u" | grep -q "<script"'
+ok "scroll continuo: el panel sirve el JS" '[ "$(curl -s $R -o /dev/null -w "%{http_code} %{content_type}" "$P/static/scroll-continuo.js")" = "200 application/javascript" ] && curl -s $R $P/static/scroll-continuo.js | grep -q IntersectionObserver'
+ok "scroll continuo: casilla marcada en Aspecto" 'curl -s $R -b $J1 $P/b/prueba/aspecto | grep -q "name=\"scroll_continuo\" checked"'
+code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=clasico -d lateral=on -d listado=resumen -d por_pagina=2 >/dev/null
+ok "scroll continuo: sin la opción, sin JS" '! curl -s $R $F/ | grep -q "<script"'
+# y el aspecto de antes (el de dos cambios atrás), con el historial
+VT=$(curl -s $R -b $J1 $P/b/prueba/historial | grep -o '/historial/[0-9]*/volver' | sed -n 2p | grep -o '[0-9]*')
+code -b $J1 -X POST $P/b/prueba/historial/$VT/volver -d csrf=$T >/dev/null
 # 9c. administración
 ok "admin: lista de blogs" 'curl -s $R -b $J1 $P/admin | grep -q "/b/prueba"'
 ok "admin: buscador sin resultados" 'curl -s $R -b $J1 "$P/admin?q=noexisteblogxyz" | grep -q "No hay blogs"'

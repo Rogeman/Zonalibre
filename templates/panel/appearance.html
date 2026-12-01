@@ -97,6 +97,7 @@
       {% endfor %}
     </div>
     <label>Entradas por página <input type="number" name="por_pagina" min="1" max="50" value="{{ settings.posts_per_page or 10 }}"></label>
+    <label class="check" title="Al llegar al final de la portada o de una categoría se cargan solas las entradas siguientes. El enlace «Entradas anteriores» sigue ahí para quien no tenga JavaScript y para los buscadores."><input type="checkbox" name="scroll_continuo" {% if settings.scroll_continuo %}checked{% endif %}> Scroll continuo en la portada</label>
   </details>
 
   <details class="carta" open>

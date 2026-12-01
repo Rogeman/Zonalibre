@@ -446,6 +446,14 @@ async fn og_del_blog(cfg: &Config, blog: &Blog, settings: &Settings, posts: &[Po
     }
 }
 
+pub const SCROLL_JS: &str = include_str!("../templates/blog/scroll-continuo.js");
+
+/// Ruta del JS de scroll continuo en el panel, con su versión (cambia con el contenido: sin cachés viejas)
+fn scroll_js_ruta() -> String {
+    let v = crate::auth::sha(SCROLL_JS);
+    format!("/static/scroll-continuo.js?v={}", &v[..10])
+}
+
 /// La imagen de cada tarjeta, la que se puede enseñar (ver `og::tarjeta`); sin ella, ninguna
 async fn con_tarjetas(cfg: &Config, nombre: &str, mut views: Vec<PostView>) -> Vec<PostView> {
     let (c, n) = (cfg.clone(), nombre.to_string());
@@ -512,7 +520,11 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         }
     }
 
-    let base_ctx = contexto_base(cfg, &blog, &settings, &views, &cats, css_version);
+    let base_ctx = context! {
+        // scroll continuo: el JS lo sirve el panel (la CSP de los blogs solo deja ese fichero)
+        scroll_js => settings.scroll_continuo.then(|| format!("{}{}", cfg.panel_url, scroll_js_ruta())),
+        ..contexto_base(cfg, &blog, &settings, &views, &cats, css_version)
+    };
 
     // Portada y paginación
     let per_page = settings.per_page();

@@ -21,6 +21,15 @@ img{max-width:100%;height:auto}
 .cuerpo table{border-collapse:collapse}.cuerpo td,.cuerpo th{border:1px solid rgba(127,127,127,.4);padding:4px 8px}
 .pie-entrada{font-size:.85em;opacity:.8}
 .paginas{display:flex;justify-content:space-between;gap:16px;margin:24px 0}
+.paginas a[hidden]{display:none}
+.scroll-centinela{height:1px}
+.scroll-estado{text-align:center;font-size:.85em;opacity:.7;margin:20px 0 32px;min-height:1.5em}
+.scroll-estado:empty{margin:0;min-height:0}
+.scroll-estado.cargando::before{content:"";display:inline-block;width:.8em;height:.8em;margin-right:.5em;vertical-align:-.1em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:zl-gira .8s linear infinite}
+.scroll-estado.fin{opacity:.5}
+.scroll-mas{font:inherit;color:var(--acento);background:none;border:1px solid currentColor;border-radius:999px;padding:.35em 1.1em;cursor:pointer}
+@keyframes zl-gira{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.scroll-estado.cargando::before{animation:none}}
 .lateral .caja{margin:0 0 28px;font-size:.92em}
 .lateral h3{font-size:1em;text-transform:uppercase;letter-spacing:.05em;margin:0 0 .5em}
 .lateral ul{padding-left:1.1em;margin:0}
