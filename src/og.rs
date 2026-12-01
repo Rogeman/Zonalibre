@@ -321,7 +321,18 @@ pub fn fichero_local(cfg: &Config, nombre: &str, ruta: &str, www: bool) -> Optio
         return None;
     }
     let raices: Vec<PathBuf> = if www {
-        cfg.legacy_blogs_dir.parent().map(|p| vec![p.to_path_buf()]).unwrap_or_default()
+        let html = cfg.legacy_blogs_dir.parent();
+        // www.zonalibre.org/~usuario/... era la carpeta personal: <zonalibre>/home/<usuario>/public_html
+        // (la raíz de www es <zonalibre>/produccion/www/html)
+        let mut partes = rel.components();
+        let personal = match (partes.next().and_then(|c| c.as_os_str().to_str()).and_then(|u| u.strip_prefix('~')), html.and_then(|h| h.ancestors().nth(3))) {
+            (Some(u), Some(zl)) if !u.is_empty() => Some(zl.join("home").join(u).join("public_html").join(partes.as_path())),
+            _ => None,
+        };
+        if let Some(f) = personal {
+            return f.is_file().then_some(f);
+        }
+        html.map(|p| vec![p.to_path_buf()]).unwrap_or_default()
     } else {
         vec![cfg.uploads_dir.join(nombre), cfg.sites_dir.join(nombre), cfg.legacy_blogs_dir.join(nombre)]
     };
@@ -398,9 +409,17 @@ pub fn reducir(datos: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
 /// pintar varias en la misma página y las enseña rotas, con un «?».
 /// Los GIF (animados) y los vídeos se dejan como están. Trabajo de disco y CPU: spawn_blocking.
 pub fn tarjeta(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<String> {
-    match origen_de(cfg, nombre, pagina, src)? {
-        Origen::Fuera(url) => Some(url),
-        Origen::Local { ruta, www } => {
+    match origen_de(cfg, nombre, pagina, src) {
+        // de otra web por http: casi todas muertas (y el blog pide https); solo las de sitios
+        // que se sabe que también van por https
+        None => {
+            let resto = src.trim().strip_prefix("http://")?;
+            let host = resto.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
+            let vale = host.ends_with(".ggpht.com") || host.ends_with(".googleusercontent.com") || host == "imgs.xkcd.com";
+            (vale && !crate::generator::es_video(src)).then(|| format!("https://{resto}"))
+        }
+        Some(Origen::Fuera(url)) => Some(url),
+        Some(Origen::Local { ruta, www }) => {
             let f = fichero_local(cfg, nombre, &ruta, www)?;
             let ext = ruta.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
             if crate::generator::es_video(&ruta) || ext == "gif" || ext == "svg" {
@@ -408,7 +427,7 @@ pub fn tarjeta(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<St
             }
             let copia = ruta_copia(&ruta, www);
             match copia_reducida(&f, &cfg.uploads_dir.join(nombre).join(copia.trim_start_matches('/'))) {
-                Ok(_) => Some(format!("{}{copia}", cfg.blog_url(nombre))),
+                Ok(_) => Some(format!("{}{}", cfg.blog_url(nombre), copia.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F"))),
                 Err(e) => {
                     tracing::debug!("blog {nombre}: tarjeta sin imagen ({ruta}): {e:#}");
                     None
@@ -561,7 +580,7 @@ mod tests {
         let mut c = cfg();
         c.uploads_dir = dir.join("uploads");
         c.sites_dir = dir.join("sites");
-        c.legacy_blogs_dir = dir.join("antiguo/blog");
+        c.legacy_blogs_dir = dir.join("zl/produccion/www/html/blog");
         let img = c.uploads_dir.join("b/imagenes/2021/10/x");
         std::fs::create_dir_all(&img).unwrap();
         DynamicImage::new_rgb8(3024, 4032).save(img.join("foto.jpg")).unwrap();
@@ -582,6 +601,14 @@ mod tests {
         assert_eq!(t("/imagenes/2021/10/x/rota.jpg"), None);
         assert_eq!(t("http://otra.com/a.jpg"), None);
         assert_eq!(t("https://otra.com/a.jpg").as_deref(), Some("https://otra.com/a.jpg"));
+        assert_eq!(t("http://lh3.ggpht.com/x/s800/a.JPG").as_deref(), Some("https://lh3.ggpht.com/x/s800/a.JPG"));
+        // la carpeta personal de www (~usuario), y lo que no está en www
+        let casa = dir.join("zl/home/pepe/public_html/fotos");
+        std::fs::create_dir_all(&casa).unwrap();
+        DynamicImage::new_rgb8(800, 600).save(casa.join("a b.jpg")).unwrap();
+        assert_eq!(t("http://www.zonalibre.org/~pepe/fotos/a%20b.jpg").as_deref(), Some("https://b.zonalibre.org/compartir/www/~pepe/fotos/a%20b.jpg"));
+        assert_eq!(t("http://www.zonalibre.org/~pepe/fotos/no.jpg"), None);
+        assert_eq!(t("http://www.zonalibre.org/images/no.jpg"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
