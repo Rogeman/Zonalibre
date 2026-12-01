@@ -196,7 +196,6 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
     }
     let nombre = f.nombre.trim();
     let texto = f.texto.trim();
-    let web = f.web.trim();
     if nombre.is_empty() || nombre.chars().count() > 60 || texto.is_empty() || texto.chars().count() > 5000 {
         return formulario(&st, &post, &blog, &post_url, &huella.hash, &f, Some("Hacen falta un nombre (máx. 60 caracteres) y un comentario (máx. 5000)."));
     }
@@ -207,7 +206,7 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
         return formulario(&st, &post, &blog, &post_url, &huella.hash, &f, Some("Este formulario ya se envió. Si quieres mandar otro comentario, envíalo de nuevo desde aquí."));
     }
     sqlx::query("DELETE FROM comment_tokens WHERE used_at < ?").bind(db::now() - chrono::Duration::seconds(antispam::MAX_SEGUNDOS + 3600)).execute(&st.db).await?;
-    let web = if (web.starts_with("http://") || web.starts_with("https://")) && web.len() <= 200 { web } else { "" };
+    let web = normalizar_web(&f.web);
     let email = f.email.trim();
     // ¿Ha publicado ya algún comentario aprobado (mismo email o misma huella)?
     let conocido: bool = sqlx::query_scalar(
@@ -264,9 +263,95 @@ pub fn clasificar(nombre: &str, texto: &str, conocido: bool, moderar: bool) -> &
     }
 }
 
+/// La web que deja quien comenta: sin espacios, con `https://` si no trae esquema y solo
+/// http/https con un host válido. Lo demás (`javascript:`, `data:`, sin host...) se queda vacío,
+/// sin rechazar el comentario.
+pub fn normalizar_web(web: &str) -> String {
+    let w: String = web.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect();
+    if w.is_empty() {
+        return String::new();
+    }
+    let lower = w.to_ascii_lowercase();
+    let con_esquema = if lower.starts_with("http://") || lower.starts_with("https://") {
+        let i = w.find("://").unwrap();
+        format!("{}{}", &lower[..i], &w[i..])
+    } else if let Some(resto) = w.strip_prefix("//") {
+        format!("https://{resto}")
+    } else {
+        // ¿trae otro esquema (javascript:, data:, ftp://...)? «host:8080» no cuenta como esquema
+        if let Some(i) = w.find(':') {
+            let esquema = &w[..i];
+            let tras = &w[i + 1..];
+            let parece_esquema = esquema.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && esquema.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+            if parece_esquema && !tras.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                return String::new();
+            }
+        }
+        format!("https://{w}")
+    };
+    let resto = &con_esquema[con_esquema.find("://").unwrap() + 3..];
+    let autoridad = resto.split(['/', '?', '#']).next().unwrap_or("");
+    if autoridad.contains(['@', '\\']) {
+        return String::new();
+    }
+    let (host, puerto) = match autoridad.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (autoridad, None),
+    };
+    if let Some(p) = puerto {
+        if p.is_empty() || p.len() > 5 || !p.chars().all(|c| c.is_ascii_digit()) {
+            return String::new();
+        }
+    }
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let etiquetas_ok = host.split('.').all(|e| {
+        !e.is_empty() && e.len() <= 63 && !e.starts_with('-') && !e.ends_with('-') && e.chars().all(|c| c.is_alphanumeric() || c == '-')
+    });
+    let tld_ok = host.rsplit('.').next().is_some_and(|t| t.chars().any(|c| !c.is_ascii_digit()) || host.split('.').count() == 4);
+    if host.len() > 253 || !host.contains('.') || !etiquetas_ok || !tld_ok || con_esquema.len() > 200 {
+        return String::new();
+    }
+    con_esquema
+}
+
 #[cfg(test)]
 mod tests {
-    use super::clasificar;
+    use super::{clasificar, normalizar_web};
+
+    #[test]
+    fn web_normalizada() {
+        assert_eq!(normalizar_web("roge.zonalibre.org"), "https://roge.zonalibre.org");
+        assert_eq!(normalizar_web("  roge.zonalibre.org/ "), "https://roge.zonalibre.org/");
+        assert_eq!(normalizar_web("roge. zonalibre.org"), "https://roge.zonalibre.org");
+        assert_eq!(normalizar_web("http://example.com/a?b=1#c"), "http://example.com/a?b=1#c");
+        assert_eq!(normalizar_web("HTTPS://Example.com/Ruta"), "https://Example.com/Ruta");
+        assert_eq!(normalizar_web("//example.com"), "https://example.com");
+        assert_eq!(normalizar_web("example.com:8080/x"), "https://example.com:8080/x");
+        assert_eq!(normalizar_web("www.ñandú.es"), "https://www.ñandú.es");
+        assert_eq!(normalizar_web("192.168.1.10"), "https://192.168.1.10");
+        assert_eq!(normalizar_web(""), "");
+        assert_eq!(normalizar_web("   "), "");
+    }
+
+    #[test]
+    fn web_descartada() {
+        assert_eq!(normalizar_web("javascript:alert(1)"), "");
+        assert_eq!(normalizar_web("JavaScript:alert(1)"), "");
+        assert_eq!(normalizar_web("java\tscript:alert(1)"), "");
+        assert_eq!(normalizar_web("data:text/html,<script>"), "");
+        assert_eq!(normalizar_web("ftp://example.com"), "");
+        assert_eq!(normalizar_web("mailto:a@example.com"), "");
+        assert_eq!(normalizar_web("https://"), "");
+        assert_eq!(normalizar_web("http:///x"), "");
+        assert_eq!(normalizar_web("hola"), "");
+        assert_eq!(normalizar_web("https://evil.com@example.com"), "");
+        assert_eq!(normalizar_web("https://example.com:abc"), "");
+        assert_eq!(normalizar_web("https://-mal.com"), "");
+        assert_eq!(normalizar_web("https://a..com"), "");
+        assert_eq!(normalizar_web("https://<b>.com"), "");
+        assert_eq!(normalizar_web(&format!("https://example.com/{}", "x".repeat(200))), "");
+    }
 
     #[test]
     fn spam() {

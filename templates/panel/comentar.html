@@ -10,7 +10,7 @@
     <input type="hidden" name="pow" value="">
     <p><label>Nombre<br><input name="nombre" type="text" required maxlength="60" value="{{ nombre }}" autocomplete="name"></label></p>
     <p><label>Email <span class="ayuda">(no se publica)</span><br><input name="email" type="email" maxlength="120" value="{{ email }}" autocomplete="email"></label></p>
-    <p><label>Web <span class="ayuda">(opcional)</span><br><input name="web" type="url" maxlength="200" value="{{ web }}" autocomplete="url"></label></p>
+    <p><label>Web <span class="ayuda">(opcional)</span><br><input name="web" type="text" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false" maxlength="200" value="{{ web }}"></label></p>
     <p class="trampa" aria-hidden="true" style="position:absolute;left:-9999px"><label>No rellenes esto<input name="sitio" tabindex="-1" autocomplete="off"></label></p>
     <p><label>Comentario<br><textarea name="texto" rows="8" required maxlength="5000">{{ texto }}</textarea></label></p>
     <p><button type="submit">Enviar comentario</button> <span class="ayuda" id="estado-pow"></span></p>

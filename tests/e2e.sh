@@ -105,8 +105,10 @@ ok "sin token no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d nombre
 ok "demasiado deprisa no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T3 -d pow=0 -d nombre=x -d texto=y | grep -q "deprisa"'
 W1=$(pow $T1); sleep 5
 ok "sin prueba de trabajo no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T2 -d pow=0 -d nombre=x -d texto=y | grep -q "preparar el envío"'
-c=$(curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T1 -d pow=$W1 -d nombre=Lector -d email=l@example.com --data-urlencode "texto=<b>Gran</b> post" )
+ok "campo web sin type=url (el móvil no exige https://)" 'f=$(curl -s $R "$P/comentar/$PID"); echo "$f" | grep -q "name=\"web\" type=\"text\" inputmode=\"url\"" && ! echo "$f" | grep -q "type=\"url\""'
+c=$(curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T1 -d pow=$W1 -d nombre=Lector -d email=l@example.com -d "web= roge.zonalibre.org " --data-urlencode "texto=<b>Gran</b> post" )
 ok "comentario queda pendiente" 'echo "$c" | grep -q "cuando lo apruebe"'
+ok "web sin esquema se guarda con https://" 'curl -s $R -b $J1 $P/b/prueba/comentarios | grep -q "l@example.com · https://roge.zonalibre.org · "'
 ok "token repetido no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T1 -d pow=$W1 -d nombre=Lector -d texto=otra | grep -q "ya se envió"'
 ok "comentario de bot (trampa) no se guarda" '[ "$(code -X POST "$P/comentar/$PID" -d nombre=bot -d texto=spam -d sitio=x)" = 303 ]'
 ok "comentario desde otro origen -> 403" '[ "$(code -X POST "$P/comentar/$PID" -H "Origin: http://prueba.localhost:8080" -d nombre=x -d texto=y)" = 403 ]'
