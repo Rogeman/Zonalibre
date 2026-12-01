@@ -42,6 +42,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
     crate::feeds::AVISAR_HUB.store(cfg.websub_avisar, std::sync::atomic::Ordering::Relaxed);
     // el logo del panel lleva a la portada pública (www), sacada de la configuración
     let _ = WWW_URL.set(format!("{}/", cfg.blog_url("www")));
+    let _ = BLOGS_URL.set((cfg.scheme.clone(), cfg.base_domain.clone()));
     let state = AppState { cfg: Arc::new(cfg.clone()), db, limiter: Arc::new(RateLimiter::default()) };
     let panel = Router::new()
         .route("/", get(panel::home))
@@ -241,6 +242,8 @@ async fn serve_blog_file(cfg: &Config, blog: &str, path: &str) -> Response {
 
 /// Portada pública (www); se fija al arrancar el servidor.
 static WWW_URL: OnceLock<String> = OnceLock::new();
+/// Esquema y dominio base de los blogs (`https`, `zonalibre.org`), para `url_del_blog()` en las plantillas.
+static BLOGS_URL: OnceLock<(String, String)> = OnceLock::new();
 
 pub fn panel_env() -> &'static Environment<'static> {
     static ENV: OnceLock<Environment<'static>> = OnceLock::new();
@@ -253,11 +256,16 @@ pub fn panel_env() -> &'static Environment<'static> {
         let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js")));
         e.add_global("asset_v", v[..10].to_string());
         e.add_global("www_url", WWW_URL.get().cloned().unwrap_or_else(|| "https://www.zonalibre.org/".into()));
+        // dirección pública de un blog (la usa la barra de pestañas, pestanas.html)
+        e.add_function("url_del_blog", |name: String| {
+            let (esquema, dominio) = BLOGS_URL.get().cloned().unwrap_or_else(|| ("https".into(), "zonalibre.org".into()));
+            format!("{esquema}://{name}.{dominio}")
+        });
         macro_rules! t {
             ($($n:literal),*) => { $( e.add_template($n, include_str!(concat!("../../templates/panel/", $n))).unwrap(); )* };
         }
         t!(
-            "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
+            "layout.html", "pestanas.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html", "importar.html", "importar_inicio.html", "importar_ayuda.html",
             "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html"

@@ -68,6 +68,14 @@ code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog
 ok "con el ajuste apagado no sale el aviso (el enlace pequeño sí)" 'e=$(curl -s $R -b $J1 "$P/b/prueba/post/$PID?ok=publicado"); ! echo "$e" | grep -q "boton-compartir-x" && echo "$e" | grep -q "class=\"compartir-x\""'
 code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog de prueba" -d descripcion=lema -d comentarios=on -d moderar=on -d dias=0 -d compartir_x=on >/dev/null
 ok "ajuste vuelto a activar" 'curl -s $R -b $J1 "$P/b/prueba/post/$PID?ok=publicado" | grep -q "boton-compartir-x"'
+# 4c. la barra de pestañas del blog es la misma en todas las páginas (una sola copia: pestanas.html)
+pestanas(){ curl -s $R "$@" | sed -n '/class="subnav pestanas-blog"/,/<\/nav>/p' | grep -o 'href="[^"]*">[^<(]*' | sed 's/ *$//' | tr '\n' '|'; }
+ESPERADO='href="/b/prueba">Entradas|href="/b/prueba/comentarios">Comentarios|href="/b/prueba/imagenes">Imágenes|href="/b/prueba/estadisticas">Estadísticas|href="/b/prueba/aspecto">Aspecto|href="/b/prueba/historial">Historial|href="/b/prueba/ajustes">Ajustes|href="/b/prueba/importar">Importar|href="/b/prueba/agentes">Agentes de IA|'
+for pg in "" /comentarios /imagenes /estadisticas /aspecto /historial /plantillas /ajustes /importar /importar/facebook /agentes /post/nuevo /post/$PID; do
+  ok "pestañas en /b/prueba$pg: mismo orden" '[ "$(pestanas -b $J1 $P/b/prueba$pg)" = "$ESPERADO" ]'
+  case $pg in /post/*) ;; *) ok "pestañas en /b/prueba$pg: «Ver el blog ↗» y una sola activa" 'h=$(curl -s $R -b $J1 $P/b/prueba$pg); echo "$h" | grep -q "href=\"http://prueba.localhost:8080/\" target=\"_blank\" rel=\"noopener\">Ver el blog ↗" && [ "$(echo "$h" | sed -n "/pestanas-blog/,/<\/nav>/p" | grep -c "class=\"activo\"")" -le 1 ]' ;; esac
+done
+ok "pestañas: la de la página actual va marcada" 'curl -s $R -b $J1 $P/b/prueba/comentarios | grep -q "<a class=\"activo\" href=\"/b/prueba/comentarios\">Comentarios</a>"'
 page=$(curl -s $R http://prueba.localhost:8080$url)
 ok "página del post tiene el texto" 'echo "$page" | grep -q "<strong>mundo</strong>"'
 ok "sin <script>" '! echo "$page" | grep -q "<script"'

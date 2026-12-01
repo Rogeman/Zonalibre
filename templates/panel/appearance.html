@@ -2,22 +2,7 @@
 {% block title %}Aspecto · {{ blog.title }}{% endblock %}
 {% block clase %}ancha{% endblock %}
 {% block main %}
-<div class="cabecera-blog">
-  <h1>{{ blog.title }}</h1>
-  <a href="{{ blog_url }}/" target="_blank" rel="noopener">Ver el blog ↗</a>
-</div>
-<nav class="subnav">
-  <a href="/b/{{ blog.name }}">Entradas</a>
-  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
-  <a href="/b/{{ blog.name }}/estadisticas">Estadísticas</a>
-  <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
-  <a href="/b/{{ blog.name }}/importar">Importar</a>
-  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
-  <a class="activo" href="/b/{{ blog.name }}/aspecto">Aspecto</a>
-  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
-  <a href="/b/{{ blog.name }}/historial">Historial</a>
-  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
-</nav>
+{% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "aspecto") }}
 <p class="carta historial-aviso">🕘 <b>Prueba sin miedo:</b> cada cambio guarda una versión. En el <a href="/b/{{ blog.name }}/historial">historial</a> puedes ver cualquier aspecto anterior y volver a él.</p>
 {% if tiene_plantillas %}
 <form class="carta" method="post" action="/b/{{ blog.name }}/diseno">

@@ -1,22 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Historial del aspecto · {{ blog.title }}{% endblock %}
 {% block main %}
-<div class="cabecera-blog">
-  <h1>{{ blog.title }}</h1>
-  <a href="{{ blog_url }}/" target="_blank" rel="noopener">Ver el blog ↗</a>
-</div>
-<nav class="subnav">
-  <a href="/b/{{ blog.name }}">Entradas</a>
-  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
-  <a href="/b/{{ blog.name }}/estadisticas">Estadísticas</a>
-  <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
-  <a href="/b/{{ blog.name }}/importar">Importar</a>
-  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
-  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
-  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
-  <a class="activo" href="/b/{{ blog.name }}/historial">Historial</a>
-  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
-</nav>
+{% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "historial") }}
 {% if ok == "vuelta" %}<p class="flash">Listo: el blog vuelve a tener ese aspecto. Si no te gusta, vuelve a la versión de antes: también está en la lista.</p>{% endif %}
 {% if ok == "igual" %}<p class="flash">El blog ya tenía ese aspecto.</p>{% endif %}
 <p class="ayuda">Cada vez que cambias el aspecto (aquí, en Plantillas o desde un agente de IA) se guarda una versión. Pruébalo todo sin miedo: siempre puedes volver a cualquiera de estas. Hay {{ versiones|length }} guardadas (se guardan hasta 200; la primera no se borra nunca).</p>

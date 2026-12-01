@@ -47,7 +47,7 @@ pub async fn lista(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
         })
         .collect();
     page("historial.html", context! {
-        blog => minijinja::value::Serde(&blog), versiones => filas, actual => actual, ver => ver, ok => q.ok,
+        blog => minijinja::value::Serde(&blog), role => "owner", versiones => filas, actual => actual, ver => ver, ok => q.ok,
         blog_url => st.cfg.blog_url(&blog.name),
         ..base(&st, &s).await?
     })

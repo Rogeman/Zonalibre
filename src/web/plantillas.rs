@@ -71,7 +71,7 @@ pub async fn lista(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
         }
     }
     page("plantillas.html", context! {
-        blog => Serde(&blog), plantillas => Serde(&filas), actual => actual, desconocidas => desconocidas,
+        blog => Serde(&blog), role => "owner", plantillas => Serde(&filas), actual => actual, desconocidas => desconocidas,
         ok => q.ok, blog_url => st.cfg.blog_url(&blog.name),
         ..base(&st, &s).await?
     })

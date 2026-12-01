@@ -1,18 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Ajustes · {{ blog.title }}{% endblock %}
 {% block main %}
-<h1>{{ blog.title }}</h1>
-<nav class="subnav">
-  <a href="/b/{{ blog.name }}">Entradas</a>
-  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
-  <a href="/b/{{ blog.name }}/estadisticas">Estadísticas</a>
-  <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
-  <a href="/b/{{ blog.name }}/importar">Importar</a>
-  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
-  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
-  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
-  <a class="activo" href="/b/{{ blog.name }}/ajustes">Ajustes</a>
-</nav>
+{% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "ajustes") }}
 <form class="carta" method="post" action="/b/{{ blog.name }}/ajustes">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="t">Título</label>

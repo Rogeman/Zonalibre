@@ -10,23 +10,7 @@
     </table>
   </div>
 {% endmacro %}
-<div class="cabecera-blog">
-  <h1>{{ blog.title }}</h1>
-  <a href="{{ blog_url }}/" target="_blank" rel="noopener">Ver el blog ↗</a>
-</div>
-<nav class="subnav">
-  <a href="/b/{{ blog.name }}">Entradas</a>
-  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
-  <a class="activo" href="/b/{{ blog.name }}/estadisticas">Estadísticas</a>
-  {% if role == "owner" %}
-  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
-  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
-  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
-  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
-  {% endif %}
-  <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
-  <a href="/b/{{ blog.name }}/importar">Importar</a>
-</nav>
+{% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "estadisticas") }}
 
 <p class="periodos">
   {% for d, t in [(7, "7 días"), (30, "30 días"), (90, "90 días"), (365, "Un año")] %}<a href="?dias={{ d }}{% if sin_robots %}&robots=0{% endif %}"{% if d == dias_periodo %} class="activo" aria-current="page"{% endif %}>{{ t }}</a>{% endfor %}

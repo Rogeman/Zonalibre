@@ -1,20 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Importar de {{ red_nombre }} · {{ blog.title }}{% endblock %}
 {% block main %}
-<h1>{{ blog.title }}</h1>
-<nav class="subnav">
-  <a href="/b/{{ blog.name }}">Entradas</a>
-  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
-  <a href="/b/{{ blog.name }}/estadisticas">Estadísticas</a>
-  <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
-  <a class="activo" href="/b/{{ blog.name }}/importar">Importar</a>
-  {% if role == "owner" %}
-  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
-  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
-  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
-  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
-  {% endif %}
-</nav>
+{% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "importar") }}
 <p class="ayuda"><a href="/b/{{ blog.name }}/importar">← Importar</a></p>
 <h2>Importar de {{ red_nombre }}</h2>
 

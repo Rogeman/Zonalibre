@@ -903,7 +903,7 @@ pub async fn appearance_form(State(st): State<AppState>, Auth(s): Auth, Path(nam
     let lateral = settings.lateral_pos();
     let listado = if settings.listado.is_empty() { "completo".to_string() } else { settings.listado.clone() };
     page("appearance.html", context! {
-        blog => Serde(&blog), settings => Serde(&settings), themes => themes, fonts => fonts, ok => f.ok, tiene_plantillas => tiene_plantillas,
+        blog => Serde(&blog), role => "owner", settings => Serde(&settings), themes => themes, fonts => fonts, ok => f.ok, tiene_plantillas => tiene_plantillas,
         imagenes => imagenes, paletas => paletas, laterales => laterales, listados => listados, lateral => lateral, listado => listado,
         blog_url => blog_url,
         ..base(&st, &s).await?
@@ -1045,7 +1045,7 @@ pub async fn settings_form(State(st): State<AppState>, Auth(s): Auth, Path(name)
     .await?;
     let categorias = crate::categorias::del_blog(&st.db, blog.id).await?;
     page("settings.html", context! {
-        blog => Serde(&blog), members => Serde(members), ok => f.ok, categorias => Serde(categorias),
+        blog => Serde(&blog), role => "owner", members => Serde(members), ok => f.ok, categorias => Serde(categorias),
         blog_url => st.cfg.blog_url(&blog.name), ..base(&st, &s).await?
     })
 }
@@ -1236,7 +1236,7 @@ pub async fn comments_list(State(st): State<AppState>, Auth(s): Auth, Path(name)
         .into_iter()
         .map(|c| context! { date => generator::fecha_larga(&c.created_at), ..Value::from(Serde(&c)) })
         .collect();
-    page("comments.html", context! { blog => Serde(&blog), comments => rows, estado => estado, ok => q.ok, ..base(&st, &s).await? })
+    page("comments.html", context! { blog => Serde(&blog), role => "owner", comments => rows, estado => estado, ok => q.ok, ..base(&st, &s).await? })
 }
 
 pub async fn moderate_comment(

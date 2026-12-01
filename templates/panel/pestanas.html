@@ -1,0 +1,32 @@
+{#- Barra de pestañas de un blog: la única copia. Todas las páginas del blog la usan:
+    {% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "comentarios") }}
+    Una pestaña nueva se añade aquí y sale en todas, siempre en el mismo orden.
+    `cabecera=false` pinta solo la barra (el editor tiene su propia cabecera). -#}
+{% macro pestanas(blog, role, activa, pending=0, cabecera=true) -%}
+{% set b = "/b/" ~ blog.name %}
+{% set duenyo = role == "owner" %}
+{% if cabecera %}
+<div class="cabecera-blog">
+  <h1>{{ blog.title }}</h1>
+  <a href="{{ url_del_blog(blog.name) }}/" target="_blank" rel="noopener">Ver el blog ↗</a>
+</div>
+{% endif %}
+<nav class="subnav pestanas-blog">
+{%- for id, ruta, texto, solo_duenyo in [
+    ("entradas", "", "Entradas", false),
+    ("comentarios", "/comentarios", "Comentarios", true),
+    ("imagenes", "/imagenes", "Imágenes", false),
+    ("estadisticas", "/estadisticas", "Estadísticas", false),
+    ("aspecto", "/aspecto", "Aspecto", true),
+    ("plantillas", "/plantillas", "Plantillas", true),
+    ("historial", "/historial", "Historial", true),
+    ("ajustes", "/ajustes", "Ajustes", true),
+    ("importar", "/importar", "Importar", false),
+    ("agentes", "/agentes", "Agentes de IA", false),
+  ] %}
+  {%- if (duenyo or not solo_duenyo) and (id != "plantillas" or blog.design == "mt") %}
+  <a {% if id == activa %}class="activo" {% endif %}href="{{ b }}{{ ruta }}">{{ texto }}{% if id == "comentarios" and pending %} ({{ pending }}){% endif %}</a>
+  {%- endif %}
+{%- endfor %}
+</nav>
+{%- endmacro %}
