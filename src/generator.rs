@@ -446,6 +446,23 @@ async fn og_del_blog(cfg: &Config, blog: &Blog, settings: &Settings, posts: &[Po
     }
 }
 
+/// La imagen de cada tarjeta, la que se puede enseñar (ver `og::tarjeta`); sin ella, ninguna
+async fn con_tarjetas(cfg: &Config, nombre: &str, mut views: Vec<PostView>) -> Vec<PostView> {
+    let (c, n) = (cfg.clone(), nombre.to_string());
+    let pares: Vec<(String, String)> = views.iter().map(|v| (v.url.clone(), v.imagen.clone())).collect();
+    let nuevas = tokio::task::spawn_blocking(move || {
+        pares.iter().map(|(url, src)| if src.is_empty() { None } else { crate::og::tarjeta(&c, &n, url, src) }).collect::<Vec<_>>()
+    })
+    .await;
+    if let Ok(nuevas) = nuevas {
+        for (v, n) in views.iter_mut().zip(nuevas) {
+            v.imagen_video = n.as_deref().is_some_and(es_video);
+            v.imagen = n.unwrap_or_default();
+        }
+    }
+    views
+}
+
 /// Regenera un blog completo.
 pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let candado = candado(blog_id);
@@ -456,6 +473,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let settings = Settings::parse(&blog.settings);
     let og = og_del_blog(cfg, &blog, &settings, &posts).await;
     let og = Some(&og);
+    let views = con_tarjetas(cfg, &blog.name, views).await;
 
     let root = cfg.sites_dir.join(&blog.name);
     let tmp = cfg.sites_dir.join(format!(".tmp-{}", blog.name));

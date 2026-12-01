@@ -214,8 +214,16 @@ pub enum Origen {
 /// Dónde está la imagen `src` de una página de `pagina` (ruta en el blog) del blog `nombre`.
 /// None: no sirve (vídeo, http de otra web, ruta rara...).
 pub fn origen(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<Origen> {
+    if crate::generator::es_video(src) {
+        return None;
+    }
+    origen_de(cfg, nombre, pagina, src)
+}
+
+/// Como `origen`, pero también para vídeos
+fn origen_de(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<Origen> {
     let src = src.trim();
-    if src.is_empty() || crate::generator::es_video(src) {
+    if src.is_empty() {
         return None;
     }
     let src = src.split(['#', '?']).next().unwrap_or("");
@@ -382,6 +390,34 @@ pub fn reducir(datos: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
     }
 }
 
+/// La imagen de la tarjeta de una entrada (portada y categorías) a partir de su primera imagen
+/// (`src`, tal como va en la entrada). None: la tarjeta va sin imagen, porque el fichero no está,
+/// no se puede leer (HEIC, roto...) o es de otra web por http.
+/// Las fotos del blog van en la copia reducida de /compartir (la misma que para compartir): las
+/// originales de un móvil tienen 12 megapíxeles y Safari en iOS se queda sin memoria al
+/// pintar varias en la misma página y las enseña rotas, con un «?».
+/// Los GIF (animados) y los vídeos se dejan como están. Trabajo de disco y CPU: spawn_blocking.
+pub fn tarjeta(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<String> {
+    match origen_de(cfg, nombre, pagina, src)? {
+        Origen::Fuera(url) => Some(url),
+        Origen::Local { ruta, www } => {
+            let f = fichero_local(cfg, nombre, &ruta, www)?;
+            let ext = ruta.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+            if crate::generator::es_video(&ruta) || ext == "gif" || ext == "svg" {
+                return Some(src.trim().to_string());
+            }
+            let copia = ruta_copia(&ruta, www);
+            match copia_reducida(&f, &cfg.uploads_dir.join(nombre).join(copia.trim_start_matches('/'))) {
+                Ok(_) => Some(format!("{}{copia}", cfg.blog_url(nombre))),
+                Err(e) => {
+                    tracing::debug!("blog {nombre}: tarjeta sin imagen ({ruta}): {e:#}");
+                    None
+                }
+            }
+        }
+    }
+}
+
 /// Lo que hace falta para la imagen de una entrada (se resuelve aparte: lee y escribe ficheros)
 pub struct Pedido {
     /// clave (ruta de la entrada, o "" para la cabecera del blog)
@@ -515,6 +551,37 @@ mod tests {
         assert_eq!(a.tam, Some((1200, 675)));
         assert!(c.uploads_dir.join("b/compartir/imagenes/foto-png.jpg").is_file());
         assert!(!r.contains_key("/b.html"), "un icono no vale");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn imagen_de_la_tarjeta() {
+        let dir = std::env::temp_dir().join(format!("zl-tarjeta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = cfg();
+        c.uploads_dir = dir.join("uploads");
+        c.sites_dir = dir.join("sites");
+        c.legacy_blogs_dir = dir.join("antiguo/blog");
+        let img = c.uploads_dir.join("b/imagenes/2021/10/x");
+        std::fs::create_dir_all(&img).unwrap();
+        DynamicImage::new_rgb8(3024, 4032).save(img.join("foto.jpg")).unwrap();
+        DynamicImage::new_rgb8(64, 64).save(img.join("baila.gif")).unwrap();
+        std::fs::write(img.join("v.mp4"), b"no es un video").unwrap();
+        std::fs::write(img.join("rota.jpg"), b"no es una imagen").unwrap();
+        let t = |src: &str| tarjeta(&c, "b", "/2021/10/x.html", src);
+        // la foto del móvil, en copia reducida
+        assert_eq!(t("https://b.zonalibre.org/imagenes/2021/10/x/foto.jpg").as_deref(), Some("https://b.zonalibre.org/compartir/imagenes/2021/10/x/foto.jpg"));
+        let (w, h) = image::image_dimensions(c.uploads_dir.join("b/compartir/imagenes/2021/10/x/foto.jpg")).unwrap();
+        assert!(w <= 1200 && h <= 1200);
+        // GIF y vídeo, tal cual
+        assert_eq!(t("/imagenes/2021/10/x/baila.gif").as_deref(), Some("/imagenes/2021/10/x/baila.gif"));
+        assert_eq!(t("/imagenes/2021/10/x/v.mp4#t=0.001").as_deref(), Some("/imagenes/2021/10/x/v.mp4#t=0.001"));
+        // sin imagen que enseñar: ninguna (nunca un icono roto)
+        assert_eq!(t("/imagenes/2021/10/x/no-esta.jpg"), None);
+        assert_eq!(t("/imagenes/2021/10/x/no-esta.mp4"), None);
+        assert_eq!(t("/imagenes/2021/10/x/rota.jpg"), None);
+        assert_eq!(t("http://otra.com/a.jpg"), None);
+        assert_eq!(t("https://otra.com/a.jpg").as_deref(), Some("https://otra.com/a.jpg"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
