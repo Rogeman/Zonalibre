@@ -2,7 +2,7 @@
 {% block title %}{{ blog.title }}{% endblock %}
 {% block main %}
 {% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "entradas", pending) }}
-<div class="acciones" style="margin:0 0 16px"><a class="boton" href="/b/{{ blog.name }}/post/nuevo">Escribir una entrada</a> <a class="boton secundario" href="/b/{{ blog.name }}/importar">Importar de Facebook, X o WordPress</a></div>
+<div class="acciones" style="margin:0 0 16px"><a class="boton" href="/b/{{ blog.name }}/post/nuevo">Escribir una entrada</a></div>
 {% if posts %}
 <table class="lista">
   <tr><th>Título</th><th>Estado</th><th>Autor</th><th>Fecha</th></tr>
