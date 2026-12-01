@@ -13,12 +13,13 @@
 {% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "estadisticas") }}
 
 <p class="periodos">
-  {% for d, t in [(7, "7 días"), (30, "30 días"), (90, "90 días"), (365, "Un año")] %}<a href="?dias={{ d }}{% if sin_robots %}&robots=0{% endif %}"{% if d == dias_periodo %} class="activo" aria-current="page"{% endif %}>{{ t }}</a>{% endfor %}
+  {% for d, t in [(7, "7 días"), (30, "30 días"), (90, "90 días"), (365, "Un año")] %}<a href="?dias={{ d }}{% if not sin_robots %}&robots=1{% endif %}"{% if d == dias_periodo %} class="activo" aria-current="page"{% endif %}>{{ t }}</a>{% endfor %}
   <span class="ayuda">desde el {{ inicio }}</span>
 </p>
 {% set ndd %}{% if sin_robots %} <span class="ayuda" title="Estos datos no se guardan por visitante: los robots disfrazados siguen dentro">· incluye robots disfrazados</span>{% endif %}{% endset %}
 <form method="get" class="filtro-robots" data-auto>
   <input type="hidden" name="dias" value="{{ dias_periodo }}">
+  <input type="hidden" name="filtro" value="1">
   <label><input type="checkbox" name="robots" value="0" {% if sin_robots %}checked{% endif %}> Ocultar robots disfrazados</label>
   <noscript><button type="submit">Aplicar</button></noscript>
   <span class="ayuda">Los robots que dicen serlo ya no cuentan nunca. Algunos se hacen pasar por un navegador: con la casilla, quien en un día lee {{ disfraz_blogs }} blogs distintos de zonalibre o más, o {{ disfraz_paginas }} páginas o más, deja de contar como persona.</span>

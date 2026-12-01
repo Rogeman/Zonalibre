@@ -715,7 +715,9 @@ if [ -n "$ZL_BIN" ]; then
   ok "monitor: con robots se ve el robot disfrazado" 'curl -s $R -b $J1 "$P/admin/monitor?robots=1" | grep -q "Granja"'
   ok "monitor: por defecto no se ve el disfrazado" '! curl -s $R -b $J1 $P/admin/monitor | grep -q "Granja"'
   ok "monitor: sin robots no se ve el disfrazado ni cuenta sus páginas" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?robots=0"); ! echo "$m" | grep -q "Granja" && echo "$m" | grep -q "Páginas vistas hoy</span><b>1<"'
-  ok "estadísticas del autor: con robots disfrazados cuenta 2 páginas" 'curl -s $R -b $J1 $P/b/prueba/estadisticas | grep -q "Páginas vistas</span><b>2<"'
-  ok "estadísticas del autor: con la casilla solo la persona" 'e=$(curl -s $R -b $J1 "$P/b/prueba/estadisticas?dias=30&robots=0"); echo "$e" | grep -q "Páginas vistas</span><b>1<" && echo "$e" | grep -q "value=\"0\" checked" && echo "$e" | grep -q "dias=7&\(amp;\)\{0,1\}robots=0"'
+  ok "estadísticas del autor: por defecto oculta los disfrazados (casilla marcada, solo la persona)" 'e=$(curl -s $R -b $J1 $P/b/prueba/estadisticas); echo "$e" | grep -q "Páginas vistas</span><b>1<" && echo "$e" | grep -q "value=\"0\" checked" && echo "$e" | grep -q "name=\"filtro\" value=\"1\""'
+  ok "estadísticas del autor: ?robots=0 también los oculta" 'e=$(curl -s $R -b $J1 "$P/b/prueba/estadisticas?dias=30&robots=0"); echo "$e" | grep -q "Páginas vistas</span><b>1<" && echo "$e" | grep -q "value=\"0\" checked"'
+  ok "estadísticas del autor: desmarcar la casilla cuenta los disfrazados (2 páginas)" 'e=$(curl -s $R -b $J1 "$P/b/prueba/estadisticas?dias=30&filtro=1"); echo "$e" | grep -q "Páginas vistas</span><b>2<" && ! echo "$e" | grep -q "value=\"0\" checked" && echo "$e" | grep -q "dias=7&\(amp;\)\{0,1\}robots=1"'
+  ok "estadísticas del autor: ?robots=1 cuenta los disfrazados" 'curl -s $R -b $J1 "$P/b/prueba/estadisticas?robots=1" | grep -q "Páginas vistas</span><b>2<"'
 fi
 echo; echo "RESULTADO: $pass OK, $fail fallos"

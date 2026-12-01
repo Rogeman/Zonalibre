@@ -25,9 +25,14 @@ fn desde() -> NaiveDate {
 #[derive(Deserialize, Default)]
 pub struct Periodo {
     dias: Option<i64>,
-    /// "0": casilla «Ocultar robots disfrazados» (ver visitas::sql_sin_disfrazados)
+    /// "1": ver los robots disfrazados; "0" o sin parámetro: ocultarlos (casilla «Ocultar robots
+    /// disfrazados», marcada por defecto; ver visitas::sql_sin_disfrazados)
     #[serde(default)]
     robots: String,
+    /// "1" cuando llega del formulario: la casilla desmarcada no se envía, así que sin `robots`
+    /// significa «verlos»
+    #[serde(default)]
+    filtro: String,
 }
 
 /// Una fila de lista: texto, enlace (opcional), número, porcentaje del total y un dato extra
@@ -140,7 +145,7 @@ pub async fn estadisticas(State(st): State<AppState>, Auth(s): Auth, Path(name):
     let hay_anterior = ini_ant >= desde();
     // Con la casilla, fuera los robots disfrazados de navegador (ver visitas::sql_sin_disfrazados)
     // en todo lo que se guarda por visitante. Siempre lleva un parámetro (?) más: el primer día.
-    let sin_robots = q.robots == "0";
+    let sin_robots = !(q.robots == "1" || (q.filtro == "1" && q.robots != "0"));
     let nd: String = if sin_robots { format!(" AND {}", crate::visitas::sql_sin_disfrazados()) } else { " AND ? IS NOT NULL".into() };
     let nd = nd.as_str();
 
