@@ -96,10 +96,11 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/comentarios/{id}/{accion}", post(panel::moderate_comment))
         .route("/b/{blog}/imagenes", get(images::list).post(images::upload).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD + 64 * 1024)))
         .route("/b/{blog}/imagenes/{id}/borrar", post(images::delete))
-        .route("/b/{blog}/importar", get(importar::pagina))
-        .route("/b/{blog}/importar/subir", post(importar::subir).layer(axum::extract::DefaultBodyLimit::disable()))
-        .route("/b/{blog}/importar/facebook", post(importar::importar))
-        .route("/b/{blog}/importar/cancelar", post(importar::cancelar))
+        .route("/b/{blog}/importar", get(importar::inicio))
+        .route("/b/{blog}/importar/{red}", get(importar::pagina))
+        .route("/b/{blog}/importar/{red}/subir", post(importar::subir).layer(axum::extract::DefaultBodyLimit::disable()))
+        .route("/b/{blog}/importar/{red}/importar", post(importar::importar))
+        .route("/b/{blog}/importar/{red}/cancelar", post(importar::cancelar))
         .route("/admin", get(admin::blogs))
         .route("/admin/usuarios", get(admin::usuarios))
         .route("/admin/monitor", get(monitor::monitor))
@@ -258,7 +259,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         t!(
             "layout.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
-            "appearance.html", "settings.html", "comments.html", "images.html", "importar.html",
+            "appearance.html", "settings.html", "comments.html", "images.html", "importar.html", "importar_inicio.html", "importar_ayuda.html",
             "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html"
         );
         e

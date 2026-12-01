@@ -1,0 +1,48 @@
+{% extends "layout.html" %}
+{% block title %}Importar · {{ blog.title }}{% endblock %}
+{% block main %}
+<h1>{{ blog.title }}</h1>
+<nav class="subnav">
+  <a href="/b/{{ blog.name }}">Entradas</a>
+  <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
+  <a href="/b/{{ blog.name }}/estadisticas">Estadísticas</a>
+  <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
+  <a class="activo" href="/b/{{ blog.name }}/importar">Importar</a>
+  {% if role == "owner" %}
+  <a href="/b/{{ blog.name }}/comentarios">Comentarios</a>
+  <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
+  {% if blog.design == "mt" %}<a href="/b/{{ blog.name }}/plantillas">Plantillas</a>{% endif %}
+  <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
+  {% endif %}
+</nav>
+<h2>Traer tus publicaciones de otros sitios</h2>
+<p class="ayuda">En todos el paso es el mismo: subes el archivo que te da ese sitio, eliges qué publicaciones quieres y se crean como borradores o publicadas, con su fecha original. Importar dos veces lo mismo no repite nada.</p>
+<div class="importadores">
+  <section class="carta">
+    <h3>Facebook</h3>
+    <p class="ayuda">Tus publicaciones, con sus fotos, vídeos y enlaces. No se importan comentarios ni «me gusta» de otras personas.</p>
+    {% set red = "facebook" %}{% include "importar_ayuda.html" %}
+    <a class="boton" href="/b/{{ blog.name }}/importar/facebook">Importar de Facebook</a>
+  </section>
+  <section class="carta">
+    <h3>Twitter / X</h3>
+    <p class="ayuda">Tus tuits con sus fotos y vídeos; los hilos se juntan en una sola entrada. Los retuits y las respuestas a otras personas salen sin marcar.</p>
+    {% set red = "twitter" %}{% include "importar_ayuda.html" %}
+    <a class="boton" href="/b/{{ blog.name }}/importar/twitter">Importar de X</a>
+  </section>
+  <section class="carta">
+    <h3>WordPress</h3>
+    <p class="ayuda">Entradas con su dirección, categorías, etiquetas, imágenes y comentarios aprobados (sin emails ni IPs).</p>
+    {% set red = "wordpress" %}{% include "importar_ayuda.html" %}
+    <a class="boton" href="/b/{{ blog.name }}/importar/wordpress">Importar de WordPress</a>
+  </section>
+  <section class="carta">
+    <h3>Movable Type (zonalibre antiguo)</h3>
+    {% if de_mt %}
+    <p class="ayuda">Este blog ya viene del zonalibre antiguo: sus {{ de_mt }} entradas están importadas, con sus direcciones de siempre.</p>
+    {% else %}
+    <p class="ayuda">Los blogs del zonalibre antiguo ya están importados. Si tenías uno y no lo ves en «Mis blogs», entra con el email de entonces o pide una contraseña nueva.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

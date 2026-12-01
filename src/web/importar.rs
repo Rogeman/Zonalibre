@@ -1,11 +1,12 @@
-//! Importar publicaciones de Facebook a un blog: subir el zip (o sus partes) → vista previa con
-//! casillas → importar las elegidas, como borradores o publicadas. El trabajo va en segundo plano
-//! y la página enseña cómo va. Lectura del zip y paso a HTML: src/import_fb.rs.
+//! Sección «Importar» del panel de cada blog: el mismo flujo para Facebook, Twitter/X y WordPress.
+//! Subir el zip (o sus partes, o el .xml de WordPress) → vista previa con casillas → importar las
+//! elegidas como borradores, publicadas o (WordPress) como estaban. El trabajo va en segundo plano
+//! y la página enseña cómo va. Cada red es solo un lector: src/importar/.
 
 use super::panel::{access, base, CsrfOnly};
 use super::{check_csrf, page, AppError, AppState, Auth};
 use crate::db::Blog;
-use crate::import_fb::{self, MedioGuardado, Publicacion, Tipo};
+use crate::importar::{self as imp, wordpress, MedioGuardado, Publicacion, Red, Tipo};
 use crate::{generator, media, render};
 use axum::extract::{Multipart, Path, State};
 use axum::http::HeaderMap;
@@ -26,9 +27,15 @@ pub const MAX_PARTE: u64 = 4 * 1024 * 1024 * 1024;
 /// Entre todas las partes
 const MAX_LOTE: u64 = 12 * 1024 * 1024 * 1024;
 const MAX_PARTES: usize = 10;
+/// Imágenes de fuera (WordPress) que se bajan por entrada
+const MAX_DESCARGAS_POR_ENTRADA: usize = 60;
 
 fn bad(m: impl Into<String>) -> AppError {
     AppError::BadRequest(m.into())
+}
+
+fn red_de(id: &str) -> Result<Red, AppError> {
+    Red::de(id).ok_or(AppError::NotFound)
 }
 
 /// Cómo va una importación (en memoria: si el servidor se reinicia, se vuelve a lanzar y las ya
@@ -42,14 +49,19 @@ struct Progreso {
     repetidas: usize,
     medios: usize,
     medios_fallidos: usize,
-    publicar: bool,
+    comentarios: usize,
+    publicar: String,
     error: Option<String>,
+    /// imágenes de fuera que no se pudieron bajar (se quedan con su dirección de antes)
+    avisos: Vec<String>,
+    /// dirección antigua -> nueva (WordPress)
+    mudanzas: Vec<(String, String)>,
 }
 
 static TRABAJOS: LazyLock<Mutex<HashMap<String, Progreso>>> = LazyLock::new(Default::default);
 
-fn clave_trabajo(blog: &Blog, uid: i64) -> String {
-    format!("{}-{uid}", blog.id)
+fn clave_trabajo(blog: &Blog, uid: i64, red: Red) -> String {
+    format!("{}-{uid}-{}", blog.id, red.id())
 }
 
 fn progreso(k: &str) -> Option<Progreso> {
@@ -62,12 +74,12 @@ fn actualizar(k: &str, f: impl FnOnce(&mut Progreso)) {
     }
 }
 
-/// Carpeta con los zips subidos por este usuario a este blog
-fn carpeta(st: &AppState, blog: &Blog, uid: i64) -> PathBuf {
-    st.cfg.data_dir.join("importaciones").join(clave_trabajo(blog, uid))
+/// Carpeta con lo subido por este usuario a este blog desde esta red
+fn carpeta(st: &AppState, blog: &Blog, uid: i64, red: Red) -> PathBuf {
+    st.cfg.data_dir.join("importaciones").join(clave_trabajo(blog, uid, red))
 }
 
-/// Las partes subidas, en orden (parte-1.zip, parte-2.zip…)
+/// Las partes subidas, en orden (parte-1.zip, parte-2.xml…)
 fn partes(dir: &std::path::Path) -> Vec<PathBuf> {
     let mut v: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
@@ -75,12 +87,17 @@ fn partes(dir: &std::path::Path) -> Vec<PathBuf> {
         .flatten()
         .filter_map(|e| {
             let n = e.file_name().to_string_lossy().to_string();
-            let num = n.strip_prefix("parte-")?.strip_suffix(".zip")?.parse().ok()?;
+            let resto = n.strip_prefix("parte-")?;
+            let num = resto.strip_suffix(".zip").or_else(|| resto.strip_suffix(".xml"))?.parse().ok()?;
             Some((num, e.path()))
         })
         .collect();
     v.sort();
     v.into_iter().map(|x| x.1).collect()
+}
+
+fn numero(p: &std::path::Path) -> u32 {
+    p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix("parte-")).and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
 fn tamano(ps: &[PathBuf]) -> u64 {
@@ -99,6 +116,14 @@ fn limpiar_abandonadas(st: &AppState) {
     }
 }
 
+/// GET /b/{blog}/importar: las opciones
+pub async fn inicio(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>) -> R {
+    let (blog, role) = access(&st, &s, &name).await?;
+    // blogs que vinieron del zonalibre antiguo (Movable Type): ya están importados
+    let de_mt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM posts WHERE blog_id = ? AND legacy_mt_id IS NOT NULL").bind(blog.id).fetch_one(&st.db).await?;
+    page("importar_inicio.html", context! { blog => Serde(&blog), role => role, de_mt => de_mt, ..base(&st, &s).await? })
+}
+
 #[derive(Serialize)]
 struct Fila {
     clave: String,
@@ -109,41 +134,36 @@ struct Fila {
     videos: usize,
     faltan: usize,
     enlaces: usize,
+    comentarios: usize,
+    categorias: String,
+    borrador: bool,
     descartar: Option<&'static str>,
     ya: bool,
 }
 
-/// GET /b/{blog}/importar
-pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>) -> R {
+/// GET /b/{blog}/importar/{red}
+pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Path((name, red)): Path<(String, String)>) -> R {
+    let red = red_de(&red)?;
     let (blog, role) = access(&st, &s, &name).await?;
-    let k = clave_trabajo(&blog, s.user.id);
-    let dir = carpeta(&st, &blog, s.user.id);
+    let k = clave_trabajo(&blog, s.user.id, red);
+    let dir = carpeta(&st, &blog, s.user.id, red);
     let ps = partes(&dir);
     let prog = progreso(&k);
     let mut filas = Vec::new();
-    let mut aviso: Option<&str> = None;
+    let mut avisos: Vec<String> = Vec::new();
     if !ps.is_empty() && !prog.as_ref().is_some_and(|p| p.activo) {
         let ps2 = ps.clone();
-        let leido = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-            let mut zips = import_fb::abrir(&ps2)?;
-            Ok(import_fb::leer(&mut zips)?.0)
-        })
-        .await?;
+        let leido = tokio::task::spawn_blocking(move || -> anyhow::Result<_> { red.leer(&mut imp::abrir(&ps2)?) }).await?;
         match leido {
             Err(e) => {
-                tracing::warn!("importar de Facebook ({name}): {e:#}");
-                aviso = Some("No se puede leer el zip. ¿Está completo? Bórralo y vuelve a subirlo.");
-            }
-            Ok(exp) if exp.publicaciones.is_empty() => {
-                aviso = Some(if exp.es_html {
-                    "Este zip está en formato HTML. Pide otra vez la descarga a Facebook eligiendo el formato JSON."
-                } else {
-                    "No encuentro publicaciones en este zip. ¿Elegiste «Publicaciones» al pedir la descarga? Si Facebook la partió en varios zips, sube también los demás."
-                });
+                tracing::warn!("importar de {} ({name}): {e:#}", red.nombre());
+                avisos.push("No se puede leer lo que has subido. ¿Está completo? Bórralo y vuelve a subirlo.".into());
             }
             Ok(exp) => {
-                let ya: HashSet<String> = sqlx::query_scalar("SELECT import_key FROM posts WHERE blog_id = ? AND import_key LIKE 'fb-%'")
+                avisos = exp.avisos;
+                let ya: HashSet<String> = sqlx::query_scalar("SELECT import_key FROM posts WHERE blog_id = ? AND import_key LIKE ?")
                     .bind(blog.id)
+                    .bind(format!("{}%", red.prefijo()))
                     .fetch_all(&st.db)
                     .await?
                     .into_iter()
@@ -153,12 +173,15 @@ pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
                     filas.push(Fila {
                         clave: p.clave.clone(),
                         fecha: generator::fecha_larga(&p.fecha),
-                        titulo: import_fb::titulo(p),
-                        extracto: import_fb::extracto(p),
+                        titulo: imp::titulo(p),
+                        extracto: imp::extracto(p),
                         fotos,
                         videos: p.medios.len() - fotos,
                         faltan: p.medios.iter().filter(|m| m.ubicacion.is_none()).count(),
                         enlaces: p.enlaces.len(),
+                        comentarios: p.comentarios.len(),
+                        categorias: p.categorias.join(", "),
+                        borrador: p.borrador,
                         descartar: p.descartar,
                         ya: ya.contains(&p.clave),
                     });
@@ -169,20 +192,22 @@ pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
     let propuestas = filas.iter().filter(|f| f.descartar.is_none() && !f.ya).count();
     let faltan = filas.iter().map(|f| f.faltan).sum::<usize>();
     page("importar.html", context! {
-        blog => Serde(&blog), role => role, filas => Serde(&filas), propuestas => propuestas, faltan => faltan,
-        partes => ps.len(), mb => tamano(&ps) / (1024 * 1024), aviso => aviso, progreso => Serde(&prog),
+        blog => Serde(&blog), role => role, red => red.id(), red_nombre => red.nombre(), admite_xml => red.admite_xml(),
+        filas => Serde(&filas), propuestas => propuestas, faltan => faltan,
+        partes => ps.len(), mb => tamano(&ps) / (1024 * 1024), avisos => avisos, progreso => Serde(&prog),
         max_gb => MAX_PARTE / (1024 * 1024 * 1024), puede_mas => ps.len() < MAX_PARTES,
         ..base(&st, &s).await?
     })
 }
 
-/// POST /b/{blog}/importar/subir (multipart: csrf, archivo). El zip se escribe en disco a trozos.
-pub async fn subir(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, mut mp: Multipart) -> R {
+/// POST /b/{blog}/importar/{red}/subir (multipart: csrf, archivo). Se escribe en disco a trozos.
+pub async fn subir(State(st): State<AppState>, Auth(s): Auth, Path((name, red)): Path<(String, String)>, headers: HeaderMap, mut mp: Multipart) -> R {
+    let red = red_de(&red)?;
     let (blog, _role) = access(&st, &s, &name).await?;
-    if progreso(&clave_trabajo(&blog, s.user.id)).is_some_and(|p| p.activo) {
+    if progreso(&clave_trabajo(&blog, s.user.id, red)).is_some_and(|p| p.activo) {
         return Err(bad("Hay una importación en marcha. Espera a que termine."));
     }
-    let dir = carpeta(&st, &blog, s.user.id);
+    let dir = carpeta(&st, &blog, s.user.id, red);
     let mut csrf: Option<String> = None;
     let mut subido = false;
     while let Some(mut field) = mp.next_field().await.map_err(|_| bad("La subida se ha cortado. Vuelve a intentarlo."))? {
@@ -207,7 +232,7 @@ pub async fn subir(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
                     while let Some(trozo) = field.chunk().await.map_err(|_| bad("La subida se ha cortado. Vuelve a intentarlo."))? {
                         total += trozo.len() as u64;
                         if total > MAX_PARTE || ocupado + total > MAX_LOTE {
-                            return Err(bad(format!("El zip es demasiado grande (máximo {} GB por parte). Pide la descarga a Facebook en partes más pequeñas.", MAX_PARTE >> 30)));
+                            return Err(bad(format!("Es demasiado grande (máximo {} GB por zip). Pide la descarga en partes más pequeñas.", MAX_PARTE >> 30)));
                         }
                         f.write_all(&trozo).await?;
                     }
@@ -221,38 +246,49 @@ pub async fn subir(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
                     return Err(e);
                 }
                 let t2 = tmp.clone();
-                if !tokio::task::spawn_blocking(move || import_fb::es_zip(&t2)).await? {
+                let ext = tokio::task::spawn_blocking(move || {
+                    if imp::es_zip(&t2) {
+                        Some("zip")
+                    } else if red.admite_xml() && imp::es_wxr(&t2) {
+                        Some("xml")
+                    } else {
+                        None
+                    }
+                })
+                .await?;
+                let Some(ext) = ext else {
                     let _ = std::fs::remove_file(&tmp);
-                    return Err(bad("Eso no es un fichero zip (o llegó incompleto)."));
-                }
-                let n = ps.iter().filter_map(|p| p.file_name()?.to_str()?.strip_prefix("parte-")?.strip_suffix(".zip")?.parse::<u32>().ok()).max().unwrap_or(0) + 1;
-                std::fs::rename(&tmp, dir.join(format!("parte-{n}.zip")))?;
+                    return Err(bad(if red.admite_xml() { "Eso no es un fichero .xml de WordPress ni un zip (o llegó incompleto)." } else { "Eso no es un fichero zip (o llegó incompleto)." }));
+                };
+                let n = ps.iter().map(|p| numero(p)).max().unwrap_or(0) + 1;
+                std::fs::rename(&tmp, dir.join(format!("parte-{n}.{ext}")))?;
                 subido = true;
-                crate::actividad::registrar(&st.db, "importacion_subida", Some(s.user.id), Some(blog.id), &format!("facebook: {} MB", total >> 20)).await;
+                crate::actividad::registrar(&st.db, "importacion_subida", Some(s.user.id), Some(blog.id), &format!("{}: {} MB", red.id(), total >> 20)).await;
             }
             _ => {}
         }
     }
     if !subido {
         check_csrf(&st, &s, &headers, csrf.as_deref().unwrap_or(""))?;
-        return Err(bad("No has elegido ningún zip."));
+        return Err(bad("No has elegido ningún fichero."));
     }
     // si quedó un resultado de una importación anterior, ya no vale
-    TRABAJOS.lock().unwrap().remove(&clave_trabajo(&blog, s.user.id));
-    Ok(Redirect::to(&format!("/b/{}/importar", blog.name)).into_response())
+    TRABAJOS.lock().unwrap().remove(&clave_trabajo(&blog, s.user.id, red));
+    Ok(Redirect::to(&format!("/b/{}/importar/{}", blog.name, red.id())).into_response())
 }
 
-/// POST /b/{blog}/importar/cancelar: borra los zips subidos
-pub async fn cancelar(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {
+/// POST /b/{blog}/importar/{red}/cancelar: borra lo subido
+pub async fn cancelar(State(st): State<AppState>, Auth(s): Auth, Path((name, red)): Path<(String, String)>, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {
     check_csrf(&st, &s, &headers, &f.csrf)?;
+    let red = red_de(&red)?;
     let (blog, _role) = access(&st, &s, &name).await?;
-    let k = clave_trabajo(&blog, s.user.id);
+    let k = clave_trabajo(&blog, s.user.id, red);
     if progreso(&k).is_some_and(|p| p.activo) {
         return Err(bad("Hay una importación en marcha. Espera a que termine."));
     }
     TRABAJOS.lock().unwrap().remove(&k);
-    let _ = std::fs::remove_dir_all(carpeta(&st, &blog, s.user.id));
-    Ok(Redirect::to(&format!("/b/{}/importar", blog.name)).into_response())
+    let _ = std::fs::remove_dir_all(carpeta(&st, &blog, s.user.id, red));
+    Ok(Redirect::to(&format!("/b/{}/importar/{}", blog.name, red.id())).into_response())
 }
 
 #[derive(Deserialize)]
@@ -264,58 +300,70 @@ pub struct ImportarForm {
     p: Vec<String>,
 }
 
-/// POST /b/{blog}/importar/facebook (csrf, estado=borrador|publicar, p=clave…)
-pub async fn importar(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, axum_extra::extract::Form(f): axum_extra::extract::Form<ImportarForm>) -> R {
+/// POST /b/{blog}/importar/{red}/importar (csrf, estado=borrador|publicar|original, p=clave…)
+pub async fn importar(
+    State(st): State<AppState>,
+    Auth(s): Auth,
+    Path((name, red)): Path<(String, String)>,
+    headers: HeaderMap,
+    axum_extra::extract::Form(f): axum_extra::extract::Form<ImportarForm>,
+) -> R {
     check_csrf(&st, &s, &headers, &f.csrf)?;
+    let red = red_de(&red)?;
     let (blog, _role) = access(&st, &s, &name).await?;
-    let dir = carpeta(&st, &blog, s.user.id);
+    let dir = carpeta(&st, &blog, s.user.id, red);
     if partes(&dir).is_empty() {
-        return Err(bad("Primero sube el zip de Facebook."));
+        return Err(bad("Primero sube el fichero."));
     }
-    let claves: HashSet<String> = f.p.into_iter().filter(|c| c.starts_with("fb-") && c.len() <= 64).collect();
+    let claves: HashSet<String> = f.p.into_iter().filter(|c| c.starts_with(red.prefijo()) && c.len() <= 64).collect();
     if claves.is_empty() {
         return Err(bad("No has marcado ninguna publicación."));
     }
-    let k = clave_trabajo(&blog, s.user.id);
-    let publicar = f.estado == "publicar";
+    let estado = match f.estado.as_str() {
+        "publicar" => "publicar",
+        "original" if red == Red::WordPress => "original",
+        _ => "borrador",
+    };
+    let k = clave_trabajo(&blog, s.user.id, red);
     {
         let mut t = TRABAJOS.lock().unwrap();
         if t.get(&k).is_some_and(|p| p.activo) {
             return Err(bad("Hay una importación en marcha. Espera a que termine."));
         }
-        t.insert(k.clone(), Progreso { activo: true, total: claves.len(), publicar, ..Default::default() });
+        t.insert(k.clone(), Progreso { activo: true, total: claves.len(), publicar: estado.into(), ..Default::default() });
     }
     let st2 = st.clone();
     let uid = s.user.id;
     tokio::spawn(async move {
-        let r = trabajo(&st2, &blog, uid, &dir, claves, publicar, &k).await;
+        let r = trabajo(&st2, &blog, uid, red, &dir, claves, estado, &k).await;
         match &r {
             Ok(()) => {
-                let _ = std::fs::remove_dir_all(&dir); // los zips ya no hacen falta
+                let _ = std::fs::remove_dir_all(&dir); // lo subido ya no hace falta
             }
-            Err(e) => tracing::warn!("importar de Facebook ({}): {e:#}", blog.name),
+            Err(e) => tracing::warn!("importar de {} ({}): {e:#}", red.nombre(), blog.name),
         }
         actualizar(&k, |p| {
             p.activo = false;
             p.error = r.err().map(|_| "La importación se ha detenido por un error. Puedes volver a lanzarla: las ya importadas no se repiten.".to_string());
         });
     });
-    Ok(Redirect::to(&format!("/b/{name}/importar")).into_response())
+    Ok(Redirect::to(&format!("/b/{name}/importar/{}", red.id())).into_response())
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn trabajo(st: &AppState, blog: &Blog, uid: i64, dir: &std::path::Path, claves: HashSet<String>, publicar: bool, k: &str) -> anyhow::Result<()> {
+async fn trabajo(st: &AppState, blog: &Blog, uid: i64, red: Red, dir: &std::path::Path, claves: HashSet<String>, estado: &str, k: &str) -> anyhow::Result<()> {
     let ps = partes(dir);
     let (zips, exp) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let mut zips = import_fb::abrir(&ps)?;
-        let (exp, _) = import_fb::leer(&mut zips)?;
-        Ok((zips, exp))
+        let mut f = imp::abrir(&ps)?;
+        let exp = red.leer(&mut f)?;
+        Ok((f.zips, exp))
     })
     .await??;
     let zips = Arc::new(Mutex::new(zips));
     let mut elegidas: Vec<Publicacion> = exp.publicaciones.into_iter().filter(|p| claves.contains(&p.clave)).collect();
     elegidas.sort_by(|a, b| a.fecha.cmp(&b.fecha));
     actualizar(k, |p| p.total = elegidas.len());
+    let mut publicadas = 0;
     let mut importadas = 0;
     for p in &elegidas {
         let ya: Option<i64> = sqlx::query_scalar("SELECT id FROM posts WHERE blog_id = ? AND import_key = ?").bind(blog.id).bind(&p.clave).fetch_optional(&st.db).await?;
@@ -326,18 +374,19 @@ async fn trabajo(st: &AppState, blog: &Blog, uid: i64, dir: &std::path::Path, cl
             });
             continue;
         }
-        let titulo = import_fb::titulo(p);
-        let slug = slug_libre(st, blog.id, &titulo).await?;
+        let titulo = imp::titulo(p);
+        let slug = slug_libre(st, blog.id, p.slug.as_deref().unwrap_or(&titulo)).await?;
         let sitio = format!("imagenes/{}/{slug}", p.fecha.format("%Y/%m"));
         let mut guardados = Vec::new();
         let mut ids = Vec::new();
+        // fotos y vídeos del zip
         for m in &p.medios {
             let g = match m.ubicacion {
                 None => None,
                 Some(loc) => match guardar_medio(st, blog, uid, &zips, m.tipo, &m.uri, loc, &sitio, dir).await {
                     Ok(g) => g,
                     Err(e) => {
-                        tracing::warn!("importar de Facebook ({}): {}: {e:#}", blog.name, m.uri);
+                        tracing::warn!("importar de {} ({}): {}: {e:#}", red.nombre(), blog.name, m.uri);
                         None
                     }
                 },
@@ -354,8 +403,42 @@ async fn trabajo(st: &AppState, blog: &Blog, uid: i64, dir: &std::path::Path, cl
                 }
             }
         }
-        let fuente = import_fb::cuerpo_html(p, &guardados);
+        let mut fuente = imp::cuerpo_html(p, &guardados);
+        // fotos de fuera (WordPress): se bajan y se cambian sus direcciones; si no se puede, se queda la de antes
+        if p.html.is_some() {
+            let mut urls = wordpress::imagenes(&fuente);
+            for a in &p.adjuntos {
+                if !urls.contains(a) {
+                    urls.push(a.clone());
+                }
+            }
+            let mut nuevas = HashMap::new();
+            for u in urls.into_iter().take(MAX_DESCARGAS_POR_ENTRADA) {
+                match bajar_imagen(st, blog, uid, &u, &sitio).await {
+                    Ok((id, nueva)) => {
+                        ids.push(id);
+                        nuevas.insert(u, nueva);
+                        actualizar(k, |x| x.medios += 1);
+                    }
+                    Err(e) => {
+                        tracing::info!("importar de WordPress ({}): {u}: {e:#}", blog.name);
+                        actualizar(k, |x| {
+                            x.medios_fallidos += 1;
+                            if x.avisos.len() < 50 {
+                                x.avisos.push(format!("{u} ({e})"));
+                            }
+                        });
+                    }
+                }
+            }
+            fuente = wordpress::reescribir(&fuente, &nuevas);
+        }
         let (html, mas) = render::post_html_partido("html", &fuente);
+        let publicar = match estado {
+            "publicar" => true,
+            "original" => !p.borrador,
+            _ => false,
+        };
         let insertado = sqlx::query_scalar::<_, i64>(
             "INSERT INTO posts (blog_id, author_id, title, slug, format, body_source, body_html, body_more_html, status, comments_enabled, published_at, import_key)
              VALUES (?, ?, ?, ?, 'html', ?, ?, ?, ?, ?, ?, ?) RETURNING id",
@@ -369,35 +452,64 @@ async fn trabajo(st: &AppState, blog: &Blog, uid: i64, dir: &std::path::Path, cl
         .bind(&p.clave)
         .fetch_one(&st.db)
         .await;
-        match insertado {
-            Ok(id) => {
-                for m in ids {
-                    sqlx::query("UPDATE media SET post_id = ? WHERE id = ? AND blog_id = ?").bind(id).bind(m).bind(blog.id).execute(&st.db).await?;
-                }
-                importadas += 1;
+        let id = match insertado {
+            Ok(id) => id,
+            // otra importación la metió a la vez (clave repetida)
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
                 actualizar(k, |x| {
-                    x.importadas += 1;
+                    x.repetidas += 1;
                     x.hechas += 1;
                 });
+                continue;
             }
-            // otra importación la metió a la vez (clave repetida)
-            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => actualizar(k, |x| {
-                x.repetidas += 1;
-                x.hechas += 1;
-            }),
             Err(e) => return Err(e.into()),
+        };
+        for m in ids {
+            sqlx::query("UPDATE media SET post_id = ? WHERE id = ? AND blog_id = ?").bind(id).bind(m).bind(blog.id).execute(&st.db).await?;
         }
+        if !p.categorias.is_empty() {
+            crate::categorias::asignar(&st.db, blog.id, id, &crate::categorias::separar(&p.categorias.join(","))).await?;
+        }
+        // comentarios aprobados: nombre, web y texto (nunca email ni IP)
+        for c in &p.comentarios {
+            sqlx::query("INSERT INTO comments (post_id, author_name, author_url, body, status, created_at) VALUES (?, ?, ?, ?, 'approved', ?)")
+                .bind(id)
+                .bind(&c.autor)
+                .bind(&c.url)
+                .bind(c.texto.chars().take(20_000).collect::<String>())
+                .bind(c.fecha)
+                .execute(&st.db)
+                .await?;
+        }
+        if let (Some(vieja), Some(post)) = (&p.url_antigua, crate::db::post_by_id(&st.db, id).await?) {
+            let nueva = format!("{}{}", st.cfg.blog_url(&blog.name), generator::post_path(&post));
+            actualizar(k, |x| {
+                if x.mudanzas.len() < 5000 {
+                    x.mudanzas.push((vieja.clone(), nueva));
+                }
+            });
+        }
+        importadas += 1;
+        if publicar {
+            publicadas += 1;
+        }
+        let nc = p.comentarios.len();
+        actualizar(k, |x| {
+            x.importadas += 1;
+            x.hechas += 1;
+            x.comentarios += nc;
+        });
     }
-    if publicar && importadas > 0 {
+    if publicadas > 0 {
         generator::build_blog(&st.cfg, &st.db, blog.id).await?;
     }
-    crate::actividad::registrar(&st.db, "importacion_facebook", Some(uid), Some(blog.id), &format!("{importadas} entradas{}", if publicar { " publicadas" } else { " en borrador" })).await;
+    crate::actividad::registrar(&st.db, &format!("importacion_{}", red.id()), Some(uid), Some(blog.id), &format!("{importadas} entradas ({publicadas} publicadas)")).await;
     Ok(())
 }
 
-/// Slug libre en el blog a partir del título
-async fn slug_libre(st: &AppState, blog_id: i64, titulo: &str) -> anyhow::Result<String> {
-    let mut base: String = render::slugify(titulo).chars().take(80).collect();
+/// Slug libre en el blog
+async fn slug_libre(st: &AppState, blog_id: i64, base: &str) -> anyhow::Result<String> {
+    let mut base: String = render::slugify(base).chars().take(80).collect();
     base = base.trim_end_matches('-').to_string();
     if base.is_empty() || base == "post" {
         base = "entrada".into();
@@ -413,24 +525,36 @@ async fn slug_libre(st: &AppState, blog_id: i64, titulo: &str) -> anyhow::Result
     Ok(slug)
 }
 
+/// Baja una imagen de fuera y la guarda en el blog: (id en media, URL nueva)
+async fn bajar_imagen(st: &AppState, blog: &Blog, uid: i64, url: &str, sitio: &str) -> anyhow::Result<(i64, String)> {
+    let u = url.to_string();
+    // en desarrollo se deja bajar de 127.0.0.1 (para las pruebas); en producción, nunca
+    let local = st.cfg.dev;
+    let datos = tokio::task::spawn_blocking(move || imp::descargas::bajar(&u, imp::MAX_IMAGEN, local)).await??;
+    match super::images::guardar_en(st, blog, uid, datos, Some(&wordpress::nombre_de_url(url)), sitio).await? {
+        Ok(g) => Ok((g.id, g.url)),
+        Err(e) => anyhow::bail!("{e}"),
+    }
+}
+
 /// Guarda una foto o un vídeo del zip en el blog. None: no vale (formato, tamaño…).
 #[allow(clippy::too_many_arguments)]
 async fn guardar_medio(
     st: &AppState,
     blog: &Blog,
     uid: i64,
-    zips: &Arc<Mutex<import_fb::Zips>>,
+    zips: &Arc<Mutex<imp::Zips>>,
     tipo: Tipo,
     uri: &str,
     loc: (usize, usize),
     sitio: &str,
     dir: &std::path::Path,
 ) -> anyhow::Result<Option<(i64, MedioGuardado)>> {
-    let nombre = uri.rsplit('/').next().unwrap_or(uri).to_string();
+    let nombre = imp::base(uri).to_string();
     let z = zips.clone();
     match tipo {
         Tipo::Foto => {
-            let data = tokio::task::spawn_blocking(move || import_fb::leer_foto(&mut z.lock().unwrap(), loc)).await??;
+            let data = tokio::task::spawn_blocking(move || imp::leer_foto(&mut z.lock().unwrap(), loc)).await??;
             Ok(match super::images::guardar_en(st, blog, uid, data, Some(&nombre), sitio).await? {
                 Ok(g) => Some((g.id, MedioGuardado { url: g.url, ancho: g.ancho, alto: g.alto })),
                 Err(_) => None,
@@ -441,7 +565,7 @@ async fn guardar_medio(
             getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("{e}"))?;
             let tmp = dir.join(format!("video-{}.tmp", hex::encode(b)));
             let t2 = tmp.clone();
-            let (bytes, ext) = match tokio::task::spawn_blocking(move || import_fb::copiar_video(&mut z.lock().unwrap(), loc, &t2)).await? {
+            let (bytes, ext) = match tokio::task::spawn_blocking(move || imp::copiar_video(&mut z.lock().unwrap(), loc, &t2)).await? {
                 Ok(x) => x,
                 Err(e) => {
                     let _ = std::fs::remove_file(&tmp);

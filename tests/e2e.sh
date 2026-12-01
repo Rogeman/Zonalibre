@@ -457,25 +457,26 @@ with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("../../zl-zip-slip.txt", "fuera")
 EOF
 T=$(csrf $J1)
-ok "enlace a importar de Facebook en el panel del blog" 'curl -s $R -b $J1 $P/b/prueba | grep -q "/b/prueba/importar"'
-ok "página de importar con las instrucciones y el JS aparte" 'i=$(curl -s $R -b $J1 $P/b/prueba/importar); echo "$i" | grep -q "Descargar tu información" && echo "$i" | grep -q "/static/importar.js" && ! echo "$i" | grep -q " on[a-z]*=\"" && ! echo "$i" | grep -q "<script>"'
+ok "sección Importar en el panel del blog, con Facebook, X y WordPress" 'curl -s $R -b $J1 $P/b/prueba | grep -q "/b/prueba/importar\"" && i=$(curl -s $R -b $J1 $P/b/prueba/importar); echo "$i" | grep -q "/b/prueba/importar/facebook" && echo "$i" | grep -q "/b/prueba/importar/twitter" && echo "$i" | grep -q "/b/prueba/importar/wordpress" && echo "$i" | grep -q "Descargar un archivo de tus datos" && echo "$i" | grep -q "Herramientas → Exportar"'
+ok "red desconocida -> 404" '[ "$(code -b $J1 $P/b/prueba/importar/myspace)" = 404 ]'
+ok "página de importar con las instrucciones y el JS aparte" 'i=$(curl -s $R -b $J1 $P/b/prueba/importar/facebook); echo "$i" | grep -q "Descargar tu información" && echo "$i" | grep -q "/static/importar.js" && ! echo "$i" | grep -q " on[a-z]*=\"" && ! echo "$i" | grep -q "<script>"'
 ok "importar.js se sirve" '[ "$(code $P/static/importar.js)" = 200 ]'
-ok "subir sin CSRF -> 400" '[ "$(code -b $J1 -F csrf=malo -F archivo=@$S/fb.zip $P/b/prueba/importar/subir)" = 400 ]'
-ok "subir sin sesión no entra" 'curl -s $R -o /dev/null -w "%{http_code} %{redirect_url}" -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/subir | grep -q "^40[13]\|/entrar"'
+ok "subir sin CSRF -> 400" '[ "$(code -b $J1 -F csrf=malo -F archivo=@$S/fb.zip $P/b/prueba/importar/facebook/subir)" = 400 ]'
+ok "subir sin sesión no entra" 'curl -s $R -o /dev/null -w "%{http_code} %{redirect_url}" -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/facebook/subir | grep -q "^40[13]\|/entrar"'
 echo "esto no es un zip" > $S/falso.zip
-ok "lo que no es un zip se rechaza" 'curl -s $R -b $J1 -F csrf=$T -F archivo=@$S/falso.zip $P/b/prueba/importar/subir | grep -q "no es un fichero zip"'
-ok "subir el zip" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/subir)" = 303 ]'
-V=$(curl -s $R -b $J1 $P/b/prueba/importar)
+ok "lo que no es un zip se rechaza" 'curl -s $R -b $J1 -F csrf=$T -F archivo=@$S/falso.zip $P/b/prueba/importar/facebook/subir | grep -q "no es un fichero zip"'
+ok "subir el zip" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/facebook/subir)" = 303 ]'
+V=$(curl -s $R -b $J1 $P/b/prueba/importar/facebook)
 ok "vista previa con las tildes bien" 'echo "$V" | grep -q "Día de playa en Llanes con Amiga Falsa" && ! echo "$V" | grep -q "Ã"'
 ok "vista previa: foto de perfil y «está con» sin marcar" 'echo "$V" | grep -q "sin marcar: cambio de foto del perfil" && echo "$V" | grep -q "sin marcar: solo dice con quién estabas"'
 ok "vista previa: 4 marcadas de 6" '[ "$(echo "$V" | grep -c "name=\"p\" value=\"fb-")" = 6 ] && [ "$(echo "$V" | grep -o "value=\"fb-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | wc -l | tr -d " ")" = 4 ]'
 ok "no lee comentarios ni publicaciones de otras personas" '! echo "$V" | grep -q "COMENTARIO-AJENO\|PUBLICACION-AJENA"'
 FBK=$(echo "$V" | grep -o "value=\"fb-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
-ok "importar sin CSRF -> 400" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/facebook -d csrf=malo -d estado=publicar $FBK)" = 400 ]'
-ok "importar las marcadas, publicadas" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/facebook -d csrf=$T -d estado=publicar $FBK)" = 303 ]'
-fbfin(){ for i in $(seq 1 40); do curl -s $R -b $J1 $P/b/prueba/importar | grep -q "Importación terminada" && return 0; sleep 0.5; done; return 1; }
+ok "importar sin CSRF -> 400" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/facebook/importar -d csrf=malo -d estado=publicar $FBK)" = 400 ]'
+ok "importar las marcadas, publicadas" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/facebook/importar -d csrf=$T -d estado=publicar $FBK)" = 303 ]'
+fbfin(){ for i in $(seq 1 40); do curl -s $R -b $J1 $P/b/prueba/importar/facebook | grep -q "Importación terminada" && return 0; sleep 0.5; done; return 1; }
 ok "la importación termina" 'fbfin'
-ok "4 entradas importadas, 2 medios" 'v=$(curl -s $R -b $J1 $P/b/prueba/importar); echo "$v" | grep -q "4 entradas nuevas publicadas" && echo "$v" | grep -q "Fotos y vídeos: 2"'
+ok "4 entradas importadas, 2 medios" 'v=$(curl -s $R -b $J1 $P/b/prueba/importar/facebook); echo "$v" | grep -q "4 entradas nuevas publicadas" && echo "$v" | grep -q "Fotos y vídeos: 2"'
 FP=$(curl -s $R http://prueba.localhost:8080/2015/05/dia-de-playa-en-llanes-con-amiga-falsa.html)
 ok "entrada con su fecha original y su texto" 'echo "$FP" | grep -q "7 de mayo de 2015" && echo "$FP" | grep -q "Día de playa en Llanes con Amiga Falsa" && echo "$FP" | grep -q "¡Qué agua!"'
 ok "la mención queda como texto, sin enlace a Facebook" '! echo "$FP" | grep -q "facebook.com\|@\[" && echo "$FP" | grep -q "con Amiga Falsa"'
@@ -490,11 +491,168 @@ ok "sin <script> en lo importado" 'f=$(find data/sites/prueba/2015/05 -name "*te
 ok "sin datos de terceros ni zip-slip" '! grep -rq "COMENTARIO-AJENO\|PUBLICACION-AJENA" data/sites/prueba && [ ! -e ../zl-zip-slip.txt ] && [ ! -e zl-zip-slip.txt ] && [ -z "$(find data -name "zl-zip-slip*")" ]'
 ok "los zips se borran al terminar" '[ -z "$(find data/importaciones -name "*.zip" 2>/dev/null)" ]'
 n_antes=$(find data/sites/prueba/2015 -name "*.html" | wc -l)
-code -b $J1 -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/subir >/dev/null
-V2=$(curl -s $R -b $J1 $P/b/prueba/importar)
+code -b $J1 -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/facebook/subir >/dev/null
+V2=$(curl -s $R -b $J1 $P/b/prueba/importar/facebook)
 ok "el mismo zip otra vez: salen como ya importadas" '[ "$(echo "$V2" | grep -c "ya importada")" = 4 ] && ! echo "$V2" | grep -q "checked data-propuesta"'
-code -b $J1 -X POST $P/b/prueba/importar/facebook -d csrf=$T -d estado=publicar $FBK >/dev/null
-ok "importar dos veces no duplica" 'fbfin && curl -s $R -b $J1 $P/b/prueba/importar | grep -q "0 entradas nuevas publicadas, 4 ya estaban importadas" && [ "$(find data/sites/prueba/2015 -name "*.html" | wc -l)" = "$n_antes" ]'
+code -b $J1 -X POST $P/b/prueba/importar/facebook/importar -d csrf=$T -d estado=publicar $FBK >/dev/null
+ok "importar dos veces no duplica" 'fbfin && curl -s $R -b $J1 $P/b/prueba/importar/facebook | grep -q "0 entradas nuevas publicadas, 4 ya estaban importadas" && [ "$(find data/sites/prueba/2015 -name "*.html" | wc -l)" = "$n_antes" ]'
+# 20. importar de Twitter/X: archivo FALSO (tweets.js partido en dos, hilo, retuit, respuesta, solo mención, foto y vídeo)
+python3 -I - "$S/tw.zip" <<'EOF'
+import json, struct, sys, zipfile, zlib
+def png(w, h):
+    raw = b"".join(b"\0" + b"\x20\x60\xa0" * w for _ in range(h))
+    ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+def js(var, datos): return "window.YTD.%s = %s" % (var, json.dumps(datos, ensure_ascii=False))
+t = lambda **k: {"tweet": k}
+part0 = [
+  t(id_str="1001", created_at="Wed Oct 10 20:19:24 +0000 2018", full_text="Hola desde Llanes &amp; Poo con @amigafalsa https://t.co/abc https://t.co/med",
+    entities={"urls": [{"url": "https://t.co/abc", "expanded_url": "https://ejemplo.org/llanes"}], "user_mentions": [{"screen_name": "amigafalsa", "id_str": "5"}]},
+    extended_entities={"media": [{"url": "https://t.co/med", "media_url_https": "https://pbs.twimg.com/media/foto1.png", "type": "photo"}]}),
+  t(id_str="1002", created_at="Wed Oct 10 20:25:00 +0000 2018", full_text="@usuariafalsa Segunda parte del hilo", in_reply_to_status_id_str="1001", in_reply_to_user_id_str="111"),
+  t(id_str="1003", created_at="Thu Oct 11 10:00:00 +0000 2018", full_text="RT @otra: RETUIT-AJENO"),
+  t(id_str="1004", created_at="Thu Oct 11 11:00:00 +0000 2018", full_text="@otra Totalmente de acuerdo", in_reply_to_status_id_str="5555", in_reply_to_user_id_str="999"),
+  t(id_str="1005", created_at="Thu Oct 11 12:00:00 +0000 2018", full_text="@amigafalsa"),
+  t(id_str="1006", created_at="Thu Oct 11 13:00:00 +0000 2018", full_text="Vídeo del mar https://t.co/vid",
+    extended_entities={"media": [{"url": "https://t.co/vid", "type": "video"}]}),
+]
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("data/account.js", js("account.part0", [{"account": {"accountId": "111", "username": "usuariafalsa"}}]))
+    z.writestr("data/tweets.js", js("tweets.part0", part0))
+    z.writestr("data/tweets-part1.js", js("tweets.part1", [t(id_str="1007", created_at="Fri Nov 02 09:00:00 +0000 2018", full_text="Tuit de la segunda parte")]))
+    z.writestr("data/tweets_media/1001-foto1.png", png(5, 4))
+    z.writestr("data/tweets_media/1006-mar.mp4", b"\0\0\0\x18ftypmp42" + b"\0" * 200)
+    z.writestr("data/direct-messages.js", js("direct_messages.part0", [{"dmConversation": {"messages": [{"messageCreate": {"text": "MENSAJE-PRIVADO"}}]}}]))
+    z.writestr("data/like.js", js("like.part0", [{"like": {"fullText": "ME-GUSTA-AJENO"}}]))
+    z.writestr("data/follower.js", js("follower.part0", [{"follower": {"accountId": "777", "userLink": "https://twitter.com/intent/user?user_id=777"}}]))
+    z.writestr("../../zl-zip-slip-tw.txt", "fuera")
+EOF
+ok "subir el archivo de X" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/tw.zip $P/b/prueba/importar/twitter/subir)" = 303 ]'
+TV=$(curl -s $R -b $J1 $P/b/prueba/importar/twitter)
+ok "X: vista previa con el hilo junto y las entidades deshechas" 'echo "$TV" | grep -q "Hola desde Llanes &amp; Poo con @amigafalsa" && ! echo "$TV" | grep -q "&amp;amp;\|t\.co/" && [ "$(echo "$TV" | grep -c "name=\"p\" value=\"tw-")" = 6 ]'
+ok "X: retuit, respuesta y mención sin marcar; 3 marcadas" 'echo "$TV" | grep -q "sin marcar: retuit de otra persona" && echo "$TV" | grep -q "sin marcar: respuesta a otra persona" && echo "$TV" | grep -q "sin marcar: solo menciona a alguien" && [ "$(echo "$TV" | grep -o "value=\"tw-[0-9]*\" id=\"p-[0-9]*\" checked" | wc -l | tr -d " ")" = 3 ]'
+ok "X: no lee mensajes, me gusta ni seguidores" '! echo "$TV" | grep -q "MENSAJE-PRIVADO\|ME-GUSTA-AJENO\|user_id=777"'
+TWK=$(echo "$TV" | grep -o "value=\"tw-[0-9]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
+ok "X: importar las marcadas, publicadas" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/twitter/importar -d csrf=$T -d estado=publicar $TWK)" = 303 ]'
+twfin(){ for i in $(seq 1 40); do curl -s $R -b $J1 $P/b/prueba/importar/twitter | grep -q "Importación terminada" && return 0; sleep 0.5; done; return 1; }
+ok "X: 3 entradas, foto y vídeo" 'twfin && v=$(curl -s $R -b $J1 $P/b/prueba/importar/twitter); echo "$v" | grep -q "3 entradas nuevas publicadas" && echo "$v" | grep -q "Fotos y vídeos: 2"'
+TF=$(find data/sites/prueba/2018/10 -name "hola-desde-llanes*.html" | head -1)
+ok "X: el hilo es una entrada con su fecha, el enlace real y la foto" '[ -n "$TF" ] && grep -q "10 de octubre de 2018" $TF && grep -q "Segunda parte del hilo" $TF && grep -q "href=\"https://ejemplo.org/llanes\"" $TF && ! grep -q "t\.co" $TF && grep -q "imagenes/2018/10/hola-desde-llanes[^\"]*/1001-foto1.png" $TF'
+ok "X: la mención queda como texto" '[ -n "$TF" ] && grep -q "@amigafalsa" $TF && ! grep -q "twitter.com/amigafalsa\|x.com/amigafalsa" $TF'
+ok "X: el vídeo" 'f=$(find data/sites/prueba/2018/10 -name "video-del-mar*.html"); [ -n "$f" ] && grep -q "<video" $f && grep -q "\.mp4" $f'
+ok "X: sin retuits ni datos ajenos, sin zip-slip" '! grep -rq "RETUIT-AJENO\|MENSAJE-PRIVADO\|ME-GUSTA-AJENO" data/sites/prueba && [ ! -e ../zl-zip-slip-tw.txt ] && [ -z "$(find data -name "zl-zip-slip*")" ]'
+code -b $J1 -F csrf=$T -F archivo=@$S/tw.zip $P/b/prueba/importar/twitter/subir >/dev/null
+code -b $J1 -X POST $P/b/prueba/importar/twitter/importar -d csrf=$T -d estado=publicar $TWK >/dev/null
+ok "X: importar dos veces no duplica" 'twfin && curl -s $R -b $J1 $P/b/prueba/importar/twitter | grep -q "0 entradas nuevas publicadas, 3 ya estaban importadas"'
+
+# 21. importar de WordPress: WXR FALSO; las imágenes se bajan de un servidor de pruebas en 127.0.0.1
+# (en desarrollo se permite; en producción nunca) y una de una IP privada no se baja
+mkdir -p $S/wpweb/wp-content/uploads
+python3 -I - "$S/wpweb/wp-content/uploads" <<'EOF'
+import struct, sys, zlib
+def png(w, h):
+    raw = b"".join(b"\0" + b"\x10\xa0\x40" * w for _ in range(h))
+    ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+for n, (w, h) in {"playa.png": (6, 4), "playa-300x200.png": (3, 2), "galeria.png": (4, 4)}.items():
+    open(sys.argv[1] + "/" + n, "wb").write(png(w, h))
+EOF
+WPPORT=8097
+(cd $S/wpweb && exec python3 -I -m http.server $WPPORT --bind 127.0.0.1 >/dev/null 2>&1) & WPPID=$!
+sleep 1
+WU="http://127.0.0.1:$WPPORT/wp-content/uploads"
+cat > $S/wp.xml <<EOF
+<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wp="http://wordpress.org/export/1.2/">
+<channel>
+  <title>Blog falso</title>
+  <link>https://blogfalso.example</link>
+  <item>
+    <title>Mi viaje a Llanes &amp; Poo</title>
+    <link>https://blogfalso.example/2014/07/viaje-llanes/</link>
+    <content:encoded><![CDATA[Primer párrafo del viaje
+con salto de línea
+
+[caption id="attachment_5" align="alignnone" width="300"]<a href="$WU/playa.png"><img src="$WU/playa-300x200.png" srcset="$WU/playa.png 2x" /></a> La playa de Poo[/caption]
+
+<img src="http://10.255.255.1/privada.png" />
+
+[gallery ids="21"]
+
+[contact-form-7 id="3" title="Contacto"]
+
+https://www.youtube.com/watch?v=dQw4w9WgXcQ
+<!--more-->
+Continuación del viaje]]></content:encoded>
+    <wp:post_id>20</wp:post_id>
+    <wp:post_date>2014-07-15 12:00:00</wp:post_date>
+    <wp:post_date_gmt>2014-07-15 10:00:00</wp:post_date_gmt>
+    <wp:post_name><![CDATA[viaje-llanes]]></wp:post_name>
+    <wp:status>publish</wp:status>
+    <wp:post_type>post</wp:post_type>
+    <category domain="category" nicename="viajes"><![CDATA[Viajes]]></category>
+    <category domain="post_tag" nicename="asturias"><![CDATA[Asturias]]></category>
+    <wp:comment>
+      <wp:comment_author><![CDATA[Lectora Falsa]]></wp:comment_author>
+      <wp:comment_author_email>EMAIL-SECRETO@example.com</wp:comment_author_email>
+      <wp:comment_author_url>https://lectora.example</wp:comment_author_url>
+      <wp:comment_author_IP>203.0.113.77</wp:comment_author_IP>
+      <wp:comment_date_gmt>2014-07-16 08:00:00</wp:comment_date_gmt>
+      <wp:comment_content><![CDATA[¡Qué envidia de viaje!]]></wp:comment_content>
+      <wp:comment_approved>1</wp:comment_approved>
+      <wp:comment_type></wp:comment_type>
+    </wp:comment>
+    <wp:comment>
+      <wp:comment_author>Spammer</wp:comment_author>
+      <wp:comment_date_gmt>2014-07-16 09:00:00</wp:comment_date_gmt>
+      <wp:comment_content>COMENTARIO-SPAM</wp:comment_content>
+      <wp:comment_approved>spam</wp:comment_approved>
+    </wp:comment>
+  </item>
+  <item>
+    <title>Borrador con bloques</title>
+    <link>https://blogfalso.example/?p=22</link>
+    <content:encoded><![CDATA[<!-- wp:paragraph -->
+<p>Texto en bloques de Gutenberg</p>
+<!-- /wp:paragraph -->]]></content:encoded>
+    <wp:post_id>22</wp:post_id>
+    <wp:post_date>2015-01-02 10:00:00</wp:post_date>
+    <wp:post_date_gmt>0000-00-00 00:00:00</wp:post_date_gmt>
+    <wp:post_name></wp:post_name>
+    <wp:status>draft</wp:status>
+    <wp:post_type>post</wp:post_type>
+  </item>
+  <item><title>Galería</title><wp:post_id>21</wp:post_id><wp:post_parent>20</wp:post_parent><wp:post_type>attachment</wp:post_type><wp:status>inherit</wp:status>
+    <wp:attachment_url>$WU/galeria.png</wp:attachment_url></item>
+  <item><title>Sobre mí</title><wp:post_id>2</wp:post_id><wp:post_type>page</wp:post_type><wp:status>publish</wp:status>
+    <content:encoded><![CDATA[PAGINA-SUELTA]]></content:encoded></item>
+  <item><title>revision</title><wp:post_id>23</wp:post_id><wp:post_type>revision</wp:post_type><wp:status>inherit</wp:status></item>
+  <item><title>menu</title><wp:post_id>24</wp:post_id><wp:post_type>nav_menu_item</wp:post_type><wp:status>publish</wp:status></item>
+</channel>
+</rss>
+EOF
+ok "WordPress: no acepta lo que no es WXR" 'curl -s $R -b $J1 -F csrf=$T -F archivo=@$S/falso.zip $P/b/prueba/importar/wordpress/subir | grep -q "no es un fichero .xml de WordPress"'
+ok "WordPress: subir el .xml" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/wp.xml $P/b/prueba/importar/wordpress/subir)" = 303 ]'
+WV=$(curl -s $R -b $J1 $P/b/prueba/importar/wordpress)
+ok "WordPress: vista previa con las 2 entradas, sin páginas ni revisiones, y avisa de la página" 'echo "$WV" | grep -q "Mi viaje a Llanes &amp; Poo" && echo "$WV" | grep -q "Borrador con bloques" && [ "$(echo "$WV" | grep -c "name=\"p\" value=\"wp-")" = 2 ] && echo "$WV" | grep -q "1 página de WordPress" && ! echo "$WV" | grep -q "PAGINA-SUELTA\|revision"'
+ok "WordPress: opción «como estaban», comentarios y categorías en la vista previa" 'echo "$WV" | grep -q "value=\"original\" checked" && echo "$WV" | grep -q "1 comentario" && echo "$WV" | grep -q "Viajes, Asturias"'
+WPK=$(echo "$WV" | grep -o "value=\"wp-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
+ok "WordPress: importar como estaban" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/wordpress/importar -d csrf=$T -d estado=original $WPK)" = 303 ]'
+wpfin(){ for i in $(seq 1 60); do curl -s $R -b $J1 $P/b/prueba/importar/wordpress | grep -q "Importación terminada" && return 0; sleep 0.5; done; return 1; }
+ok "WordPress: 2 entradas, 1 comentario, 3 imágenes y la privada no" 'wpfin && v=$(curl -s $R -b $J1 $P/b/prueba/importar/wordpress); echo "$v" | grep -q "2 entradas nuevas, 1 comentario\." && echo "$v" | grep -q "Fotos y vídeos: 3 (1 no se pudieron" && echo "$v" | grep -q "10.255.255.1/privada.png"'
+ok "WordPress: lista de direcciones antiguas y nuevas" 'curl -s $R -b $J1 $P/b/prueba/importar/wordpress | grep -q "https://blogfalso.example/2014/07/viaje-llanes/ http://prueba.localhost:8080/2014/07/viaje-llanes.html"'
+WP1=$(curl -s $R http://prueba.localhost:8080/2014/07/viaje-llanes.html)
+ok "WordPress: misma dirección y fecha, con su texto y la continuación" 'echo "$WP1" | grep -q "15 de julio de 2014" && echo "$WP1" | grep -q "Primer párrafo del viaje<br>" && echo "$WP1" | grep -q "Continuación del viaje"'
+ok "WordPress: imágenes bajadas y cambiadas (sin srcset), la privada se queda" 'echo "$WP1" | grep -q "prueba.localhost:8080/imagenes/2014/07/viaje-llanes/playa-300x200.png" && echo "$WP1" | grep -q "href=\"http://prueba.localhost:8080/imagenes/2014/07/viaje-llanes/playa.png" && echo "$WP1" | grep -q "imagenes/2014/07/viaje-llanes/galeria.png" && ! echo "$WP1" | grep -q "127.0.0.1:$WPPORT\|srcset=\"http" && echo "$WP1" | grep -q "10.255.255.1/privada.png"'
+ok "WordPress: pie de foto, vídeo de YouTube y sin shortcodes" 'echo "$WP1" | grep -q "<figcaption>La playa de Poo</figcaption>" && echo "$WP1" | grep -q "youtube-nocookie.com/embed/dQw4w9WgXcQ" && ! echo "$WP1" | grep -q "\[caption\|\[gallery\|contact-form"'
+ok "WordPress: categorías y etiquetas como categorías del blog" 'curl -s $R http://prueba.localhost:8080/ | grep -qi "asturias" && curl -s $R http://prueba.localhost:8080/ | grep -qi "viajes"'
+ok "WordPress: el comentario aprobado, sin email ni IP; el spam no" 'echo "$WP1" | grep -q "Lectora Falsa" && echo "$WP1" | grep -q "¡Qué envidia de viaje!" && ! grep -rq "EMAIL-SECRETO\|203.0.113.77\|COMENTARIO-SPAM" data/sites/prueba && ! curl -s $R -b $J1 $P/b/prueba/comentarios | grep -q "EMAIL-SECRETO\|203.0.113.77\|COMENTARIO-SPAM"'
+ok "WordPress: el borrador queda en borrador, sin comentarios de Gutenberg" '! [ -n "$(find data/sites/prueba -name "borrador-con-bloques*")" ] && curl -s $R -b $J1 $P/b/prueba | grep -q "Borrador con bloques"'
+code -b $J1 -F csrf=$T -F archivo=@$S/wp.xml $P/b/prueba/importar/wordpress/subir >/dev/null
+ok "WordPress: el mismo .xml otra vez sale como ya importado" '[ "$(curl -s $R -b $J1 $P/b/prueba/importar/wordpress | grep -c "ya importada")" = 2 ]'
+code -b $J1 -X POST $P/b/prueba/importar/wordpress/importar -d csrf=$T -d estado=original $WPK >/dev/null
+ok "WordPress: importar dos veces no duplica" 'wpfin && curl -s $R -b $J1 $P/b/prueba/importar/wordpress | grep -q "0 entradas nuevas, 2 ya estaban importadas" && [ "$(curl -s $R http://prueba.localhost:8080/2014/07/viaje-llanes.html | grep -c "Lectora Falsa")" = 1 ]'
+kill $WPPID 2>/dev/null
 # con el binario (ZL_BIN, mismo entorno que el servidor) se leen unas líneas de log: un Googlebot y una persona
 if [ -n "$ZL_BIN" ]; then
   H=$(LC_ALL=C date -u "+%d/%b/%Y:%H:%M:%S +0000"); LG=$S/blogs.log

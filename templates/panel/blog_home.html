@@ -10,6 +10,7 @@
   <a href="/b/{{ blog.name }}/imagenes">Imágenes</a>
   <a href="/b/{{ blog.name }}/estadisticas">Estadísticas</a>
   <a href="/b/{{ blog.name }}/agentes">Agentes de IA</a>
+  <a href="/b/{{ blog.name }}/importar">Importar</a>
   {% if role == "owner" %}
   <a href="/b/{{ blog.name }}/comentarios">Comentarios{% if pending %} ({{ pending }}){% endif %}</a>
   <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>
@@ -17,7 +18,7 @@
   <a href="/b/{{ blog.name }}/ajustes">Ajustes</a>
   {% endif %}
 </nav>
-<div class="acciones" style="margin:0 0 16px"><a class="boton" href="/b/{{ blog.name }}/post/nuevo">Escribir una entrada</a> <a class="boton secundario" href="/b/{{ blog.name }}/importar">Importar de Facebook</a></div>
+<div class="acciones" style="margin:0 0 16px"><a class="boton" href="/b/{{ blog.name }}/post/nuevo">Escribir una entrada</a> <a class="boton secundario" href="/b/{{ blog.name }}/importar">Importar de Facebook, X o WordPress</a></div>
 {% if posts %}
 <table class="lista">
   <tr><th>Título</th><th>Estado</th><th>Autor</th><th>Fecha</th></tr>

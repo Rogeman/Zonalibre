@@ -1,0 +1,20 @@
+{% if red == "facebook" %}
+<ol>
+  <li>En Facebook: <b>Configuración → Centro de cuentas → Tu información y permisos → Descargar tu información</b>.</li>
+  <li><b>Descargar en el dispositivo</b> y, en los tipos de información, solo <b>Publicaciones</b>.</li>
+  <li>Formato <b>JSON</b> (no HTML), calidad <b>media</b>, periodo <b>desde siempre</b>. Con muchos vídeos, tamaño de archivo <b>2 GB</b>: saldrán varios zips y los subes uno tras otro.</li>
+  <li>Cuando Facebook avise de que está lista, descárgala y súbela aquí tal cual.</li>
+</ol>
+{% elif red == "twitter" %}
+<ol>
+  <li>En X: <b>Más → Configuración y privacidad → Tu cuenta → Descargar un archivo de tus datos</b>.</li>
+  <li>Confirma tu contraseña y pulsa <b>Solicitar archivo</b>. X avisa por correo cuando está listo (puede tardar un día o más).</li>
+  <li>Descarga el zip y súbelo aquí tal cual, sin descomprimirlo.</li>
+</ol>
+{% elif red == "wordpress" %}
+<ol>
+  <li>En tu WordPress: <b>Herramientas → Exportar</b> y elige <b>Todo el contenido</b>.</li>
+  <li>Pulsa <b>Descargar el archivo de exportación</b>: es un fichero <b>.xml</b> (en WordPress.com llega en un zip por correo).</li>
+  <li>Súbelo aquí (el .xml o el zip). Las fotos se copian desde tu blog de WordPress, así que tiene que seguir en línea.</li>
+</ol>
+{% endif %}

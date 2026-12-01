@@ -189,3 +189,6 @@ button.pagina.activa{border-color:var(--acento);color:var(--acento)}
 .zips-subidos{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;margin:0 0 16px}
 table.importar td{vertical-align:top}
 table.importar tr.ya{opacity:.6}
+.importadores{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.importadores .carta{margin:0}.importadores h3{margin-top:0}.importadores ol{padding-left:20px;font-size:15px}
+#mudanzas textarea{width:100%;font-family:monospace;font-size:13px}

@@ -9,7 +9,7 @@ mod db;
 mod feeds;
 mod generator;
 mod geo;
-mod import_fb;
+mod importar;
 mod import_mt;
 mod import_mt_templates;
 mod mailer;
