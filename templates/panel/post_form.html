@@ -3,8 +3,14 @@
 {% block main %}
 <div class="cabecera-blog">
   <h1>{% if post %}Editar entrada{% else %}Nueva entrada{% endif %}</h1>
-  <span><a href="/b/{{ blog.name }}">← {{ blog.title }}</a>{% if post_url %} · <a href="{{ post_url }}" target="_blank" rel="noopener">Ver publicada ↗</a>{% endif %}</span>
+  <span><a href="/b/{{ blog.name }}">← {{ blog.title }}</a>{% if post_url %} · <a href="{{ post_url }}" target="_blank" rel="noopener">Ver publicada ↗</a>{% endif %}{% if compartir_x %} · <a class="compartir-x" href="{{ compartir_x }}" target="_blank" rel="noopener">Compartir en X ↗</a>{% endif %}</span>
 </div>
+{% if ofrecer_x %}
+<div class="carta aviso-x">
+  <p>¿Lo cuentas en X? Se abre X con el título y el enlace ya escritos: solo tienes que pulsar «Postear».</p>
+  <a class="boton" id="boton-compartir-x" href="{{ compartir_x }}" target="_blank" rel="noopener">Compartir en X</a>
+</div>
+{% endif %}
 {% set formato = post.format if post else "html" %}
 <form method="post" action="{% if post %}/b/{{ blog.name }}/post/{{ post.id }}{% else %}/b/{{ blog.name }}/post/nuevo{% endif %}" id="form-post" data-blog="{{ blog.name }}" data-csrf="{{ csrf }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">

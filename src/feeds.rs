@@ -218,6 +218,7 @@ mod tests {
             moderate_comments: true,
             design: "zl".into(),
             comment_days: 0,
+            share_x: true,
         }
     }
     fn post(id: i64, titulo: &str, cuerpo: &str) -> Post {

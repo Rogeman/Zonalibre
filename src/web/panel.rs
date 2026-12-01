@@ -532,12 +532,17 @@ struct PostRow {
     author: Option<String>,
     author_id: Option<i64>,
     comments_enabled: bool,
+    #[serde(skip)]
+    slug: String,
+    #[serde(skip)]
+    legacy_path: Option<String>,
 }
 
 pub async fn blog_home(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<Flash>) -> R {
     let (blog, role) = access(&st, &s, &name).await?;
     let posts = sqlx::query_as::<_, PostRow>(
-        "SELECT p.id, p.title, p.status, p.published_at, p.updated_at, u.display_name AS author, p.author_id, p.comments_enabled
+        "SELECT p.id, p.title, p.status, p.published_at, p.updated_at, u.display_name AS author, p.author_id, p.comments_enabled,
+                p.slug, p.legacy_path
          FROM posts p LEFT JOIN users u ON u.id = p.author_id
          WHERE p.blog_id = ? ORDER BY (p.status = 'draft') DESC, p.published_at DESC, p.id DESC LIMIT 500",
     )
@@ -555,7 +560,12 @@ pub async fn blog_home(State(st): State<AppState>, Auth(s): Auth, Path(name): Pa
         .map(|p| {
             let date = p.published_at.as_ref().map(generator::fecha_larga).unwrap_or_default();
             let can_edit = role == "owner" || p.author_id == Some(s.user.id);
-            context! { can_edit, date, ..Value::from(Serde(&p)) }
+            // solo las publicadas: el enlace de un borrador aún no lleva a ninguna parte
+            let compartir_x = (p.status == "published").then(|| {
+                let url = format!("{}{}", st.cfg.blog_url(&blog.name), generator::ruta_entrada(&p.slug, p.published_at, p.legacy_path.as_deref()));
+                generator::enlace_compartir_x(&p.title, &url)
+            });
+            context! { can_edit, date, compartir_x, ..Value::from(Serde(&p)) }
         })
         .collect();
     page("blog_home.html", context! {
@@ -585,6 +595,9 @@ pub struct PostForm {
 
 async fn post_form_page(st: &AppState, s: &Session, blog: &Blog, role: &str, post: Option<&Post>, error: Option<String>, ok: &str) -> R {
     let url = post.filter(|p| p.status == "published").map(|p| format!("{}{}", st.cfg.blog_url(&blog.name), generator::post_path(p)));
+    let compartir_x = post.zip(url.as_deref()).map(|(p, u)| generator::enlace_compartir_x(&p.title, u));
+    // el aviso grande, solo justo después de publicar (o guardar ya publicada) y si el blog lo quiere
+    let ofrecer_x = ok == "publicado" && blog.share_x && compartir_x.is_some();
     let categorias_entrada = match post {
         Some(p) => crate::categorias::de_entrada(&st.db, p.id).await?,
         None => Vec::new(),
@@ -603,6 +616,7 @@ async fn post_form_page(st: &AppState, s: &Session, blog: &Blog, role: &str, pos
     };
     page("post_form.html", context! {
         blog => Serde(blog), role => role, post => Serde(post), error => error, post_url => url, ok => ok,
+        compartir_x => compartir_x, ofrecer_x => ofrecer_x,
         categorias_entrada => categorias_entrada, categorias_blog => Serde(categorias_blog),
         contenido_visual => contenido_visual, contenido_html => contenido_html,
         comments_default => blog.comments_default,
@@ -1085,6 +1099,8 @@ pub struct SettingsForm {
     aplicar_todos: Option<String>,
     #[serde(default)]
     dias: Option<String>,
+    #[serde(default)]
+    compartir_x: Option<String>,
 }
 
 pub async fn settings(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<SettingsForm>) -> R {
@@ -1100,12 +1116,13 @@ pub async fn settings(State(st): State<AppState>, Auth(s): Auth, Path(name): Pat
         Some("") => 0,
         Some(d) => d.parse::<i32>().ok().filter(|d| (0..=36500).contains(d)).ok_or_else(|| AppError::BadRequest("Los días deben ser un número entre 0 y 36500.".into()))?,
     };
-    sqlx::query("UPDATE blogs SET title = ?, description = ?, comments_default = ?, moderate_comments = ?, comment_days = ? WHERE id = ?")
+    sqlx::query("UPDATE blogs SET title = ?, description = ?, comments_default = ?, moderate_comments = ?, comment_days = ?, share_x = ? WHERE id = ?")
         .bind(titulo)
         .bind(f.descripcion.trim().chars().take(300).collect::<String>())
         .bind(comments)
         .bind(f.moderar.is_some())
         .bind(dias)
+        .bind(f.compartir_x.is_some())
         .bind(blog.id)
         .execute(&st.db)
         .await?;

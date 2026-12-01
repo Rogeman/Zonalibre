@@ -26,6 +26,9 @@
   <label for="dias">Cerrar los comentarios de cada entrada a los</label>
   <input id="dias" type="number" name="dias" value="{{ blog.comment_days }}" min="0" max="36500" style="width:7em"> días de publicarla <span class="ayuda">(0 = no cerrarlos nunca)</span>
   <p class="ayuda">Sin revisión, los comentarios aparecen al momento, salvo los que traen enlaces de alguien que no ha comentado antes: esos esperan a que los revises. Los que parecen spam (muchos enlaces, texto en cirílico…) van directos a spam. Casi todo el spam llega a entradas antiguas: cerrarlas lo corta de raíz.</p>
+  <h2>Difundir</h2>
+  <label class="check"><input type="checkbox" name="compartir_x" {% if blog.share_x %}checked{% endif %}> Ofrecer compartir en X al publicar</label>
+  <p class="ayuda">Al publicar una entrada aparece un botón que abre X con el título y el enlace ya escritos; solo tienes que pulsar «Postear». Es gratis y no conecta ninguna cuenta. En la lista de entradas siempre tendrás el enlace pequeño «X» para compartir las antiguas.</p>
   <div class="acciones"><button>Guardar</button></div>
 </form>
 

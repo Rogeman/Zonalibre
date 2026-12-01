@@ -192,3 +192,7 @@ table.importar tr.ya{opacity:.6}
 .importadores{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
 .importadores .carta{margin:0}.importadores h3{margin-top:0}.importadores ol{padding-left:20px;font-size:15px}
 #mudanzas textarea{width:100%;font-family:monospace;font-size:13px}
+/* Compartir en X (intención web, sin API) */
+.aviso-x{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+.aviso-x p{margin:0;flex:1 1 16em}
+a.compartir-x{font-size:.85em;white-space:nowrap}

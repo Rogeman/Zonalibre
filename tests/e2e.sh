@@ -53,6 +53,21 @@ ok "post publicado" 'echo "$loc" | grep -q "ok=publicado"'
 PID=$(echo "$loc" | grep -o 'post/[0-9]*' | cut -d/ -f2)
 url=$(curl -s $R http://prueba.localhost:8080/ | grep -o 'href="/[0-9]\{4\}/[0-9]\{2\}/[^"]*\.html"' | head -1 | sed 's/href="//;s/"//')
 ok "URL bonita /AAAA/MM/slug.html" 'echo "$url" | grep -q "/primera-entrada-senores.html"'
+# 4b. compartir en X (intención web, sin API): aviso al publicar, enlace en la lista y ajuste por blog
+XURL="https://x.com/intent/post?text=%C2%A1Primera%20entrada%2C%20se%C3%B1ores%21&amp;url=http%3A%2F%2Fprueba.localhost%3A8080${url//\//%2F}"
+ok "al publicar: aviso con «Compartir en X» y la URL bien codificada" 'e=$(curl -s $R -b $J1 "$P/b/prueba/post/$PID?ok=publicado"); echo "$e" | grep -q "id=\"boton-compartir-x\" href=\"$XURL\" target=\"_blank\" rel=\"noopener\""'
+ok "sin acabar de publicar: sin aviso, pero con el enlace pequeño" 'e=$(curl -s $R -b $J1 "$P/b/prueba/post/$PID"); ! echo "$e" | grep -q "boton-compartir-x" && echo "$e" | grep -q "class=\"compartir-x\" href=\"$XURL\""'
+ok "lista de entradas: enlace «Compartir en X» de la publicada" 'curl -s $R -b $J1 $P/b/prueba | grep -q "href=\"$XURL\""'
+ok "twitter:card summary_large_image en la entrada" 'curl -s $R http://prueba.localhost:8080$url | grep -q "<meta name=\"twitter:card\" content=\"summary_large_image\">"'
+loc2=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo="Borrador para X" -d formato=markdown -d texto=x -d accion=borrador)
+BID=$(echo "$loc2" | grep -o 'post/[0-9]*' | cut -d/ -f2)
+ok "borrador: ni aviso ni enlace de X" '! curl -s $R -b $J1 "$P/b/prueba/post/$BID?ok=publicado" | grep -q "x.com/intent" && ! curl -s $R -b $J1 $P/b/prueba | grep -q "Borrador%20para%20X"'
+curl -s $R -b $J1 -o /dev/null -X POST $P/b/prueba/post/$BID/borrar -d csrf=$T
+ok "ajuste «Ofrecer compartir en X» activado por defecto" 'curl -s $R -b $J1 $P/b/prueba/ajustes | grep -q "name=\"compartir_x\" checked"'
+code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog de prueba" -d descripcion=lema -d comentarios=on -d moderar=on -d dias=0 >/dev/null
+ok "con el ajuste apagado no sale el aviso (el enlace pequeño sí)" 'e=$(curl -s $R -b $J1 "$P/b/prueba/post/$PID?ok=publicado"); ! echo "$e" | grep -q "boton-compartir-x" && echo "$e" | grep -q "class=\"compartir-x\""'
+code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog de prueba" -d descripcion=lema -d comentarios=on -d moderar=on -d dias=0 -d compartir_x=on >/dev/null
+ok "ajuste vuelto a activar" 'curl -s $R -b $J1 "$P/b/prueba/post/$PID?ok=publicado" | grep -q "boton-compartir-x"'
 page=$(curl -s $R http://prueba.localhost:8080$url)
 ok "página del post tiene el texto" 'echo "$page" | grep -q "<strong>mundo</strong>"'
 ok "sin <script>" '! echo "$page" | grep -q "<script"'

@@ -55,6 +55,8 @@ pub struct Blog {
     pub design: String,
     /// Días tras publicar en que una entrada admite comentarios (0 = siempre)
     pub comment_days: i32,
+    /// Tras publicar, ofrecer «Compartir en X» (intención web de X, sin API)
+    pub share_x: bool,
 }
 
 /// Interruptor general de comentarios (ZL_COMENTARIOS=0 los detiene en todos los blogs)
@@ -111,7 +113,7 @@ pub struct Comment {
 pub const USER_COLS: &str =
     "id, username, email, password_hash, display_name, is_admin, email_verified, disabled";
 pub const BLOG_COLS: &str =
-    "id, name, title, description, theme, settings, comments_default, moderate_comments, design, comment_days";
+    "id, name, title, description, theme, settings, comments_default, moderate_comments, design, comment_days, share_x";
 pub const POST_COLS: &str = "id, blog_id, author_id, title, slug, format, body_source, body_html, body_more_html, status, comments_enabled, published_at, legacy_path, updated_at";
 
 pub async fn blog_by_name(db: &Db, name: &str) -> Result<Option<Blog>> {

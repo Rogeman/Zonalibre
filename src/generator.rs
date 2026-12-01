@@ -73,17 +73,37 @@ pub fn sin_php(p: &str) -> String {
 }
 
 pub fn post_path(p: &Post) -> String {
-    if let Some(lp) = &p.legacy_path {
+    ruta_entrada(&p.slug, p.published_at, p.legacy_path.as_deref())
+}
+
+/// Ruta de una entrada a partir de sus datos sueltos (ver `post_path`)
+pub fn ruta_entrada(slug: &str, published_at: Option<chrono::NaiveDateTime>, legacy_path: Option<&str>) -> String {
+    if let Some(lp) = legacy_path {
         if !lp.is_empty() {
             let lp = sin_php(lp);
             return if lp.starts_with('/') { lp } else { format!("/{lp}") };
         }
     }
-    let (y, m) = p
-        .published_at
+    let (y, m) = published_at
         .map(|d| (d.format("%Y").to_string(), d.format("%m").to_string()))
         .unwrap_or_else(|| ("borrador".into(), "00".into()));
-    format!("/{y}/{m}/{}.html", p.slug)
+    format!("/{y}/{m}/{slug}.html")
+}
+
+/// Enlace a la intención web de X con el tuit ya escrito (título + enlace); gratis, sin API ni cuentas
+pub fn enlace_compartir_x(titulo: &str, url: &str) -> String {
+    let cod = |t: &str| {
+        let mut o = String::new();
+        for b in t.bytes() {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                o.push(b as char);
+            } else {
+                o.push_str(&format!("%{b:02X}"));
+            }
+        }
+        o
+    };
+    format!("https://x.com/intent/post?text={}&url={}", cod(titulo.trim()), cod(url))
 }
 
 /// Convierte una URL del blog en fichero dentro de `root`, rechazando "..", rutas absolutas raras, etc.
