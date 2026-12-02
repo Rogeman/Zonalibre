@@ -259,7 +259,7 @@
   // miniatura que no se pudo hacer (vídeo sin póster…): queda el recuadro, sin icono de imagen rota
   document.addEventListener("error", function (e) {
     var t = e.target;
-    if (t && t.tagName === "IMG" && t.parentNode && t.parentNode.classList.contains("mini")) t.style.visibility = "hidden";
+    if (t && t.tagName === "IMG" && t.parentNode && t.parentNode.classList.contains("foto-imp")) t.style.visibility = "hidden";
   }, true);
 
   // marcar / desmarcar las de la lista, volver al filtro, y cuántas se importarán (las que pasan el

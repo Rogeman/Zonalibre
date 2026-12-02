@@ -141,10 +141,11 @@ struct Fila {
     n: usize,
     clave: String,
     fecha: String,
-    titulo: String,
-    /// comienzo del texto (unas 3 líneas) y, si hay más, el texto entero
-    corto: String,
-    largo: Option<String>,
+    /// título: el suyo (WordPress, artículos) o, si no hay texto, uno que la describa; si no, None
+    /// (el título saldría de las primeras palabras y se repetiría)
+    titulo: Option<String>,
+    /// el texto entero
+    texto: String,
     /// «Con foto», «Con vídeo», «Enlace» o «Texto»
     tipo: &'static str,
     /// miniaturas (dirección, es vídeo) de hasta 4 fotos o vídeos, y cuántos más hay
@@ -193,7 +194,7 @@ fn dominio(url: &str) -> String {
     h.strip_prefix("www.").unwrap_or(h).chars().take(80).collect()
 }
 
-fn fila(n: usize, p: &Publicacion, blog: &Blog, red: Red, ya: bool, fuera: Option<imp::filtro::Fuera>) -> Fila {
+fn fila(n: usize, p: &Publicacion, blog: &Blog, red: Red, v: u64, ya: bool, fuera: Option<imp::filtro::Fuera>) -> Fila {
     let fotos_zip = p.medios.iter().filter(|m| m.tipo == Tipo::Foto).count();
     let videos = p.medios.len() - fotos_zip;
     let t = imp::filtro::tipos(p);
@@ -206,27 +207,18 @@ fn fila(n: usize, p: &Publicacion, blog: &Blog, red: Red, ya: bool, fuera: Optio
     } else {
         "Texto"
     };
-    let texto: String = imp::texto_plano(p).trim().chars().take(4000).collect();
-    let (corto, largo) = if texto.chars().count() > 240 || texto.lines().count() > 3 {
-        let mut c: String = texto.lines().take(3).collect::<Vec<_>>().join("\n").chars().take(240).collect();
-        c.push('…');
-        (c, Some(texto))
-    } else {
-        (texto, None)
-    };
-    let titulo = imp::titulo(p);
-    // si el texto es solo lo que ya dice el título, no se repite
-    let corto = if largo.is_none() && corto.split_whitespace().eq(titulo.split_whitespace()) { String::new() } else { corto };
-    let con_zip: Vec<_> = p.medios.iter().filter_map(|m| m.ubicacion.map(|u| (url_miniatura(blog, red, u), m.tipo == Tipo::Video))).collect();
-    let minis: Vec<(String, bool)> = con_zip.into_iter().take(4).collect();
+    let texto: String = imp::texto_plano(p).trim().chars().take(20_000).collect();
+    let propio = p.titulo.as_deref().is_some_and(|t| !t.trim().is_empty());
+    let titulo = (propio || texto.is_empty()).then(|| imp::titulo(p));
+    let con_zip: Vec<_> = p.medios.iter().filter_map(|m| m.ubicacion.map(|u| (url_miniatura(blog, red, u, v), m.tipo == Tipo::Video))).collect();
+    let minis: Vec<(String, bool)> = con_zip.into_iter().take(6).collect();
     let total_medios = p.medios.len() + p.fotos.len();
     Fila {
         n,
         clave: p.clave.clone(),
         fecha: generator::fecha_larga(&p.fecha),
         titulo,
-        corto,
-        largo,
+        texto,
         tipo,
         mas: total_medios.saturating_sub(minis.len()),
         minis,
@@ -313,6 +305,12 @@ pub async fn pagina(
                     .into_iter()
                     .collect();
                 let criterio = filtro.criterio();
+                // lo subido, por su tamaño y fecha: cambia si se sube otra cosa
+                let version = ps
+                    .iter()
+                    .filter_map(|x| x.metadata().ok())
+                    .map(|m| m.len() ^ m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()))
+                    .fold(0u64, |a, b| a.rotate_left(7) ^ b);
                 for p in &exp.publicaciones {
                     let es_ya = ya.contains(&p.clave);
                     let fuera = criterio.fuera(p, es_ya);
@@ -345,7 +343,7 @@ pub async fn pagina(
                     propuestas += (p.descartar.is_none() && !es_ya) as usize;
                     faltan += p.medios.iter().filter(|m| m.ubicacion.is_none()).count();
                     if total > inicio && filas.len() < POR_PAGINA {
-                        filas.push(fila(total - 1, p, &blog, red, es_ya, fuera));
+                        filas.push(fila(total - 1, p, &blog, red, version, es_ya, fuera));
                     }
                 }
             }
@@ -381,8 +379,9 @@ pub async fn pagina(
 static HACIENDO_MINIATURAS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(3));
 
 /// Dirección de la miniatura de un medio de lo subido
-fn url_miniatura(blog: &Blog, red: Red, (parte, i): (usize, usize)) -> String {
-    format!("/b/{}/importar/{}/miniatura/{parte}/{i}", blog.name, red.id())
+/// (`v`: cambia con lo subido, para que el navegador no enseñe la miniatura de una subida anterior)
+fn url_miniatura(blog: &Blog, red: Red, (parte, i): (usize, usize), v: u64) -> String {
+    format!("/b/{}/importar/{}/miniatura/{parte}/{i}?v={v}-{}", blog.name, red.id(), imp::LADO_MINIATURA)
 }
 
 /// GET /b/{blog}/importar/{red}/miniatura/{parte}/{indice}: miniatura de una foto o vídeo de lo subido,
@@ -401,8 +400,8 @@ pub async fn miniatura(
         return Err(AppError::NotFound);
     }
     let cache = dir.join("miniaturas");
-    let fichero = cache.join(format!("{parte}-{indice}.jpg"));
-    let fallo = cache.join(format!("{parte}-{indice}.fallo"));
+    let fichero = cache.join(format!("{parte}-{indice}-{}.jpg", imp::LADO_MINIATURA));
+    let fallo = cache.join(format!("{parte}-{indice}-{}.fallo", imp::LADO_MINIATURA));
     let servir = |b: Vec<u8>| {
         ([(axum::http::header::CONTENT_TYPE, "image/jpeg"), (axum::http::header::CACHE_CONTROL, "private, max-age=86400")], b).into_response()
     };

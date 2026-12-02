@@ -725,7 +725,7 @@ ok "filtro: «Felicitaciones» no es «felicidades» y la foto con texto entra" 
 ok "filtro: el formulario recuerda lo elegido" 'echo "$VF" | grep -q "value=\"felicidades, feliz cumpleaños\"" && ! echo "$VF" | grep -q "name=\"enlace\" value=\"1\" checked"'
 ok "filtro: solo las que contengan una palabra" 'fbv --data-urlencode solo=naranco | grep -q "Se importarán 1 de 7 publicaciones"'
 ok "filtro: por fechas" 'fbv --data-urlencode desde=2016-04-09 --data-urlencode hasta=2016-04-11 | grep -q "Se importarán 3 de 7 publicaciones"'
-MINI=$(echo "$V" | grep -o "/b/prueba/importar/facebook/miniatura/[0-9]*/[0-9]*" | head -1)
+MINI=$(echo "$V" | grep -o "/b/prueba/importar/facebook/miniatura/[0-9]*/[0-9]*?v=[0-9-]*" | head -1)
 ok "vista previa: miniatura de la foto, perezosa, que solo ve quien la subió" '[ -n "$MINI" ] && echo "$V" | grep -q "src=\"$MINI\" alt=\"\" loading=\"lazy\"" && [ "$(curl -s $R -b $J1 -o /dev/null -w "%{http_code} %{content_type}" $P$MINI)" = "200 image/jpeg" ] && c=$(code -b $J2 $P$MINI) && { [ "$c" = 403 ] || [ "$c" = 404 ]; } && [ "$(code $P$MINI)" != 200 ] && [ -n "$(find data/importaciones -path "*miniaturas*" -name "*.jpg")" ]'
 ok "vista previa: miniatura de algo que no es foto -> 404" '[ "$(code -b $J1 $P/b/prueba/importar/facebook/miniatura/0/0)" = 404 ] && [ "$(code -b $J1 $P/b/prueba/importar/facebook/miniatura/9/0)" = 404 ]'
 ok "vista previa: tipo, si entra o por qué no, tarjeta del enlace" 'echo "$V" | grep -q "class=\"etiqueta\">Con foto<" && echo "$V" | grep -q "class=\"etiqueta\">Enlace<" && echo "$V" | grep -q "class=\"etiqueta\">Texto<" && echo "$VF" | grep -q "etiqueta entra\">Entra<" && echo "$VF" | grep -q "Fuera: contiene «felicidades»" && echo "$V" | grep -q "<span class=\"dominio\">ejemplo.org</span><b>Otra noticia</b>"'
@@ -751,7 +751,7 @@ code -b $J1 -F csrf=$T -F archivo=@$S/fbmuchas.zip $P/b/prueba/importar/facebook
 VM=$(curl -s $R -b $J1 $P/b/prueba/importar/facebook)
 ok "por páginas: 50 en la primera y «Ver más (70 más)»" '[ "$(echo "$VM" | grep -c "name=\"p\" value=\"fb-")" = 50 ] && echo "$VM" | grep -q "pagina=2\">Ver más (70 más)" && echo "$VM" | grep -q "Se importarán 120 de 120"'
 ok "por páginas: la tercera trae las 20 últimas, y «Ver más» lleva el filtro" '[ "$(curl -s $R -b $J1 "$P/b/prueba/importar/facebook?pagina=3" | grep -c "name=\"p\" value=\"fb-")" = 20 ] && ! curl -s $R -b $J1 "$P/b/prueba/importar/facebook?pagina=3" | grep -q "id=\"mas-filas\"" && curl -s $R -b $J1 "$P/b/prueba/importar/facebook?filtro=1&texto=1&excluir=n%C3%BAmero%201" | grep -q "filtro=1&amp;texto=1&amp;excluir=n%C3%BAmero%201&amp;pagina=2"'
-ok "texto largo: 3 líneas y «ver más»" 'echo "$VM" | grep -q "<details class=\"texto-post\"><summary><span class=\"corto\">Línea uno" && echo "$VM" | grep -q "ver más</span>"'
+ok "texto largo: entero, sin cortar" 'echo "$VM" | grep -q "class=\"texto-post\">Línea uno" && echo "$VM" | grep -q "Línea cuatro, que solo sale al pulsar ver más bla bla" && ! echo "$VM" | grep -q "<details class=\"texto-post\""'
 code -b $J1 -X POST $P/b/prueba/importar/facebook/cancelar -d csrf=$T >/dev/null
 ok "cancelar borra lo subido" '[ -z "$(find data/importaciones -name "parte-*" 2>/dev/null)" ]'
 # 20. importar de Twitter/X: archivo FALSO (tweets.js partido en dos, hilo, retuit, respuesta, solo mención, foto y vídeo)

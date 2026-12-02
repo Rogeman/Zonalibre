@@ -131,7 +131,9 @@
     {% for f in filas %}
     <li class="post-imp{% if f.ya %} ya{% elif not f.entra %} fuera{% endif %}">
       {% if not f.ya %}<input type="hidden" name="visto" value="{{ f.clave }}">{% endif %}
-      <input type="checkbox" name="p" value="{{ f.clave }}" id="p-{{ f.n }}"{% if f.entra %} checked data-propuesta="1"{% endif %}{% if f.ya %} disabled{% endif %}><div class="cuerpo-post"><label for="p-{{ f.n }}" class="titulo-post">{{ f.titulo }}</label>
+      <input type="checkbox" name="p" value="{{ f.clave }}" id="p-{{ f.n }}"{% if f.entra %} checked data-propuesta="1"{% endif %}{% if f.ya %} disabled{% endif %}><div class="cuerpo-post">{% if f.titulo %}<label for="p-{{ f.n }}" class="titulo-post">{{ f.titulo }}</label>{% if f.texto %}<p class="texto-post">{{ f.texto }}</p>{% endif %}{% else %}<label for="p-{{ f.n }}" class="texto-post">{{ f.texto }}</label>{% endif %}
+        {% if f.minis or f.mas %}<div class="fotos-imp{% if f.minis|length == 1 and not f.mas %} una{% endif %}">{% for m in f.minis %}<span class="foto-imp{% if m[1] %} video{% endif %}"><img src="{{ m[0] }}" alt="" loading="lazy"></span>{% endfor %}{% if f.mas %}<span class="foto-imp mas">+{{ f.mas }}</span>{% endif %}</div>{% endif %}
+        {% if f.enlace %}<div class="tarjeta-enlace"><span class="dominio">{{ f.enlace[0] }}</span>{% if f.enlace[1] and f.enlace[1] != f.texto and f.enlace[1] != f.titulo %}<b>{{ f.enlace[1] }}</b>{% endif %}</div>{% endif %}
         <div class="meta-post"><span class="ayuda">{{ f.fecha }}</span> <span class="etiqueta">{{ f.tipo }}</span>
           {% if f.ya %}<span class="etiqueta pub">ya importada</span>{% elif f.entra %}<span class="etiqueta entra">Entra</span>{% else %}<span class="etiqueta fuera">Fuera: {{ f.motivo }}</span>{% endif %}
           {% if f.borrador %}<span class="etiqueta">borrador</span>{% endif %}
@@ -139,10 +141,6 @@
           {% if f.categorias %}<span class="etiqueta">{{ f.categorias }}</span>{% endif %}
           {% if f.faltan %}<span class="etiqueta">faltan {{ f.faltan }} en el zip</span>{% endif %}
         </div>
-        {% if f.minis or f.mas %}<div class="minis">{% for m in f.minis %}<span class="mini{% if m[1] %} video{% endif %}"><img src="{{ m[0] }}" alt="" loading="lazy" width="72" height="72"></span>{% endfor %}{% if f.mas %}<span class="mini mas">+{{ f.mas }}</span>{% endif %}</div>{% endif %}
-        {% if f.largo %}<details class="texto-post"><summary><span class="corto">{{ f.corto }}</span> <span class="ver-mas">ver más</span><span class="ver-menos">ver menos</span></summary><div class="largo">{{ f.largo }}</div></details>
-        {% elif f.corto %}<p class="texto-post">{{ f.corto }}</p>{% endif %}
-        {% if f.enlace %}<div class="tarjeta-enlace"><span class="dominio">{{ f.enlace[0] }}</span>{% if f.enlace[1] and f.enlace[1] != f.titulo %}<b>{{ f.enlace[1] }}</b>{% endif %}</div>{% endif %}
       </div>
     </li>
     {% endfor %}

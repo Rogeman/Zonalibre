@@ -599,9 +599,9 @@ pub fn copiar_video(zips: &mut Zips, (parte, i): (usize, usize), destino: &Path)
 }
 
 /// Lado mayor de las miniaturas de la vista previa
-pub const LADO_MINIATURA: u32 = 200;
+pub const LADO_MINIATURA: u32 = 640;
 
-/// Miniatura en JPEG (lado mayor 200 px) de una foto del zip o del póster de un vídeo (con ffmpeg),
+/// Miniatura en JPEG (lado mayor 640 px) de una foto del zip o del póster de un vídeo (con ffmpeg),
 /// para la vista previa. Bloqueante. `tmp`: carpeta donde dejar un momento el vídeo.
 pub fn miniatura(zips: &mut Zips, loc: (usize, usize), tmp: &Path) -> Result<Vec<u8>> {
     let nombre = zips.get_mut(loc.0).context("parte")?.by_index(loc.1)?.name().to_string();
@@ -623,7 +623,7 @@ pub fn miniatura(zips: &mut Zips, loc: (usize, usize), tmp: &Path) -> Result<Vec
     };
     let m = img.thumbnail(LADO_MINIATURA, LADO_MINIATURA).to_rgb8();
     let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 78).encode_image(&m)?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80).encode_image(&m)?;
     Ok(out)
 }
 
