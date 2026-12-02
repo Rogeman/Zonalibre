@@ -8,6 +8,11 @@
 //! cual a `imagenes/…` sin entrar en la galería. Las URLs se reescriben en las entradas
 //! (texto y HTML), en las plantillas propias y en los ajustes del blog. Lo que no existe en disco,
 //! las páginas (php, html, carpetas) y lo excluido se quedan como están y se informan.
+//!
+//! Con `Modo::Blogs` hace lo mismo con las copias de los blogs antiguos de Movable Type
+//! (`https://www.zonalibre.org/blog/<carpeta>/…`, buscadas en las raíces que se den).
+//! Con `alias` se puede decir dónde está ahora lo de un usuario o carpeta (`usuario[/prefijo]`):
+//! p. ej. `superpastorman` → `/opt/zonalibre/home/rogeman/downloads/wayas`.
 
 use crate::config::Config;
 use crate::db::{self, Db};
@@ -20,9 +25,21 @@ use std::sync::{Arc, OnceLock};
 /// Tamaño máximo de un fichero que se copia tal cual (vídeos, etc.)
 const MAX_TAL_CUAL: u64 = 300 * 1024 * 1024;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Modo {
+    /// https://www.zonalibre.org/~usuario/…
+    Home,
+    /// https://www.zonalibre.org/blog/<carpeta>/…
+    Blogs,
+}
+
 pub struct Opts {
-    /// Carpeta de los directorios personales (/opt/zonalibre/home)
-    pub home: PathBuf,
+    pub modo: Modo,
+    /// Dónde buscar: la carpeta de los directorios personales (/opt/zonalibre/home) o las de los
+    /// blogs antiguos (/opt/zonalibre/produccion/www/html/blog, …), por orden
+    pub raices: Vec<PathBuf>,
+    /// (usuario o carpeta[/prefijo], dónde está ahora)
+    pub alias: Vec<(String, PathBuf)>,
     /// Solo este blog
     pub blog: Option<String>,
     /// Rutas que no se traen (usuario/carpeta/…), p. ej. rogeman/tele/
@@ -63,16 +80,28 @@ pub struct Ref {
     pub ruta: String,
 }
 
-fn rx() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r#"(?i)(?:https?:)?//(?:www\.)?zonalibre\.org/(?:~|%7e)([a-z0-9_.-]+)(/[^"'\s<>\]\\]*)?"#).unwrap())
+fn rx(modo: Modo) -> &'static Regex {
+    static H: OnceLock<Regex> = OnceLock::new();
+    static B: OnceLock<Regex> = OnceLock::new();
+    match modo {
+        Modo::Home => H.get_or_init(|| Regex::new(r#"(?i)(?:https?:)?//(?:www\.)?zonalibre\.org/(?:~|%7e)([a-z0-9_.-]+)(/[^"'\s<>\]\\]*)?"#).unwrap()),
+        Modo::Blogs => B.get_or_init(|| Regex::new(r#"(?i)(?:https?:)?//(?:www\.)?zonalibre\.org/blog/([a-z0-9_.-]+)(/[^"'\s<>\]\\]*)?"#).unwrap()),
+    }
+}
+
+/// Lo que se busca en la base para encontrar candidatas (LIKE)
+fn patron(modo: Modo) -> &'static str {
+    match modo {
+        Modo::Home => "%/~%",
+        Modo::Blogs => "%zonalibre.org/blog/%",
+    }
 }
 
 /// Dónde está cada referencia en el texto: (inicio, fin, usuario, inicio de la ruta).
 /// Los paréntesis de más del final no son de la URL (url(...) en CSS), los de dentro sí
 /// («Picture 15 (1).jpg»).
-fn spans(texto: &str) -> Vec<(usize, usize, String, usize)> {
-    rx().captures_iter(texto)
+fn spans(modo: Modo, texto: &str) -> Vec<(usize, usize, String, usize)> {
+    rx(modo).captures_iter(texto)
         .map(|c| {
             let m = c.get(0).unwrap();
             let mut fin = m.end();
@@ -97,8 +126,8 @@ fn spans(texto: &str) -> Vec<(usize, usize, String, usize)> {
 }
 
 /// Las referencias a /~usuario/ de zonalibre que hay en un texto (HTML, CSS o JSON de ajustes).
-pub fn referencias(texto: &str) -> Vec<Ref> {
-    spans(texto)
+pub fn referencias(modo: Modo, texto: &str) -> Vec<Ref> {
+    spans(modo, texto)
         .into_iter()
         .map(|(a, b, usuario, r)| Ref { url: texto[a..b].to_string(), usuario, ruta: texto[r..b].trim_start_matches('/').to_string() })
         .collect()
@@ -159,16 +188,40 @@ pub fn clase(ruta: &str) -> Clase {
     }
 }
 
-/// El fichero en disco al que apunta una referencia, si existe y está dentro de su public_html.
-fn fichero(home: &Path, r: &Ref) -> Option<PathBuf> {
-    let raiz = home.join(&r.usuario).join("public_html").canonicalize().ok()?;
-    for c in candidatas(&r.ruta) {
-        if c.split('/').any(|p| p == "..") {
+/// El fichero en disco al que apunta una referencia, si existe y está dentro de su carpeta
+/// (public_html del usuario, la carpeta del blog antiguo o la del alias).
+fn fichero(o: &Opts, r: &Ref) -> Option<PathBuf> {
+    // (carpeta, ruta dentro de ella)
+    let mut sitios: Vec<(PathBuf, String)> = Vec::new();
+    for (clave, dir) in &o.alias {
+        let (u, pre) = clave.split_once('/').unwrap_or((clave, ""));
+        if u != r.usuario {
             continue;
         }
-        if let Ok(p) = raiz.join(&c).canonicalize() {
-            if p.starts_with(&raiz) && p.is_file() {
-                return Some(p);
+        let dec = pct_decode(&r.ruta);
+        if pre.is_empty() {
+            sitios.push((dir.clone(), r.ruta.clone()));
+        } else if let Some(resto) = dec.strip_prefix(&format!("{pre}/")) {
+            sitios.push((dir.clone(), resto.to_string()));
+        }
+    }
+    for raiz in &o.raices {
+        let d = match o.modo {
+            Modo::Home => raiz.join(&r.usuario).join("public_html"),
+            Modo::Blogs => raiz.join(&r.usuario),
+        };
+        sitios.push((d, r.ruta.clone()));
+    }
+    for (dir, ruta) in sitios {
+        let Ok(raiz) = dir.canonicalize() else { continue };
+        for c in candidatas(&ruta) {
+            if c.split('/').any(|p| p == "..") {
+                continue;
+            }
+            if let Ok(p) = raiz.join(&c).canonicalize() {
+                if p.starts_with(&raiz) && p.is_file() {
+                    return Some(p);
+                }
             }
         }
     }
@@ -176,10 +229,10 @@ fn fichero(home: &Path, r: &Ref) -> Option<PathBuf> {
 }
 
 /// Cambia en el texto cada URL vieja por la nueva.
-pub fn reemplazar(texto: &str, cambios: &HashMap<String, String>) -> String {
+pub fn reemplazar(modo: Modo, texto: &str, cambios: &HashMap<String, String>) -> String {
     let mut out = String::with_capacity(texto.len());
     let mut ult = 0;
-    for (a, b, _, _) in spans(texto) {
+    for (a, b, _, _) in spans(modo, texto) {
         if let Some(n) = cambios.get(&texto[a..b]) {
             out.push_str(&texto[ult..a]);
             out.push_str(n);
@@ -207,7 +260,7 @@ impl Ctx<'_> {
     /// Las URLs nuevas de las referencias de un texto (las que se pueden traer).
     async fn traer(&mut self, blog: &db::Blog, uid: i64, texto: &str, donde: &str, carpeta: &str, post_id: Option<i64>) -> Result<HashMap<String, String>> {
         let mut cambios = HashMap::new();
-        for r in referencias(texto) {
+        for r in referencias(self.o.modo, texto) {
             if cambios.contains_key(&r.url) {
                 continue;
             }
@@ -221,7 +274,7 @@ impl Ctx<'_> {
                 self.inf.pendientes.push(pend("página"));
                 continue;
             }
-            let Some(f) = fichero(&self.o.home, &r) else {
+            let Some(f) = fichero(self.o, &r) else {
                 self.inf.pendientes.push(pend("no existe"));
                 continue;
             };
@@ -313,7 +366,7 @@ async fn copiar(st: &crate::web::AppState, blog: &db::Blog, uid: i64, f: &Path, 
 pub async fn run(cfg: &Config, db: &Db, o: &Opts) -> Result<Informe> {
     let st = crate::web::AppState { cfg: Arc::new(cfg.clone()), db: db.clone(), limiter: Arc::new(crate::web::RateLimiter::default()) };
     let mut cx = Ctx { o, st, hechos: HashMap::new(), inf: Informe::default() };
-    let patron = "%/~%";
+    let patron = patron(o.modo);
     let blogs: Vec<i64> = match &o.blog {
         Some(n) => vec![db::blog_by_name(db, n).await?.context("ese blog no existe")?.id],
         None => sqlx::query_scalar(
@@ -363,9 +416,9 @@ pub async fn run(cfg: &Config, db: &Db, o: &Opts) -> Result<Informe> {
             cambiado = true;
             if !o.prueba {
                 sqlx::query("UPDATE posts SET body_source = ?, body_html = ?, body_more_html = ? WHERE id = ?")
-                    .bind(reemplazar(&src, &cambios))
-                    .bind(reemplazar(&html, &cambios))
-                    .bind(mas.as_deref().map(|m| reemplazar(m, &cambios)))
+                    .bind(reemplazar(o.modo, &src, &cambios))
+                    .bind(reemplazar(o.modo, &html, &cambios))
+                    .bind(mas.as_deref().map(|m| reemplazar(o.modo, m, &cambios)))
                     .bind(pid)
                     .execute(db)
                     .await?;
@@ -388,10 +441,10 @@ pub async fn run(cfg: &Config, db: &Db, o: &Opts) -> Result<Informe> {
                     crate::versiones::antes(db, bid).await;
                     aspecto = true;
                 }
-                sqlx::query("UPDATE mt_templates SET text = ?, updated_at = ? WHERE id = ?").bind(reemplazar(&texto, &cambios)).bind(db::now()).bind(tid).execute(db).await?;
+                sqlx::query("UPDATE mt_templates SET text = ?, updated_at = ? WHERE id = ?").bind(reemplazar(o.modo, &texto, &cambios)).bind(db::now()).bind(tid).execute(db).await?;
             }
         }
-        if settings.contains("/~") {
+        if !referencias(o.modo, &settings).is_empty() {
             let cambios = cx.traer(&blog, uid, &settings, "ajustes", "imagenes/aspecto", None).await?;
             if !cambios.is_empty() {
                 cx.inf.ajustes += 1;
@@ -400,7 +453,7 @@ pub async fn run(cfg: &Config, db: &Db, o: &Opts) -> Result<Informe> {
                         crate::versiones::antes(db, bid).await;
                         aspecto = true;
                     }
-                    sqlx::query("UPDATE blogs SET settings = ? WHERE id = ?").bind(reemplazar(&settings, &cambios)).bind(bid).execute(db).await?;
+                    sqlx::query("UPDATE blogs SET settings = ? WHERE id = ?").bind(reemplazar(o.modo, &settings, &cambios)).bind(bid).execute(db).await?;
                 }
             }
         }
@@ -423,7 +476,7 @@ mod pruebas {
         let t = r#"<img src="https://www.zonalibre.org/~rogeman/fotos/a%20b.jpg"> <a href='http://zonalibre.org/%7Exabi/Dibujos/x.JPG'>
             url(\"https://www.zonalibre.org/~rogeman/images/t.jpg\") <a href="http://www.uni.edu/~knuth/">k</a>
             //www.zonalibre.org/~rogeman/"#;
-        let r = referencias(t);
+        let r = referencias(Modo::Home, t);
         assert_eq!(r.len(), 4);
         assert_eq!(r[0].usuario, "rogeman");
         assert_eq!(r[0].ruta, "fotos/a%20b.jpg");
@@ -433,15 +486,15 @@ mod pruebas {
         assert_eq!(r[2].url, "https://www.zonalibre.org/~rogeman/images/t.jpg");
         assert_eq!(r[3].ruta, "");
         // paréntesis: los del nombre sí, el que cierra url( no
-        let r = referencias(r#"<img src="https://www.zonalibre.org/~r/f/Picture%2015%20(1).jpg"> url(https://www.zonalibre.org/~r/a.jpg)"#);
+        let r = referencias(Modo::Home, r#"<img src="https://www.zonalibre.org/~r/f/Picture%2015%20(1).jpg"> url(https://www.zonalibre.org/~r/a.jpg)"#);
         assert_eq!(r[0].ruta, "f/Picture%2015%20(1).jpg");
         assert_eq!(r[1].url, "https://www.zonalibre.org/~r/a.jpg");
         // espacios dentro de las comillas
-        let r = referencias(r#"<img alt="x" src="https://www.zonalibre.org/~xabi/Dibujos/K3 (1).jpg" width="635"> <a href=https://www.zonalibre.org/~x/a.jpg>y</a>"#);
+        let r = referencias(Modo::Home, r#"<img alt="x" src="https://www.zonalibre.org/~xabi/Dibujos/K3 (1).jpg" width="635"> <a href=https://www.zonalibre.org/~x/a.jpg>y</a>"#);
         assert_eq!(r[0].ruta, "Dibujos/K3 (1).jpg");
         assert_eq!(r[1].ruta, "a.jpg");
         // en el JSON de los ajustes no se alarga
-        let r = referencias(r#"url(\"https://www.zonalibre.org/~r/t.jpg\"),url(\"https://www.zonalibre.org/~r/u.jpg\")"#);
+        let r = referencias(Modo::Home, r#"url(\"https://www.zonalibre.org/~r/t.jpg\"),url(\"https://www.zonalibre.org/~r/u.jpg\")"#);
         assert_eq!(r[0].ruta, "t.jpg");
     }
 
@@ -468,7 +521,11 @@ mod pruebas {
         let t = r#"<img src="https://www.zonalibre.org/~rogeman/a.jpg"><img src="https://www.zonalibre.org/~rogeman/b.jpg">"#;
         let mut c = HashMap::new();
         c.insert("https://www.zonalibre.org/~rogeman/a.jpg".to_string(), "https://roge.zonalibre.org/imagenes/a.jpg".to_string());
-        assert_eq!(reemplazar(t, &c), r#"<img src="https://roge.zonalibre.org/imagenes/a.jpg"><img src="https://www.zonalibre.org/~rogeman/b.jpg">"#);
+        assert_eq!(reemplazar(Modo::Home, t, &c), r#"<img src="https://roge.zonalibre.org/imagenes/a.jpg"><img src="https://www.zonalibre.org/~rogeman/b.jpg">"#);
+    }
+
+    fn opts(modo: Modo, raices: Vec<PathBuf>, alias: Vec<(String, PathBuf)>) -> Opts {
+        Opts { modo, raices, alias, blog: None, excluir: vec![], prueba: true }
     }
 
     #[test]
@@ -477,11 +534,37 @@ mod pruebas {
         std::fs::create_dir_all(d.join("u/public_html/f")).unwrap();
         std::fs::write(d.join("u/secreto.txt"), "x").unwrap();
         std::fs::write(d.join("u/public_html/f/a b.jpg"), "x").unwrap();
+        let o = opts(Modo::Home, vec![d.clone()], vec![]);
         let r = |ruta: &str| Ref { url: String::new(), usuario: "u".into(), ruta: ruta.into() };
-        assert!(fichero(&d, &r("f/a%20b.jpg")).is_some());
-        assert!(fichero(&d, &r("../secreto.txt")).is_none());
-        assert!(fichero(&d, &r("f/no.jpg")).is_none());
-        assert!(fichero(&d, &r("f")).is_none());
+        assert!(fichero(&o, &r("f/a%20b.jpg")).is_some());
+        assert!(fichero(&o, &r("../secreto.txt")).is_none());
+        assert!(fichero(&o, &r("f/no.jpg")).is_none());
+        assert!(fichero(&o, &r("f")).is_none());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn blogs_antiguos_y_alias() {
+        let d = std::env::temp_dir().join(format!("zl-blogs-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("p1/lua/archives")).unwrap();
+        std::fs::create_dir_all(d.join("p2/taly/archives")).unwrap();
+        std::fs::create_dir_all(d.join("otra/wayas")).unwrap();
+        std::fs::write(d.join("p2/taly/archives/r.gif"), "x").unwrap();
+        std::fs::write(d.join("p1/lua/archives/l.mid"), "x").unwrap();
+        std::fs::write(d.join("otra/wayas/abuelo.avi"), "x").unwrap();
+        let o = opts(Modo::Blogs, vec![d.join("p1"), d.join("p2")], vec![]);
+        let r = referencias(Modo::Blogs, r#"<img src="https://www.zonalibre.org/blog/taly/archives/r.gif"> <a href="http://zonalibre.org/blog/lua/archives/l.mid">"#);
+        assert_eq!(r.len(), 2);
+        assert_eq!((r[0].usuario.as_str(), r[0].ruta.as_str()), ("taly", "archives/r.gif"));
+        // en la segunda raíz si no está en la primera
+        assert!(fichero(&o, &r[0]).is_some());
+        assert!(fichero(&o, &r[1]).is_some());
+        // un usuario que se fue, con sus ficheros en otra carpeta; con prefijo, solo lo de ese prefijo
+        let o = opts(Modo::Home, vec![d.clone()], vec![("sp".into(), d.join("otra/wayas")), ("dl/fotos".into(), d.join("p1/lua/archives"))]);
+        let u = |usuario: &str, ruta: &str| Ref { url: String::new(), usuario: usuario.into(), ruta: ruta.into() };
+        assert!(fichero(&o, &u("sp", "abuelo.avi")).is_some());
+        assert!(fichero(&o, &u("dl", "fotos/l.mid")).is_some());
+        assert!(fichero(&o, &u("dl", "l.mid")).is_none());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

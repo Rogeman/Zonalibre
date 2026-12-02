@@ -154,6 +154,13 @@ enum Cmd {
         /// Carpeta de los directorios personales
         #[arg(long, default_value = "/opt/zonalibre/home")]
         home: std::path::PathBuf,
+        /// En vez de /~usuario/, las copias de los blogs antiguos (www.zonalibre.org/blog/<carpeta>/…),
+        /// buscadas en estas carpetas por orden (separadas por comas)
+        #[arg(long, value_delimiter = ',')]
+        blogs_antiguos: Vec<std::path::PathBuf>,
+        /// Dónde está ahora lo de un usuario o carpeta: usuario[/prefijo]=carpeta (se puede repetir)
+        #[arg(long)]
+        alias: Vec<String>,
         /// Solo este blog
         #[arg(long)]
         blog: Option<String>,
@@ -310,8 +317,13 @@ async fn main() -> Result<()> {
             }
             println!("ALBUM\t{slug}\t{n}\t{titulo}");
         }
-        Cmd::TraerHome { home, blog, excluir, prueba } => {
-            let inf = traer_home::run(&cfg, &db, &traer_home::Opts { home, blog, excluir, prueba }).await?;
+        Cmd::TraerHome { home, blogs_antiguos, alias, blog, excluir, prueba } => {
+            let (modo, raices) = if blogs_antiguos.is_empty() { (traer_home::Modo::Home, vec![home]) } else { (traer_home::Modo::Blogs, blogs_antiguos) };
+            let alias = alias
+                .iter()
+                .map(|a| a.split_once('=').map(|(k, v)| (k.trim_matches('/').to_string(), std::path::PathBuf::from(v))).context("--alias usuario[/prefijo]=carpeta"))
+                .collect::<Result<Vec<_>>>()?;
+            let inf = traer_home::run(&cfg, &db, &traer_home::Opts { modo, raices, alias, blog, excluir, prueba }).await?;
             for p in &inf.pendientes {
                 println!("PENDIENTE\t{}\t{}\t{}\t{}", p.blog, p.donde, p.motivo, p.url);
             }
