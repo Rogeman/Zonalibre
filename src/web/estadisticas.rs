@@ -309,6 +309,7 @@ pub async fn estadisticas(State(st): State<AppState>, Auth(s): Auth, Path(name):
     let ultima: Option<NaiveDateTime> = sqlx::query_scalar("SELECT updated_at FROM ingest_state WHERE id = 1").fetch_one(dbp).await?;
 
     page("estadisticas.html", context! {
+        ocupa => super::espacio::del_blog(&st, blog.id).await,
         blog => Serde(&blog), role => role, blog_url => blog_url, dias_periodo => dias_periodo, sin_robots => sin_robots,
         disfraz_blogs => crate::visitas::DISFRAZ_BLOGS, disfraz_paginas => crate::visitas::DISFRAZ_PAGINAS,
         vistas => v_vistas, vistas_var => variacion(v_vistas, a_vistas),

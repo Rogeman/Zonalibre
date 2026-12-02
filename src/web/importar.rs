@@ -227,6 +227,8 @@ pub async fn subir(State(st): State<AppState>, Auth(s): Auth, Path((name, red)):
                 // el CSRF va antes que el fichero: se comprueba antes de escribir nada
                 check_csrf(&st, &s, &headers, csrf.as_deref().unwrap_or(""))?;
                 limpiar_abandonadas(&st);
+                // sin JS no se sabe el tamaño antes: al menos que quede la reserva (ver espacio.rs)
+                super::espacio::hay_sitio(&st.cfg.data_dir, 0).map_err(bad)?;
                 std::fs::create_dir_all(&dir)?;
                 let ps = partes(&dir);
                 if ps.len() >= MAX_PARTES {
@@ -294,7 +296,7 @@ const RECIBIENDO: &str = "recibiendo";
 pub const MAX_TROZO: usize = 12 * 1024 * 1024;
 const MAX_FICHEROS: usize = 100_000;
 /// Lo que se deja libre en el disco, como poco
-const RESERVA_DISCO: u64 = 2 * 1024 * 1024 * 1024;
+const RESERVA_DISCO: u64 = super::espacio::RESERVA_IMPORTAR;
 /// Un trozo cada vez (son pocos MB y así dos pestañas no se pisan)
 static ESCRIBIENDO: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 

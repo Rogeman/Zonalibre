@@ -483,6 +483,14 @@ ok "monitor: por defecto oculta los robots (casilla marcada)" 'm=$(curl -s $R -b
 ok "monitor: ?robots=0 también oculta" 'curl -s $R -b $J1 "$P/admin/monitor?robots=0" | grep -q "value=\"0\" checked"'
 ok "monitor: desmarcar la casilla (filtro=1 sin robots) muestra los robots" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?filtro=1"); ! echo "$m" | grep -q "value=\"0\" checked" && echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "tipo=editores&\(amp;\)\{0,1\}robots=1"'
 ok "monitor: ?robots=1 muestra los robots" 'curl -s $R -b $J1 "$P/admin/monitor?robots=1" | grep -q "Peticiones de robots hoy"'
+# espacio en disco: discos (statvfs), desglose y lo que ocupa cada blog (calculado aparte)
+ok "monitor: tarjeta del disco con su barra" 'm=$(curl -s $R -b $J1 $P/admin/monitor); echo "$m" | grep -q "Disco del servidor" && echo "$m" | grep -q "class=\"disco-barra\"" && echo "$m" | grep -q "href=\"/admin/espacio\""'
+ok "admin: pestaña Espacio" 'curl -s $R -b $J1 $P/admin | grep -q "href=\"/admin/espacio\">Espacio<"'
+ok "espacio: solo administradores" '[ "$(code -b $J2 $P/admin/espacio)" = 403 ] && [ "$(code -b $J2 -X POST $P/admin/espacio/recalcular -d csrf=$T2)" = 403 ]'
+ok "espacio: recalcular sin CSRF no vale" '[ "$(code -b $J1 -X POST $P/admin/espacio/recalcular -d csrf=malo)" = 400 ]'
+ok "espacio: recalcular y ver cada blog" '[ "$(code -b $J1 -X POST $P/admin/espacio/recalcular -d csrf=$T)" = 303 ] && e=$(curl -s $R -b $J1 $P/admin/espacio) && echo "$e" | grep -q "calculado hace" && echo "$e" | grep -q "HTML generado de los blogs" && echo "$e" | grep -q "Base de datos" && echo "$e" | grep -q "<a href=\"/b/prueba\">prueba</a>" && echo "$e" | grep -q "class=\"suma\""'
+ok "espacio: se ordena por columnas" 'curl -s $R -b $J1 "$P/admin/espacio?orden=media" | grep -q "href=\"?orden=media\" class=\"activo\""'
+ok "estadísticas del blog: «Tu blog ocupa»" 'curl -s $R -b $J1 $P/b/prueba/estadisticas | grep -q "Tu blog ocupa <b>[0-9]"'
 # 19. importar de Facebook: zip FALSO hecho aquí (texto en UTF-8 metido en latin-1, como lo escribe Facebook)
 python3 -I - "$S/fb.zip" <<'EOF'
 import json, struct, sys, zipfile, zlib

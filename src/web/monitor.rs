@@ -256,7 +256,7 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
         top_blogs => Serde(top_blogs), top_paginas => Serde(top_paginas), top_refs => Serde(top_refs),
         top_ips => Serde(top_ips), fallidos => Serde(fallidos), paises => Serde(paises),
         eventos => Serde(eventos.iter().map(|e| context! { cuando => e.created_at.format("%d/%m %H:%M").to_string(), ..Value::from(Serde(e)) }).collect::<Vec<_>>()),
-        tipo => q.tipo, sin_robots => sin_robots,
+        tipo => q.tipo, sin_robots => sin_robots, discos => Serde(super::espacio::para_monitor(st.cfg.clone()).await),
         disfraz_blogs => crate::visitas::DISFRAZ_BLOGS, disfraz_paginas => crate::visitas::DISFRAZ_PAGINAS, base_domain => &st.cfg.base_domain,
         ..base(&st, &s).await?
     })

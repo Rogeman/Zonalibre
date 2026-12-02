@@ -204,3 +204,16 @@ table.importar tr.ya{opacity:.6}
 .aviso-x{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
 .aviso-x p{margin:0;flex:1 1 16em}
 a.compartir-x{font-size:.85em;white-space:nowrap}
+/* espacio en disco (admin/espacio y monitor) */
+.disco{margin:0 0 12px}.disco-cab{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;margin-bottom:4px}
+.disco-cifras{margin-left:auto;font-size:14px}
+.disco-barra{height:12px;border-radius:6px;background:var(--linea);overflow:hidden}
+.disco-barra span{display:block;height:100%;background:var(--ok)}
+.disco-ambar .disco-barra span{background:#c98a12}.disco-rojo .disco-barra span{background:#c0392b}
+.disco-rojo .disco-cifras{color:#c0392b}
+@media (prefers-color-scheme:dark){.disco-ambar .disco-barra span{background:#e0a83a}.disco-rojo .disco-barra span{background:#ef6b5b}.disco-rojo .disco-cifras{color:#ef6b5b}}
+.espacio .barra-celda{width:30%}.barrita{display:block;height:8px;border-radius:4px;background:var(--acento);opacity:.55;margin:5px 0 2px;min-width:1px}
+.espacio th a{color:inherit}.espacio th a.activo{color:var(--texto);text-decoration:underline}
+.espacio tr.suma td{border-top:2px solid var(--linea);font-weight:600}
+.ocupa{margin:0 0 12px}
+@media (max-width:600px){.espacio .barra-celda{display:none}.disco-cifras{margin-left:0}}

@@ -6,6 +6,7 @@
   <a href="/admin">Blogs</a>
   <a href="/admin/usuarios">Usuarios</a>
   <a class="activo" href="/admin/monitor">Monitor</a>
+  <a href="/admin/espacio">Espacio</a>
 </nav>
 {% set tipos = {
   "login": "Entra en el panel", "login_fallido": "Intento de entrada fallido", "registro": "Nueva cuenta",
@@ -30,6 +31,16 @@
   <noscript><button type="submit">Aplicar</button></noscript>
   <span class="ayuda">Quita los robots que dicen serlo y también los disfrazados de navegador: quien en un día lee {{ disfraz_blogs }} blogs distintos o más, o {{ disfraz_paginas }} páginas o más, no cuenta como persona.</span>
 </form>
+
+<div class="carta">
+  <h2 style="margin-top:0">Disco del servidor <a class="ayuda" href="/admin/espacio">qué ocupa cada blog →</a></h2>
+  {% for d in discos %}
+  <div class="disco disco-{{ d.nivel }}">
+    <div class="disco-cab"><b>{{ d.nombre }}</b> <code class="ayuda">{{ d.ruta }}</code> <span class="disco-cifras">{{ d.usado }} de {{ d.total }} · <b>{{ d.libre }} libres</b> · {{ d.pct }} %</span></div>
+    <div class="disco-barra" role="img" aria-label="{{ d.nombre }}: {{ d.pct }} % ocupado"><span style="width:{{ d.pct }}%"></span></div>
+  </div>
+  {% else %}<p class="vacio">No se ha podido leer el disco.</p>{% endfor %}
+</div>
 
 <div class="cifras">
   <div class="carta"><span class="ayuda">Páginas vistas hoy</span><b>{{ vistas_hoy }}</b><span class="ayuda">{{ vistas_7 }} en 7 días</span></div>

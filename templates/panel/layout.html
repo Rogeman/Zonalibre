@@ -47,6 +47,7 @@
   "categoria-borrada": "Categoría borrada y blog regenerado."
 } %}
 <main class="contenido {% block clase %}{% endblock %}">
+  {% if user and user.is_admin %}{% set ad = aviso_disco() %}{% if ad %}<p class="error aviso-disco">{{ ad }} <a href="/admin/espacio">Ver qué ocupa</a></p>{% endif %}{% endif %}
   {% if ok and mensajes[ok] %}<p class="flash">{{ mensajes[ok] }}</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   {% block main %}{% endblock %}

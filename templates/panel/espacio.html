@@ -1,0 +1,78 @@
+{% extends "layout.html" %}
+{% block title %}Espacio{% endblock %}
+{% block main %}
+<h1>Administración</h1>
+<nav class="subnav">
+  <a href="/admin">Blogs</a>
+  <a href="/admin/usuarios">Usuarios</a>
+  <a href="/admin/monitor">Monitor</a>
+  <a class="activo" href="/admin/espacio">Espacio</a>
+</nav>
+
+{% macro barras_disco(discos) %}
+{% for d in discos %}
+<div class="disco disco-{{ d.nivel }}">
+  <div class="disco-cab"><b>{{ d.nombre }}</b> <code class="ayuda">{{ d.ruta }}</code> <span class="disco-cifras">{{ d.usado }} de {{ d.total }} · <b>{{ d.libre }} libres</b> · {{ d.pct }} %</span></div>
+  <div class="disco-barra" role="img" aria-label="{{ d.nombre }}: {{ d.pct }} % ocupado"><span style="width:{{ d.pct }}%"></span></div>
+</div>
+{% else %}
+<p class="vacio">No se ha podido leer el disco.</p>
+{% endfor %}
+{% endmacro %}
+
+<div class="carta">
+  <h2 style="margin-top:0">Disco del servidor</h2>
+  {{ barras_disco(discos) }}
+  <p class="ayuda">Ámbar desde el {{ ambar_pct }} %, rojo desde el {{ rojo_pct }} % o con menos de {{ rojo_libre }} libres: entonces sale un aviso arriba del panel y se manda un correo a los administradores (uno al día como mucho). Las importaciones no aceptan subidas si después quedarían menos de {{ reserva }} libres.</p>
+</div>
+
+<div class="carta">
+  <h2 style="margin-top:0">Qué ocupa más <span class="ayuda">{% if calculado %}calculado {{ calculado }}{% else %}todavía sin calcular{% endif %} · se recalcula cada 6 h</span></h2>
+  <form method="post" action="/admin/espacio/recalcular" class="acciones" style="margin:0 0 12px">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit"{% if calculando %} disabled{% endif %}>{% if calculando %}Calculando…{% else %}Recalcular ahora{% endif %}</button>
+    <span class="ayuda">Recorre todas las carpetas: puede tardar un poco.</span>
+  </form>
+  <table class="mini espacio">
+    {% for p in partes %}
+    <tr>
+      <td>{{ p.nombre }}<br><code class="ayuda">{{ p.ruta }}</code></td>
+      <td class="n">{% if p.tam %}<b>{{ p.tam }}</b>{% else %}—{% endif %}</td>
+      <td class="barra-celda">{% if p.pct is not none %}<span class="barrita" style="width:{{ p.pct }}%"></span>{% endif %}{% if p.nota %}<span class="ayuda">{{ p.nota }}</span>{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td class="vacio">Todavía no se ha calculado: pulsa «Recalcular ahora».</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="carta">
+  <h2 style="margin-top:0">Lo que ocupa cada blog <span class="ayuda">{{ n_blogs }} blogs · {{ suma_total }} en total</span></h2>
+  <p class="ayuda">HTML generado + imágenes y vídeos subidos + sus filas en la base de datos (aproximado: filas del blog × tamaño medio de fila de cada tabla).</p>
+  <table class="mini espacio">
+    <tr>
+      <th><a href="?orden=nombre"{% if orden == "nombre" %} class="activo"{% endif %}>Blog</a></th>
+      <th class="n"><a href="?"{% if not orden %} class="activo"{% endif %}>Total</a></th>
+      <th class="n"><a href="?orden=html"{% if orden == "html" %} class="activo"{% endif %}>HTML</a></th>
+      <th class="n"><a href="?orden=media"{% if orden == "media" %} class="activo"{% endif %}>Imágenes</a></th>
+      <th class="n"><a href="?orden=bd"{% if orden == "bd" %} class="activo"{% endif %}>Base</a></th>
+      <th class="barra-celda"></th>
+    </tr>
+    {% for b in blogs %}
+    <tr>
+      <td><a href="/b/{{ b.name }}">{{ b.name }}</a> <a class="ayuda" href="{{ url_del_blog(b.name) }}" target="_blank" rel="noopener">ver ↗</a>{% if b.title and b.title != b.name %}<br><span class="ayuda corta">{{ b.title }}</span>{% endif %}</td>
+      <td class="n"><b>{{ b.total }}</b></td>
+      <td class="n">{{ b.html }}</td>
+      <td class="n">{{ b.media }}</td>
+      <td class="n">{{ b.bd }}</td>
+      <td class="barra-celda"><span class="barrita" style="width:{{ b.pct }}%"></span></td>
+    </tr>
+    {% else %}
+    <tr><td class="vacio">Todavía no se ha calculado: pulsa «Recalcular ahora».</td></tr>
+    {% endfor %}
+    {% if blogs %}
+    <tr class="suma"><td>Total</td><td class="n"><b>{{ suma_total }}</b></td><td class="n">{{ suma_html }}</td><td class="n">{{ suma_media }}</td><td class="n">{{ suma_bd }}</td><td></td></tr>
+    {% endif %}
+  </table>
+</div>
+{% endblock %}

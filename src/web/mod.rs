@@ -5,6 +5,7 @@ mod agentes;
 mod bajas;
 mod comments;
 mod editor;
+pub(crate) mod espacio;
 mod estadisticas;
 mod historial;
 pub(crate) mod images;
@@ -108,6 +109,8 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/admin", get(admin::blogs))
         .route("/admin/usuarios", get(admin::usuarios))
         .route("/admin/monitor", get(monitor::monitor))
+        .route("/admin/espacio", get(espacio::pagina))
+        .route("/admin/espacio/recalcular", post(espacio::recalcular))
         .route("/b/{blog}/estadisticas", get(estadisticas::estadisticas))
         .route("/admin/usuarios/{id}/enlace", post(admin::enlace_clave))
         .route("/comentar/{post_id}", get(comments::form).post(comments::submit))
@@ -125,6 +128,9 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/static/scroll-continuo.js", get(|| async { static_file("application/javascript", crate::generator::SCROLL_JS) }))
         .route("/static/aspecto.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/aspecto.js")) }))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
+
+    // espacio en disco: aviso a los administradores y lo que ocupa cada blog (ver espacio.rs)
+    espacio::arrancar(state.clone());
 
     let app = Router::new()
         .merge(panel)
@@ -265,6 +271,8 @@ pub fn panel_env() -> &'static Environment<'static> {
             let (esquema, dominio) = BLOGS_URL.get().cloned().unwrap_or_else(|| ("https".into(), "zonalibre.org".into()));
             format!("{esquema}://{name}.{dominio}")
         });
+        // aviso de disco casi lleno, arriba del panel para los administradores (layout.html)
+        e.add_function("aviso_disco", || espacio::aviso_admin().unwrap_or_default());
         macro_rules! t {
             ($($n:literal),*) => { $( e.add_template($n, include_str!(concat!("../../templates/panel/", $n))).unwrap(); )* };
         }
@@ -272,7 +280,7 @@ pub fn panel_env() -> &'static Environment<'static> {
             "layout.html", "pestanas.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html", "importar.html", "importar_inicio.html", "importar_ayuda.html",
-            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html"
+            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html", "espacio.html"
         );
         e
     })

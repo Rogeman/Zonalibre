@@ -1,0 +1,3 @@
+# Tamaño de lo que el panel no puede leer (copias en /root...). Ver deploy/zonalibre-espacio.sh.
+# Instalar: sudo install -m 755 deploy/zonalibre-espacio.sh /usr/local/bin/ && sudo install -m 644 deploy/cron-zonalibre-espacio /etc/cron.d/zonalibre-espacio
+17 */6 * * * root nice -n 19 ionice -c3 /usr/local/bin/zonalibre-espacio.sh
