@@ -284,6 +284,8 @@ pub struct Settings {
     pub oscuro: bool,
     /// Portada y categorías con scroll continuo: al llegar al final se cargan solas las siguientes
     pub scroll_continuo: bool,
+    /// Cuántas personas distintas han leído cada entrada («134 lectores», ver web/lectores.rs)
+    pub lectores: bool,
 }
 
 pub const LATERALES: &[(&str, &str)] = &[("derecha", "A la derecha"), ("izquierda", "A la izquierda"), ("ninguna", "Sin columna")];

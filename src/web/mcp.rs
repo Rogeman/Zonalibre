@@ -301,6 +301,7 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "cabecera_alto": { "type": "integer", "minimum": 120, "maximum": 600, "description": "Alto de la cabecera con imagen, en px" },
             "cabecera_centrada": { "type": "boolean", "description": "Título del blog centrado" },
             "scroll_continuo": { "type": "boolean", "description": "Scroll continuo: al llegar al final de la portada (o de una categoría) se cargan solas las entradas siguientes" },
+            "lectores": { "type": "boolean", "description": "Mostrar cuántos lectores (personas distintas) ha tenido cada entrada, junto a la fecha" },
             "oscuro": { "type": "boolean", "description": "Modo oscuro automático: si el lector tiene el sistema en oscuro, se usan los colores oscuros del tema (no en los temas que ya son oscuros)" },
             "listado": { "type": "string", "enum": ["completo", "resumen", "titulos"], "description": "Portada: entradas completas, tarjetas con imagen y resumen, o solo títulos" },
             "sobre": { "type": "string", "maxLength": 5000, "description": "Texto «sobre el blog» en markdown" },
@@ -703,6 +704,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             if let Some(v) = b(x, "cabecera_centrada") { set.cabecera_centrada = v; }
             if let Some(v) = b(x, "oscuro") { set.oscuro = v; }
             if let Some(v) = b(x, "scroll_continuo") { set.scroll_continuo = v; }
+            if let Some(v) = b(x, "lectores") { set.lectores = v; super::lectores::olvidar(&blog.name); }
             if let Some(v) = s(x, "listado") {
                 if !themes::LISTADOS.iter().any(|l| l.0 == v) {
                     return fallo("listado: \"completo\", \"resumen\" o \"titulos\".");

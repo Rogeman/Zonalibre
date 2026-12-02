@@ -10,6 +10,7 @@ mod estadisticas;
 mod historial;
 pub(crate) mod images;
 mod importar;
+pub mod lectores;
 mod mcp;
 mod oauth;
 mod monitor;
@@ -126,6 +127,9 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/static/marca-oscuro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-oscuro.png")) }))
         .route("/static/fuentes/{fichero}", get(fuente))
         .route("/static/importar.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/importar.js")) }))
+        .route("/static/lectores.js", get(|| async { static_file("application/javascript", lectores::JS) }))
+        // en los blogs, <blog>.zonalibre.org/_lectores.json (Apache lo pasa aquí)
+        .route("/_lectores/{blog}", get(lectores::lectores))
         .route("/static/scroll-continuo.js", get(|| async { static_file("application/javascript", crate::generator::SCROLL_JS) }))
         .route("/static/aspecto.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/aspecto.js")) }))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
@@ -219,6 +223,7 @@ async fn host_router(State(st): State<AppState>, req: Request, next: axum::middl
     }
     let suffix = format!(".{}", st.cfg.base_domain);
     match host.strip_suffix(&suffix) {
+        Some(name) if !name.is_empty() && req.uri().path() == "/_lectores.json" => lectores::responder(&st, name).await,
         Some(name) if !name.is_empty() => serve_blog_file(&st.cfg, name, req.uri().path()).await,
         _ => (StatusCode::NOT_FOUND, "host desconocido").into_response(),
     }

@@ -99,6 +99,11 @@ enum Cmd {
         #[arg(long, default_value = "/var/log/apache2/zonalibre-blogs.log")]
         file: std::path::PathBuf,
     },
+    /// Rellena los lectores de cada entrada con logs de Apache ya leídos (sin sumar visitas).
+    /// Sin ficheros, lee la entrada estándar (p. ej. `zcat zonalibre-blogs.log.2.gz | zonalibre rellenar-lectores`).
+    RellenarLectores {
+        ficheros: Vec<std::path::PathBuf>,
+    },
     /// Sustituye las IPs guardadas en los comentarios por su huella y su localización.
     AnonimizarIps,
     /// Aviso por correo a los usuarios antiguos de Movable Type (sin --enviar ni --prueba no envía nada).
@@ -421,6 +426,19 @@ async fn main() -> Result<()> {
         Cmd::IngestLog { file } => {
             let n = visitas::ingest(&db, &file).await?;
             println!("{n} líneas nuevas procesadas");
+        }
+        Cmd::RellenarLectores { ficheros } => {
+            let textos: Vec<String> = if ficheros.is_empty() {
+                let mut t = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)?;
+                vec![t]
+            } else {
+                ficheros.iter().map(|f| std::fs::read(f).map(|b| String::from_utf8_lossy(&b).into_owned())).collect::<Result<_, _>>()?
+            };
+            for t in textos {
+                let n = visitas::rellenar_lectores(&db, &t).await?;
+                println!("{n} lectores (blog, página, visitante) guardados");
+            }
         }
         Cmd::AnonimizarIps => {
             let mut total = 0u64;

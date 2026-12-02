@@ -566,6 +566,8 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let base_ctx = context! {
         // scroll continuo: el JS lo sirve el panel (la CSP de los blogs solo deja ese fichero)
         scroll_js => settings.scroll_continuo.then(|| format!("{}{}", cfg.panel_url, scroll_js_ruta())),
+        // lectores de cada entrada: un hueco junto a la fecha que rellena este JS (ver web/lectores.rs)
+        lectores_js => settings.lectores.then(|| format!("{}{}", cfg.panel_url, crate::web::lectores::js_ruta())),
         ..contexto_base(cfg, &blog, &settings, &views, &cats, css_version)
     };
 

@@ -965,6 +965,8 @@ pub struct AppearanceForm {
     oscuro: Option<String>,
     #[serde(default)]
     scroll_continuo: Option<String>,
+    #[serde(default)]
+    lectores: Option<String>,
 }
 
 /// ¿Es `path` una imagen de este blog? (para la cabecera)
@@ -1012,6 +1014,7 @@ pub(super) async fn ajustes_del_form(st: &AppState, blog: &Blog, f: &AppearanceF
         custom_css: if restaurar { old.custom_css } else { f.css.chars().take(20_000).collect() },
         posts_per_page: f.por_pagina,
         scroll_continuo: f.scroll_continuo.is_some(),
+        lectores: f.lectores.is_some(),
     };
     settings.normalizar();
     Ok((tema, settings))
@@ -1029,6 +1032,7 @@ pub async fn appearance(State(st): State<AppState>, Auth(s): Auth, Path(name): P
         .execute(&st.db)
         .await?;
     rebuild(&st, blog.id).await?;
+    super::lectores::olvidar(&blog.name);
     crate::versiones::despues(&st.db, blog.id, Some(s.user.id), "panel", None).await;
     crate::actividad::registrar(&st.db, "aspecto_cambiado", Some(s.user.id), Some(blog.id), tema).await;
     Ok(Redirect::to(&format!("/b/{}/aspecto?ok=guardado", blog.name)).into_response())

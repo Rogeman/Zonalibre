@@ -360,6 +360,9 @@ struct Totales {
     vistas: Vec<(NaiveDateTime, String, String, String)>,
     /// (día, blog, servicio) -> suscriptores que dice tener el lector de feeds
     feeds: HashMap<(NaiveDate, String, String), i64>,
+    /// (blog, ruta, IP) -> primer día que esa IP vio esa página (lectores de cada entrada, tabla
+    /// visit_readers). La IP solo vive en memoria: se guarda su huella.
+    lectores: HashMap<(String, String, String), NaiveDate>,
     /// (día, IP, blog) -> (páginas, robots, navegador). La IP solo vive en memoria: se guarda su huella.
     ips: HashMap<(NaiveDate, String, String), (i64, i64, String)>,
 }
@@ -424,6 +427,8 @@ impl Totales {
                 Some("c") => self.dim(dia, &l.blog, "tema", "Claro"),
                 _ => {}
             }
+            let primero = self.lectores.entry((l.blog.clone(), ruta.clone(), l.ip.clone())).or_insert(dia);
+            *primero = (*primero).min(dia);
             self.vistas.push((l.cuando, l.blog.clone(), l.ip.clone(), ruta));
             return;
         }
@@ -488,15 +493,16 @@ impl Totales {
             sqlx::query("INSERT INTO visit_feeds (day, blog, service, subscribers) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE subscribers = GREATEST(subscribers, VALUES(subscribers))")
                 .bind(dia).bind(blog).bind(servicio).bind(n).execute(&mut *tx).await?;
         }
-        let mut huellas: HashMap<&str, crate::geo::Huella> = HashMap::new();
+        let mut huellas: HashMap<String, crate::geo::Huella> = HashMap::new();
         for ((dia, ip, blog), (v, b, ua)) in &self.ips {
-            let h = huellas.entry(ip.as_str()).or_insert_with(|| crate::geo::huella(ip));
+            let h = huellas.entry(ip.clone()).or_insert_with(|| crate::geo::huella(ip));
             if h.hash.is_empty() {
                 continue;
             }
             sqlx::query("INSERT INTO visit_visitors (day, vhash, blog, views, bots, ua, country, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE views = views + VALUES(views), bots = bots + VALUES(bots), ua = VALUES(ua)")
                 .bind(dia).bind(&h.hash).bind(blog).bind(v).bind(b).bind(ua).bind(&h.pais).bind(&h.ciudad).execute(&mut *tx).await?;
         }
+        guardar_lectores(&mut tx, &self.lectores, &mut huellas).await?;
         // visitas: páginas seguidas del mismo visitante con menos de 30 minutos entre ellas
         let mut vistas = self.vistas;
         vistas.sort_by_key(|v| v.0);
@@ -552,6 +558,39 @@ impl Totales {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Quién ha visto cada página (visit_readers): una fila por blog, ruta y huella, con el primer día
+async fn guardar_lectores(
+    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    lectores: &HashMap<(String, String, String), NaiveDate>,
+    huellas: &mut HashMap<String, crate::geo::Huella>,
+) -> Result<()> {
+    for ((blog, ruta, ip), dia) in lectores {
+        let h = huellas.entry(ip.clone()).or_insert_with(|| crate::geo::huella(ip));
+        if h.hash.is_empty() {
+            continue;
+        }
+        sqlx::query("INSERT INTO visit_readers (blog, path, vhash, day) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE day = LEAST(day, VALUES(day))")
+            .bind(blog).bind(ruta).bind(&h.hash).bind(dia).execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+
+/// Rellena los lectores de cada entrada (visit_readers) con un log de Apache que ya se leyó antes
+/// (las copias rotadas, descomprimidas): solo eso, sin sumar visitas otra vez. Se puede repetir.
+pub async fn rellenar_lectores(db: &Db, texto: &str) -> Result<usize> {
+    let mut tot = Totales::default();
+    for l in texto.lines() {
+        if let Some(linea) = parse_linea(l) {
+            tot.sumar(&linea);
+        }
+    }
+    let mut tx = db.begin().await?;
+    let mut huellas = HashMap::new();
+    guardar_lectores(&mut tx, &tot.lectores, &mut huellas).await?;
+    tx.commit().await?;
+    Ok(tot.lectores.len())
 }
 
 /// Lee `desde` hasta la última línea completa. Devuelve (texto, nueva posición).
@@ -663,6 +702,30 @@ mod tests {
         // el «de dónde viene» con la dirección exacta, solo del que pidió la baliza
         let refs: Vec<_> = t.refs.iter().filter(|(k, _)| k.1 == "83.1.2.3").flat_map(|(_, v)| v.clone()).collect();
         assert_eq!(refs, vec![("google.com".to_string(), "google.com/".to_string())]);
+    }
+
+    #[test]
+    fn lectores_por_pagina() {
+        let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1";
+        let linea = |ip: &str, dia: &str, ruta: &str, ua: &str| {
+            parse_linea(&format!(r#"roge.zonalibre.org {ip} [{dia}/Nov/2026:19:02:01 +0100] "GET {ruta} HTTP/1.1" 200 43 "-" "{ua}""#)).unwrap()
+        };
+        let mut t = Totales::default();
+        for l in [
+            linea("83.1.2.3", "29", "/zl-visita.gif?p=/2026/11/a.html&s=m&t=c", ua),
+            linea("83.1.2.3", "28", "/zl-visita.gif?p=/2026/11/a.html&s=m&t=c", ua),
+            linea("83.1.2.4", "29", "/zl-visita.gif?p=/2026/11/a.html&s=m&t=c", ua),
+            linea("83.1.2.5", "29", "/zl-visita.gif?p=/2026/11/a.html&s=m&t=c", "Mozilla/5.0 (compatible; Googlebot/2.1)"),
+            linea("83.1.2.6", "29", "/2026/11/a.html", ua),
+            linea("83.1.2.7", "29", "/_lectores.json", ua),
+        ] {
+            t.sumar(&l);
+        }
+        let mut v: Vec<_> = t.lectores.iter().map(|((b, r, ip), d)| (b.as_str(), r.as_str(), ip.as_str(), d.to_string())).collect();
+        v.sort();
+        assert_eq!(v, vec![("roge", "/2026/11/a.html", "83.1.2.3", "2026-11-28".into()), ("roge", "/2026/11/a.html", "83.1.2.4", "2026-11-29".into())]);
+        // pedir el JSON de los lectores no es una página vista
+        assert_eq!(t.dias.values().sum::<i64>(), 3);
     }
 
     #[test]

@@ -936,6 +936,28 @@ if [ -n "$ZL_BIN" ]; then
   ok "estadísticas del autor: ?robots=0 también los oculta" 'e=$(curl -s $R -b $J1 "$P/b/prueba/estadisticas?dias=30&robots=0"); echo "$e" | grep -q "Páginas vistas</span><b>1<" && echo "$e" | grep -q "value=\"0\" checked"'
   ok "estadísticas del autor: desmarcar la casilla cuenta los disfrazados (2 páginas)" 'e=$(curl -s $R -b $J1 "$P/b/prueba/estadisticas?dias=30&filtro=1"); echo "$e" | grep -q "Páginas vistas</span><b>2<" && ! echo "$e" | grep -q "value=\"0\" checked" && echo "$e" | grep -q "dias=7&\(amp;\)\{0,1\}robots=1"'
   ok "estadísticas del autor: ?robots=1 cuenta los disfrazados" 'curl -s $R -b $J1 "$P/b/prueba/estadisticas?robots=1" | grep -q "Páginas vistas</span><b>2<"'
+  # lectores de cada entrada (opción de Aspecto): personas distintas, sin robots ni disfrazados
+  code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=clasico -d lateral=on -d listado=resumen -d por_pagina=2 -d lectores=on >/dev/null
+  LP=$(curl -s $R $F/)
+  ok "lectores: la portada carga el JS del panel y lleva un hueco vacío en cada tarjeta" 'echo "$LP" | grep -q "<script src=\"$P/static/lectores.js?v=[0-9a-f]\{10\}\" defer></script>" && echo "$LP" | grep -q "<span class=\"lectores\" data-ruta=\"/[0-9]\{4\}/[0-9]\{2\}/[^\"]*\.html\"></span></p>"'
+  LU=$(echo "$LP" | grep -o 'data-ruta="[^"]*"' | head -1 | sed 's/data-ruta="//;s/"//')
+  ok "lectores: la entrada lleva su hueco y el JS" 'e=$(curl -s $R "$F$LU"); echo "$e" | grep -q "<span class=\"lectores\" data-ruta=\"$LU\"></span>" && echo "$e" | grep -q "static/lectores.js"'
+  ok "lectores: el panel sirve el JS" '[ "$(curl -s $R -o /dev/null -w "%{http_code} %{content_type}" "$P/static/lectores.js")" = "200 application/javascript" ] && curl -s $R $P/static/lectores.js | grep -q "_lectores.json"'
+  ok "lectores: casilla marcada en Aspecto" 'curl -s $R -b $J1 $P/b/prueba/aspecto | grep -q "name=\"lectores\" checked"'
+  # la entrada: una persona, otra dos veces, el robot disfrazado y un Googlebot; y quien pide el JSON
+  UAI="Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1"
+  for ip in 198.51.100.9 198.51.100.10 198.51.100.10 192.0.2.50; do echo "prueba.zonalibre.org $ip [$H] \"GET /zl-visita.gif?p=$LU&s=m&t=c HTTP/1.1\" 200 43 \"-\" \"$UAI\" \"es-ES\"" >> $LG; done
+  echo "prueba.zonalibre.org 203.0.113.7 [$H] \"GET /zl-visita.gif?p=$LU&s=o&t=c HTTP/1.1\" 200 43 \"-\" \"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)\"" >> $LG
+  for i in 1 2 3; do echo "prueba.zonalibre.org 198.51.100.11 [$H] \"GET /_lectores.json HTTP/1.1\" 200 30 \"$F$LU\" \"$UAI\" \"es-ES\"" >> $LG; done
+  $ZL_BIN ingest-log --file $LG >/dev/null
+  ok "lectores: el JSON cuenta personas distintas (2 en la entrada, 1 en la portada), sin robots" '[ "$(curl -s $R $F/_lectores.json)" = "{\"/\":1,\"$LU\":2}" ]'
+  ok "lectores: JSON público 5 minutos" 'h=$(curl -s $R -D - -o /dev/null $F/_lectores.json); echo "$h" | grep -qi "^cache-control: public, max-age=300" && echo "$h" | grep -qi "^content-type: application/json" && ! echo "$h" | grep -qi "^set-cookie"'
+  ok "lectores: pedir el JSON no suma visitas (4 páginas de personas, ninguna del JSON)" 'curl -s $R -b $J1 $P/b/prueba/estadisticas | grep -q "Páginas vistas</span><b>4<"'
+  ok "lectores: rellenar con un log ya leído no suma visitas" '$ZL_BIN rellenar-lectores $LG | grep -q "lectores (blog, página, visitante) guardados" && curl -s $R -b $J1 $P/b/prueba/estadisticas | grep -q "Páginas vistas</span><b>4<"'
+  code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=clasico -d lateral=on -d listado=resumen -d por_pagina=2 >/dev/null
+  ok "lectores: sin la opción, ni hueco ni JS, y el JSON no existe" 'p=$(curl -s $R $F/); ! echo "$p" | grep -q "class=\"lectores\"\|<script" && [ "$(code $F/_lectores.json)" = 404 ]'
+  VT=$(curl -s $R -b $J1 $P/b/prueba/historial | grep -o '/historial/[0-9]*/volver' | sed -n 2p | grep -o '[0-9]*')
+  code -b $J1 -X POST $P/b/prueba/historial/$VT/volver -d csrf=$T >/dev/null
   # importar-html-mt: blog viejo de Movable Type del que solo queda el HTML (carpeta FALSA hecha aquí, en latin-1)
   HV=$S/viejo/htmlviejo; mkdir -p $HV/archives
   python3 - "$HV" <<'PY'

@@ -78,3 +78,4 @@ h1,h2,h3,.titulo-blog,.entrada-titulo{font-family:var(--fuente-titulos,var(--fue
 /* Direcciones largas y títulos de una sola palabra: que no ensanchen la página en el móvil */
 .titulo-blog,.entrada-titulo,.cuerpo,.comentario-cuerpo,.lateral{overflow-wrap:anywhere}
 @media (max-width:600px){.cabecera .titulo-blog{font-size:clamp(1.5em,8vw,2.2em)}}
+.lectores-n{white-space:nowrap}

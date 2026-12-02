@@ -9,7 +9,7 @@
   {% if p.imagen %}<a class="tarjeta-imagen" href="{{ p.url }}" tabindex="-1">{% if p.video_crudo %}<video src="{{ p.imagen }}" muted playsinline preload="metadata" aria-hidden="true"></video>{% else %}<img src="{{ p.imagen }}" alt="" loading="lazy">{% endif %}{% if p.imagen_video %}<span class="tarjeta-play" aria-hidden="true">▶</span>{% endif %}</a>{% endif %}
   <div class="tarjeta-dentro">
     <h2 class="entrada-titulo"><a href="{{ p.url }}">{{ p.title|titulo }}</a></h2>
-    <p class="fecha">{{ p.date }}{% if p.author %} · {{ p.author }}{% endif %}</p>
+    <p class="fecha">{{ p.date }}{% if p.author %} · {{ p.author }}{% endif %}{% if lectores_js %}<span class="lectores" data-ruta="{{ p.url }}"></span>{% endif %}</p>
     <p class="resumen">{{ p.excerpt }}</p>
     <a class="seguir-leyendo" href="{{ p.url }}">Leer →</a>
   </div>
@@ -26,7 +26,7 @@
 {% for p in posts %}
 <article class="entrada">
   <h2 class="entrada-titulo"><a href="{{ p.url }}">{{ p.title|titulo }}</a></h2>
-  <p class="fecha">{{ p.date }}{% if p.author %} · {{ p.author }}{% endif %}{% if p.categorias %} · {% for c in p.categorias %}<a class="categoria" href="{{ c.url }}">{{ c.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p>
+  <p class="fecha">{{ p.date }}{% if p.author %} · {{ p.author }}{% endif %}{% if lectores_js %}<span class="lectores" data-ruta="{{ p.url }}"></span>{% endif %}{% if p.categorias %} · {% for c in p.categorias %}<a class="categoria" href="{{ c.url }}">{{ c.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p>
   <div class="cuerpo">{{ p.html|safe }}</div>
   {% if p.more_html %}<p class="seguir-leyendo"><a href="{{ p.url }}#seguir-leyendo">Seguir leyendo «{{ p.title|sin_html }}» →</a></p>{% endif %}
   <p class="pie-entrada"><a href="{{ p.url }}">Enlace permanente</a>{% if p.comments_enabled or p.comment_count %} · <a href="{{ p.url }}#comentarios">{{ p.comment_count }} comentario{% if p.comment_count != 1 %}s{% endif %}</a>{% endif %}</p>

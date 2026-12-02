@@ -301,6 +301,7 @@ fn nombre_ajuste(k: &str) -> &str {
         "listado" => "portada",
         "oscuro" => "modo oscuro",
         "scroll_continuo" => "scroll continuo",
+        "lectores" => "lectores de cada entrada",
         otro => otro,
     }
 }

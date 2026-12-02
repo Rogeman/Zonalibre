@@ -4,7 +4,7 @@
 {% block main %}
 <article class="entrada">
   <h1 class="entrada-titulo">{{ post.title|titulo }}</h1>
-  <p class="fecha">{{ post.date }}{% if post.author %} · {{ post.author }}{% endif %}{% if post.categorias %} · {% for c in post.categorias %}<a class="categoria" href="{{ c.url }}">{{ c.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p>
+  <p class="fecha">{{ post.date }}{% if post.author %} · {{ post.author }}{% endif %}{% if lectores_js %}<span class="lectores" data-ruta="{{ post.url }}"></span>{% endif %}{% if post.categorias %} · {% for c in post.categorias %}<a class="categoria" href="{{ c.url }}">{{ c.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p>
   <div class="cuerpo">{{ post.html|safe }}{% if post.more_html %}<div id="seguir-leyendo"></div>{{ post.more_html|safe }}{% endif %}</div>
 </article>
 
