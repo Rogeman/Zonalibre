@@ -114,6 +114,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/importar/{red}/ficheros", get(importar::ficheros))
         .route("/b/{blog}/importar/{red}/trozo", post(importar::trozo).layer(axum::extract::DefaultBodyLimit::max(importar::MAX_TROZO + 1024)))
         .route("/b/{blog}/importar/{red}/listo", post(importar::listo))
+        .route("/b/{blog}/importar/{red}/miniatura/{parte}/{indice}", get(importar::miniatura))
         .route("/admin", get(admin::blogs))
         .route("/admin/usuarios", get(admin::usuarios))
         .route("/admin/monitor", get(monitor::monitor))

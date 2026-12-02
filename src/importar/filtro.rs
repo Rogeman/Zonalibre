@@ -36,6 +36,9 @@ pub struct Filtro {
     pub desde: String,
     #[serde(default)]
     pub hasta: String,
+    /// página de la lista (la vista previa va de 50 en 50)
+    #[serde(default)]
+    pub pagina: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

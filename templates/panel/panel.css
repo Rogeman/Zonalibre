@@ -216,6 +216,28 @@ body.con-vista-ampliada{overflow:hidden}
 .zips-subidos{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;margin:0 0 16px}
 table.importar td{vertical-align:top}
 table.importar tr.ya{opacity:.6}
+.posts-imp{list-style:none;padding:0;margin:0}
+.post-imp{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--linea);border-radius:8px;margin:0 0 10px;background:var(--carta)}
+.post-imp>input[type=checkbox]{flex:none;width:18px;height:18px;margin:3px 0 0}
+.post-imp.ya,.post-imp.fuera{opacity:.7}
+.cuerpo-post{flex:1;min-width:0}
+.titulo-post{display:block;margin:0;font-weight:600;overflow-wrap:anywhere}
+.meta-post{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin:4px 0}
+.etiqueta.entra{border-color:var(--ok);color:var(--ok)}
+.etiqueta.fuera{border-color:var(--acento);color:var(--acento)}
+.minis{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
+.mini{position:relative;width:72px;height:72px;border-radius:6px;overflow:hidden;background:var(--fondo);border:1px solid var(--linea);flex:none;display:flex;align-items:center;justify-content:center}
+.mini img{width:100%;height:100%;object-fit:cover;display:block}
+.mini.video::after{content:"▶";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;text-shadow:0 1px 3px #000;background:rgba(0,0,0,.25)}
+.mini.mas{font-weight:600;color:var(--suave)}
+.texto-post{margin:6px 0;white-space:pre-line;overflow-wrap:anywhere}
+details.texto-post summary{cursor:pointer;list-style:none}details.texto-post summary::-webkit-details-marker{display:none}
+.ver-mas,.ver-menos{color:var(--acento);white-space:nowrap}
+details.texto-post .ver-menos,details.texto-post[open] .ver-mas,details.texto-post[open] .corto{display:none}
+details.texto-post[open] .ver-menos{display:inline}
+.tarjeta-enlace{display:flex;flex-direction:column;gap:2px;border:1px solid var(--linea);border-left:3px solid var(--acento);border-radius:6px;padding:6px 10px;margin:6px 0;overflow-wrap:anywhere}
+.tarjeta-enlace .dominio{font-size:12px;color:var(--suave);text-transform:uppercase;letter-spacing:.03em}
+.mas-filas{text-align:center;margin:6px 0 20px}
 .filtro-importar h3{margin-top:0}
 .filtro-importar fieldset{border:0;padding:0;margin:0}.filtro-importar legend{font-weight:600;padding:0;margin:0 0 6px}
 .filtro-importar fieldset label{font-weight:400;margin:6px 0}

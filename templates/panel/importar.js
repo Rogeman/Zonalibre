@@ -250,23 +250,68 @@
   // para las pruebas
   window.zlImportar = { escoger: escoger, subirFicheros: subirFicheros };
 
-  // marcar todas / ninguna / las propuestas
+  // el filtro se aplica en cuanto se cambia algo
+  var ff = document.getElementById("filtro");
+  if (ff) {
+    ff.addEventListener("change", function () { ff.submit(); });
+  }
+
+  // miniatura que no se pudo hacer (vídeo sin póster…): queda el recuadro, sin icono de imagen rota
+  document.addEventListener("error", function (e) {
+    var t = e.target;
+    if (t && t.tagName === "IMG" && t.parentNode && t.parentNode.classList.contains("mini")) t.style.visibility = "hidden";
+  }, true);
+
+  // marcar / desmarcar las de la lista, volver al filtro, y cuántas se importarán (las que pasan el
+  // filtro, más o menos lo cambiado a mano en las que se han visto)
   var fi = document.getElementById("form-importar");
   if (!fi) return;
-  var casillas = Array.prototype.slice.call(fi.querySelectorAll("input[name=p]:not([disabled])"));
+  var entran = parseInt(fi.getAttribute("data-entran"), 10) || 0;
   var contador = document.getElementById("contador");
+  function casillas() {
+    return Array.prototype.slice.call(fi.querySelectorAll("input[name=p]:not([disabled])"));
+  }
   function contar() {
-    var n = casillas.filter(function (c) { return c.checked; }).length;
-    contador.textContent = n + " marcadas";
+    var n = entran;
+    casillas().forEach(function (c) {
+      var propuesta = c.hasAttribute("data-propuesta");
+      if (c.checked && !propuesta) n++;
+      if (!c.checked && propuesta) n--;
+    });
+    contador.textContent = "Se importarán " + n;
   }
   fi.addEventListener("change", contar);
   Array.prototype.forEach.call(fi.querySelectorAll("[data-marcar]"), function (b) {
     b.addEventListener("click", function () {
       var modo = b.getAttribute("data-marcar");
-      casillas.forEach(function (c) {
+      casillas().forEach(function (c) {
         c.checked = modo === "todas" || (modo === "propuestas" && c.hasAttribute("data-propuesta"));
       });
       contar();
+    });
+  });
+  // «Ver más»: trae la página siguiente y la añade a la lista, sin perder lo marcado
+  fi.addEventListener("click", function (e) {
+    var a = e.target.closest ? e.target.closest("#mas-filas") : null;
+    if (!a) return;
+    e.preventDefault();
+    a.textContent = "Cargando…";
+    fetch(a.href, { credentials: "same-origin" }).then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.text();
+    }).then(function (html) {
+      var doc = new DOMParser().parseFromString(html, "text/html");
+      var lista = document.getElementById("filas");
+      Array.prototype.forEach.call(doc.querySelectorAll("#filas > li"), function (li) {
+        lista.appendChild(document.importNode(li, true));
+      });
+      var otro = doc.getElementById("mas-filas");
+      var p = a.parentNode;
+      if (otro) p.parentNode.replaceChild(document.importNode(otro.parentNode, true), p);
+      else p.parentNode.removeChild(p);
+      contar();
+    }).catch(function () {
+      window.location.href = a.href;
     });
   });
   contar();

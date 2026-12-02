@@ -132,25 +132,116 @@ pub async fn inicio(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
     page("importar_inicio.html", context! { blog => Serde(&blog), role => role, de_mt => de_mt, ..base(&st, &s).await? })
 }
 
+/// Publicaciones por página en la vista previa (el resto, con «Ver más»)
+const POR_PAGINA: usize = 50;
+
 #[derive(Serialize)]
 struct Fila {
+    /// número de la publicación en la lista (para los id de las casillas)
+    n: usize,
     clave: String,
     fecha: String,
     titulo: String,
-    extracto: String,
+    /// comienzo del texto (unas 3 líneas) y, si hay más, el texto entero
+    corto: String,
+    largo: Option<String>,
+    /// «Con foto», «Con vídeo», «Enlace» o «Texto»
+    tipo: &'static str,
+    /// miniaturas (dirección, es vídeo) de hasta 4 fotos o vídeos, y cuántos más hay
+    minis: Vec<(String, bool)>,
+    mas: usize,
     fotos: usize,
     videos: usize,
     faltan: usize,
+    /// tarjeta del primer enlace: dominio y título
+    enlace: Option<(String, String)>,
     enlaces: usize,
     comentarios: usize,
     categorias: String,
     borrador: bool,
-    descartar: Option<&'static str>,
     ya: bool,
     /// entra con el filtro elegido
     entra: bool,
     /// por qué no entra
     motivo: Option<String>,
+}
+
+/// Para la URL: todo lo que no es letra o número ASCII, en %XX
+fn cod(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// El filtro en la URL (para «Ver más»), acabado en «&» si hay algo
+fn consulta(f: &imp::filtro::Filtro) -> String {
+    let mut q = String::new();
+    for (k, v) in [("filtro", &f.filtro), ("foto", &f.foto), ("enlace", &f.enlace), ("texto", &f.texto)] {
+        if v.is_some() {
+            q.push_str(&format!("{k}=1&"));
+        }
+    }
+    for (k, v) in [("excluir", &f.excluir), ("solo", &f.solo), ("desde", &f.desde), ("hasta", &f.hasta)] {
+        if !v.trim().is_empty() {
+            q.push_str(&format!("{k}={}&", cod(v.trim())));
+        }
+    }
+    q
+}
+
+/// «https://www.ejemplo.org/x» -> «ejemplo.org»
+fn dominio(url: &str) -> String {
+    let h = url.split_once("://").map(|x| x.1).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("");
+    h.strip_prefix("www.").unwrap_or(h).chars().take(80).collect()
+}
+
+fn fila(n: usize, p: &Publicacion, blog: &Blog, red: Red, ya: bool, fuera: Option<imp::filtro::Fuera>) -> Fila {
+    let fotos_zip = p.medios.iter().filter(|m| m.tipo == Tipo::Foto).count();
+    let videos = p.medios.len() - fotos_zip;
+    let t = imp::filtro::tipos(p);
+    let tipo = if t.foto && fotos_zip == 0 && p.fotos.is_empty() && videos > 0 {
+        "Con vídeo"
+    } else if t.foto {
+        "Con foto"
+    } else if t.enlace {
+        "Enlace"
+    } else {
+        "Texto"
+    };
+    let texto: String = imp::texto_plano(p).trim().chars().take(4000).collect();
+    let (corto, largo) = if texto.chars().count() > 240 || texto.lines().count() > 3 {
+        let mut c: String = texto.lines().take(3).collect::<Vec<_>>().join("\n").chars().take(240).collect();
+        c.push('…');
+        (c, Some(texto))
+    } else {
+        (texto, None)
+    };
+    let titulo = imp::titulo(p);
+    // si el texto es solo lo que ya dice el título, no se repite
+    let corto = if largo.is_none() && corto.split_whitespace().eq(titulo.split_whitespace()) { String::new() } else { corto };
+    let con_zip: Vec<_> = p.medios.iter().filter_map(|m| m.ubicacion.map(|u| (url_miniatura(blog, red, u), m.tipo == Tipo::Video))).collect();
+    let minis: Vec<(String, bool)> = con_zip.into_iter().take(4).collect();
+    let total_medios = p.medios.len() + p.fotos.len();
+    Fila {
+        n,
+        clave: p.clave.clone(),
+        fecha: generator::fecha_larga(&p.fecha),
+        titulo,
+        corto,
+        largo,
+        tipo,
+        mas: total_medios.saturating_sub(minis.len()),
+        minis,
+        fotos: fotos_zip + p.fotos.len(),
+        videos,
+        faltan: p.medios.iter().filter(|m| m.ubicacion.is_none()).count(),
+        enlace: p.enlaces.first().map(|e| (dominio(&e.url), e.nombre.clone())),
+        enlaces: p.enlaces.len(),
+        comentarios: p.comentarios.len(),
+        categorias: p.categorias.join(", "),
+        borrador: p.borrador,
+        ya,
+        entra: fuera.is_none(),
+        motivo: fuera.map(|f| f.motivo),
+    }
 }
 
 /// 1320 -> «1.320»
@@ -201,6 +292,9 @@ pub async fn pagina(
     let mut avisos: Vec<String> = Vec::new();
     let mut resumen = Resumen::default();
     let mut otras_fuera: Vec<(String, String)> = Vec::new();
+    let (mut total, mut propuestas, mut faltan) = (0usize, 0usize, 0usize);
+    let pagina_n = filtro.pagina.unwrap_or(1).clamp(1, 100_000);
+    let inicio = (pagina_n - 1) * POR_PAGINA;
     if !ps.is_empty() && !prog.as_ref().is_some_and(|p| p.activo) {
         let ps2 = ps.clone();
         let leido = tokio::task::spawn_blocking(move || -> anyhow::Result<_> { red.leer(&mut imp::abrir(&ps2)?) }).await?;
@@ -247,25 +341,12 @@ pub async fn pagina(
                             }
                         }
                     }
-                    let fotos_zip = p.medios.iter().filter(|m| m.tipo == Tipo::Foto).count();
-                    let fotos = fotos_zip + p.fotos.len();
-                    filas.push(Fila {
-                        clave: p.clave.clone(),
-                        fecha: generator::fecha_larga(&p.fecha),
-                        titulo: imp::titulo(p),
-                        extracto: imp::extracto(p),
-                        fotos,
-                        videos: p.medios.len() - fotos_zip,
-                        faltan: p.medios.iter().filter(|m| m.ubicacion.is_none()).count(),
-                        enlaces: p.enlaces.len(),
-                        comentarios: p.comentarios.len(),
-                        categorias: p.categorias.join(", "),
-                        borrador: p.borrador,
-                        descartar: p.descartar,
-                        ya: es_ya,
-                        entra: fuera.is_none(),
-                        motivo: fuera.map(|f| f.motivo),
-                    });
+                    total += 1;
+                    propuestas += (p.descartar.is_none() && !es_ya) as usize;
+                    faltan += p.medios.iter().filter(|m| m.ubicacion.is_none()).count();
+                    if total > inicio && filas.len() < POR_PAGINA {
+                        filas.push(fila(total - 1, p, &blog, red, es_ya, fuera));
+                    }
                 }
             }
         }
@@ -278,22 +359,85 @@ pub async fn pagina(
         resumen.no.push(x);
     }
     resumen.grupos.sort_by(|a, b| b.1.cmp(&a.1));
-    resumen.total = miles(filas.len());
+    resumen.total = miles(total);
     resumen.entran = miles(resumen.n_entran);
     let c = filtro.criterio();
-    let propuestas = filas.iter().filter(|f| f.descartar.is_none() && !f.ya).count();
-    let faltan = filas.iter().map(|f| f.faltan).sum::<usize>();
+    let q = consulta(&filtro);
     page("importar.html", context! {
         blog => Serde(&blog), role => role, red => red.id(), red_nombre => red.nombre(), admite_xml => red.admite_xml(),
         filas => Serde(&filas), propuestas => propuestas, faltan => faltan, resumen => Serde(&resumen),
         f_foto => c.tipos.foto, f_enlace => c.tipos.enlace, f_texto => c.tipos.texto,
         f_excluir => filtro.excluir, f_solo => filtro.solo, f_desde => c.desde.map(|d| d.to_string()), f_hasta => c.hasta.map(|d| d.to_string()),
-        filtrado => filtro.filtro.is_some(),
+        filtrado => filtro.filtro.is_some(), total => total, pagina => pagina_n,
+        siguiente => (inicio + filas.len() < total).then_some(pagina_n + 1), desde_n => inicio, consulta => q,
         partes => ps.len(), mb => tamano(&ps) / (1024 * 1024),
         a_medias => recibidos(&dir).iter().map(|x| x.2).sum::<u64>() / (1024 * 1024), avisos => avisos, progreso => Serde(&prog),
         max_gb => MAX_PARTE / (1024 * 1024 * 1024), puede_mas => ps.len() < MAX_PARTES,
         ..base(&st, &s).await?
     })
+}
+
+/// Miniaturas que se hacen a la vez (el resto espera)
+static HACIENDO_MINIATURAS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(3));
+
+/// Dirección de la miniatura de un medio de lo subido
+fn url_miniatura(blog: &Blog, red: Red, (parte, i): (usize, usize)) -> String {
+    format!("/b/{}/importar/{}/miniatura/{parte}/{i}", blog.name, red.id())
+}
+
+/// GET /b/{blog}/importar/{red}/miniatura/{parte}/{indice}: miniatura de una foto o vídeo de lo subido,
+/// solo para quien lo subió (la carpeta es suya). Se hace una vez y se guarda junto a lo subido, así
+/// que se borra con ello (al importar, al cancelar o a los 3 días de abandono).
+pub async fn miniatura(
+    State(st): State<AppState>,
+    Auth(s): Auth,
+    Path((name, red, parte, indice)): Path<(String, String, usize, usize)>,
+) -> R {
+    let red = red_de(&red)?;
+    let (blog, _role) = access(&st, &s, &name).await?;
+    let dir = carpeta(&st, &blog, s.user.id, red);
+    let ps = partes(&dir);
+    if parte >= ps.len() || ps.iter().any(|p| p.extension().is_some_and(|e| e == "xml")) {
+        return Err(AppError::NotFound);
+    }
+    let cache = dir.join("miniaturas");
+    let fichero = cache.join(format!("{parte}-{indice}.jpg"));
+    let fallo = cache.join(format!("{parte}-{indice}.fallo"));
+    let servir = |b: Vec<u8>| {
+        ([(axum::http::header::CONTENT_TYPE, "image/jpeg"), (axum::http::header::CACHE_CONTROL, "private, max-age=86400")], b).into_response()
+    };
+    if let Ok(b) = tokio::fs::read(&fichero).await {
+        return Ok(servir(b));
+    }
+    if fallo.exists() {
+        return Err(AppError::NotFound);
+    }
+    let _turno = HACIENDO_MINIATURAS.acquire().await?;
+    if let Ok(b) = tokio::fs::read(&fichero).await {
+        return Ok(servir(b));
+    }
+    let (c2, f2, x2) = (cache.clone(), fichero.clone(), fallo.clone());
+    let hecha = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        std::fs::create_dir_all(&c2)?;
+        let mut f = imp::abrir(&ps)?;
+        match imp::miniatura(&mut f.zips, (parte, indice), &c2) {
+            Ok(b) => {
+                let tmp = f2.with_extension("tmp");
+                std::fs::write(&tmp, &b)?;
+                std::fs::rename(&tmp, &f2)?;
+                Ok(b)
+            }
+            Err(e) => {
+                let _ = std::fs::write(&x2, b"");
+                Err(e)
+            }
+        }
+    })
+    .await?;
+    match hecha {
+        Ok(b) => Ok(servir(b)),
+        Err(_) => Err(AppError::NotFound),
+    }
 }
 
 /// POST /b/{blog}/importar/{red}/subir (multipart: csrf, archivo). Se escribe en disco a trozos.
@@ -609,8 +753,31 @@ pub struct ImportarForm {
     csrf: String,
     #[serde(default)]
     estado: String,
+    /// casillas marcadas
     #[serde(default)]
     p: Vec<String>,
+    /// «1»: se importan las que pasan el filtro (abajo), más las marcadas a mano en `p` y menos las
+    /// que se vieron (`visto`) y se dejaron sin marcar. Así vale aunque la lista vaya por páginas.
+    #[serde(default)]
+    por_filtro: Option<String>,
+    #[serde(default)]
+    visto: Vec<String>,
+    #[serde(default)]
+    filtro: Option<String>,
+    #[serde(default)]
+    foto: Option<String>,
+    #[serde(default)]
+    enlace: Option<String>,
+    #[serde(default)]
+    texto: Option<String>,
+    #[serde(default)]
+    excluir: String,
+    #[serde(default)]
+    solo: String,
+    #[serde(default)]
+    desde: String,
+    #[serde(default)]
+    hasta: String,
 }
 
 /// POST /b/{blog}/importar/{red}/importar (csrf, estado=borrador|publicar|original, p=clave…)
@@ -628,7 +795,40 @@ pub async fn importar(
     if partes(&dir).is_empty() {
         return Err(bad("Primero sube el fichero."));
     }
-    let claves: HashSet<String> = f.p.into_iter().filter(|c| c.starts_with(red.prefijo()) && c.len() <= 64).collect();
+    let vale = |c: &String| c.starts_with(red.prefijo()) && c.len() <= 64;
+    let marcadas: HashSet<String> = f.p.into_iter().filter(vale).collect();
+    let claves: HashSet<String> = if f.por_filtro.is_some() {
+        let filtro = imp::filtro::Filtro {
+            filtro: f.filtro,
+            foto: f.foto,
+            enlace: f.enlace,
+            texto: f.texto,
+            excluir: f.excluir,
+            solo: f.solo,
+            desde: f.desde,
+            hasta: f.hasta,
+            pagina: None,
+        };
+        let ps = partes(&dir);
+        let exp = tokio::task::spawn_blocking(move || red.leer(&mut imp::abrir(&ps)?)).await??;
+        let ya: HashSet<String> = sqlx::query_scalar("SELECT import_key FROM posts WHERE blog_id = ? AND import_key LIKE ?")
+            .bind(blog.id)
+            .bind(format!("{}%", red.prefijo()))
+            .fetch_all(&st.db)
+            .await?
+            .into_iter()
+            .collect();
+        let c = filtro.criterio();
+        let quitadas: HashSet<String> = f.visto.into_iter().filter(|v| vale(v) && !marcadas.contains(v)).collect();
+        exp.publicaciones
+            .iter()
+            .filter(|p| c.fuera(p, ya.contains(&p.clave)).is_none() && !quitadas.contains(&p.clave))
+            .map(|p| p.clave.clone())
+            .chain(marcadas)
+            .collect()
+    } else {
+        marcadas
+    };
     if claves.is_empty() {
         return Err(bad("No has marcado ninguna publicación."));
     }

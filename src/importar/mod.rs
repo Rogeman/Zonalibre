@@ -424,16 +424,6 @@ pub fn titulo(p: &Publicacion) -> String {
     }
 }
 
-/// Comienzo del texto, en una línea (para la vista previa)
-pub fn extracto(p: &Publicacion) -> String {
-    let t = texto_plano(p).split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut e: String = t.chars().take(240).collect();
-    if t.chars().count() > 240 {
-        e.push('…');
-    }
-    e
-}
-
 /// Medio ya guardado en el blog: URL y, si es foto, su tamaño.
 pub struct MedioGuardado {
     pub url: String,
@@ -606,6 +596,35 @@ pub fn copiar_video(zips: &mut Zips, (parte, i): (usize, usize), destino: &Path)
     }
     out.sync_all()?;
     Ok((n, ext))
+}
+
+/// Lado mayor de las miniaturas de la vista previa
+pub const LADO_MINIATURA: u32 = 200;
+
+/// Miniatura en JPEG (lado mayor 200 px) de una foto del zip o del póster de un vídeo (con ffmpeg),
+/// para la vista previa. Bloqueante. `tmp`: carpeta donde dejar un momento el vídeo.
+pub fn miniatura(zips: &mut Zips, loc: (usize, usize), tmp: &Path) -> Result<Vec<u8>> {
+    let nombre = zips.get_mut(loc.0).context("parte")?.by_index(loc.1)?.name().to_string();
+    let img = if es_video(&nombre) {
+        let v = tmp.join(format!("video-{}-{}.tmp", loc.0, loc.1));
+        let r = copiar_video(zips, loc, &v).and_then(|(_, ext)| {
+            let con_ext = v.with_extension(ext);
+            std::fs::rename(&v, &con_ext)?;
+            let r = crate::poster::fotograma(&con_ext);
+            let _ = std::fs::remove_file(&con_ext);
+            r
+        });
+        let _ = std::fs::remove_file(&v);
+        image::load_from_memory(&r?)?
+    } else if es_foto(&nombre) {
+        image::load_from_memory(&leer_foto(zips, loc)?)?
+    } else {
+        bail!("no es una foto ni un vídeo");
+    };
+    let m = img.thumbnail(LADO_MINIATURA, LADO_MINIATURA).to_rgb8();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 78).encode_image(&m)?;
+    Ok(out)
 }
 
 #[cfg(test)]

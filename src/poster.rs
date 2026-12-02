@@ -85,7 +85,7 @@ pub fn hay_ffmpeg() -> bool {
 /// Un fotograma representativo del vídeo, en PNG: el más típico de los primeros (filtro
 /// `thumbnail`, que evita los negros del principio) a partir del segundo 1; si el vídeo dura
 /// menos, desde el principio.
-fn fotograma(video: &Path) -> Result<Vec<u8>> {
+pub(crate) fn fotograma(video: &Path) -> Result<Vec<u8>> {
     let fmt = formato(video).context("no es un vídeo")?;
     if !hay_ffmpeg() {
         bail!("no está ffmpeg");

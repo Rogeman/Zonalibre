@@ -662,7 +662,7 @@ ok "lo que no es un zip se rechaza" 'curl -s $R -b $J1 -F csrf=$T -F archivo=@$S
 ok "subir el zip" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/facebook/subir)" = 303 ]'
 V=$(curl -s $R -b $J1 $P/b/prueba/importar/facebook)
 ok "vista previa con las tildes bien" 'echo "$V" | grep -q "Día de playa en Llanes con Amiga Falsa" && ! echo "$V" | grep -q "Ã"'
-ok "vista previa: foto de perfil y «está con» sin marcar" 'echo "$V" | grep -q "sin marcar: cambio de foto del perfil" && echo "$V" | grep -q "sin marcar: solo dice con quién estabas"'
+ok "vista previa: foto de perfil y «está con» sin marcar" 'echo "$V" | grep -q "Fuera: cambio de foto del perfil" && echo "$V" | grep -q "Fuera: solo dice con quién estabas"'
 ok "vista previa: 4 marcadas de 6" '[ "$(echo "$V" | grep -c "name=\"p\" value=\"fb-")" = 6 ] && [ "$(echo "$V" | grep -o "value=\"fb-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | wc -l | tr -d " ")" = 4 ]'
 ok "no lee comentarios ni publicaciones de otras personas" '! echo "$V" | grep -q "COMENTARIO-AJENO\|PUBLICACION-AJENA"'
 FBK=$(echo "$V" | grep -o "value=\"fb-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
@@ -725,15 +725,35 @@ ok "filtro: «Felicitaciones» no es «felicidades» y la foto con texto entra" 
 ok "filtro: el formulario recuerda lo elegido" 'echo "$VF" | grep -q "value=\"felicidades, feliz cumpleaños\"" && ! echo "$VF" | grep -q "name=\"enlace\" value=\"1\" checked"'
 ok "filtro: solo las que contengan una palabra" 'fbv --data-urlencode solo=naranco | grep -q "Se importarán 1 de 7 publicaciones"'
 ok "filtro: por fechas" 'fbv --data-urlencode desde=2016-04-09 --data-urlencode hasta=2016-04-11 | grep -q "Se importarán 3 de 7 publicaciones"'
-FK=$(echo "$VF" | grep -o "value=\"fb-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
-code -b $J1 -X POST $P/b/prueba/importar/facebook/importar -d csrf=$T -d estado=publicar $FK >/dev/null
-ok "filtro: entran solo las 3 filtradas" 'fbfin && curl -s $R -b $J1 $P/b/prueba/importar/facebook | grep -q "3 entradas nuevas publicadas" && [ "$(find data/sites/prueba/2016/04 -name "*.html" ! -name "index.html" | wc -l | tr -d " ")" = 3 ] && ! grep -rqi "felicidades\|feliz cumple" data/sites/prueba/2016'
+MINI=$(echo "$V" | grep -o "/b/prueba/importar/facebook/miniatura/[0-9]*/[0-9]*" | head -1)
+ok "vista previa: miniatura de la foto, perezosa, que solo ve quien la subió" '[ -n "$MINI" ] && echo "$V" | grep -q "src=\"$MINI\" alt=\"\" loading=\"lazy\"" && [ "$(curl -s $R -b $J1 -o /dev/null -w "%{http_code} %{content_type}" $P$MINI)" = "200 image/jpeg" ] && c=$(code -b $J2 $P$MINI) && { [ "$c" = 403 ] || [ "$c" = 404 ]; } && [ "$(code $P$MINI)" != 200 ] && [ -n "$(find data/importaciones -path "*miniaturas*" -name "*.jpg")" ]'
+ok "vista previa: miniatura de algo que no es foto -> 404" '[ "$(code -b $J1 $P/b/prueba/importar/facebook/miniatura/0/0)" = 404 ] && [ "$(code -b $J1 $P/b/prueba/importar/facebook/miniatura/9/0)" = 404 ]'
+ok "vista previa: tipo, si entra o por qué no, tarjeta del enlace" 'echo "$V" | grep -q "class=\"etiqueta\">Con foto<" && echo "$V" | grep -q "class=\"etiqueta\">Enlace<" && echo "$V" | grep -q "class=\"etiqueta\">Texto<" && echo "$VF" | grep -q "etiqueta entra\">Entra<" && echo "$VF" | grep -q "Fuera: contiene «felicidades»" && echo "$V" | grep -q "<span class=\"dominio\">ejemplo.org</span><b>Otra noticia</b>"'
+NARANCO=$(echo "$VF" | grep "Naranco" | grep -o "name=\"p\" value=\"fb-[0-9a-f]*\"" | head -1 | sed 's/.*value="//;s/"$//')
+code -b $J1 -X POST $P/b/prueba/importar/facebook/importar -d csrf=$T -d estado=publicar -d por_filtro=1 -d filtro=1 -d foto=1 -d texto=1 --data-urlencode "excluir=felicidades, feliz cumpleaños" -d visto=$NARANCO >/dev/null
+ok "filtro: importa lo que pasa el filtro menos lo desmarcado a mano" '[ -n "$NARANCO" ] && fbfin && curl -s $R -b $J1 $P/b/prueba/importar/facebook | grep -q "2 entradas nuevas publicadas" && [ "$(find data/sites/prueba/2016/04 -name "*.html" ! -name "index.html" | wc -l | tr -d " ")" = 2 ] && ! grep -rqi "felicidades\|feliz cumple\|naranco" data/sites/prueba/2016'
+ok "las miniaturas se borran al terminar" '[ -z "$(find data/importaciones -path "*miniaturas*" 2>/dev/null)" ]'
 code -b $J1 -F csrf=$T -F archivo=@$S/fbf.zip $P/b/prueba/importar/facebook/subir >/dev/null
 VE=$(fbv --data-urlencode filtro=1 --data-urlencode enlace=1)
-ok "filtro: otra vez con solo enlaces, las ya importadas no cuentan" 'echo "$VE" | grep -q "Se importarán 2 de 7 publicaciones" && [ "$(echo "$VE" | grep -c "ya importada")" -ge 3 ]'
+ok "filtro: otra vez con solo enlaces, las ya importadas no cuentan" 'echo "$VE" | grep -q "Se importarán 2 de 7 publicaciones" && [ "$(echo "$VE" | grep -c "etiqueta pub\">ya importada")" = 2 ]'
 TODAS=$(echo "$VE" | grep -o "name=\"p\" value=\"fb-[0-9a-f]*\"" | sed 's/.*value="//;s/"$//' | sed 's/^/-d p=/' | tr '\n' ' ')
 code -b $J1 -X POST $P/b/prueba/importar/facebook/importar -d csrf=$T -d estado=publicar $TODAS >/dev/null
-ok "filtro: reimportar todo añade lo que faltaba sin duplicar" 'fbfin && curl -s $R -b $J1 $P/b/prueba/importar/facebook | grep -q "4 entradas nuevas publicadas, 3 ya estaban importadas" && [ "$(find data/sites/prueba/2016/04 -name "*.html" ! -name "index.html" | wc -l | tr -d " ")" = 7 ]'
+ok "filtro: reimportar todo añade lo que faltaba sin duplicar" 'fbfin && curl -s $R -b $J1 $P/b/prueba/importar/facebook | grep -q "5 entradas nuevas publicadas, 2 ya estaban importadas" && [ "$(find data/sites/prueba/2016/04 -name "*.html" ! -name "index.html" | wc -l | tr -d " ")" = 7 ]'
+# 19c. vista previa por páginas (50 en 50), con 120 publicaciones FALSAS
+python3 -I - "$S/fbmuchas.zip" <<'EOF'
+import json, sys, zipfile
+posts = [{"timestamp": 1500000000 + i * 3600, "data": [{"post": "Publicación de prueba número %d con algo de texto" % i}]} for i in range(120)]
+posts[-1]["data"][0]["post"] = "Línea uno\nLínea dos\nLínea tres\nLínea cuatro, que solo sale al pulsar ver más " + "bla " * 80
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("your_facebook_activity/posts/your_posts_1.json", json.dumps(posts))
+EOF
+code -b $J1 -F csrf=$T -F archivo=@$S/fbmuchas.zip $P/b/prueba/importar/facebook/subir >/dev/null
+VM=$(curl -s $R -b $J1 $P/b/prueba/importar/facebook)
+ok "por páginas: 50 en la primera y «Ver más (70 más)»" '[ "$(echo "$VM" | grep -c "name=\"p\" value=\"fb-")" = 50 ] && echo "$VM" | grep -q "pagina=2\">Ver más (70 más)" && echo "$VM" | grep -q "Se importarán 120 de 120"'
+ok "por páginas: la tercera trae las 20 últimas, y «Ver más» lleva el filtro" '[ "$(curl -s $R -b $J1 "$P/b/prueba/importar/facebook?pagina=3" | grep -c "name=\"p\" value=\"fb-")" = 20 ] && ! curl -s $R -b $J1 "$P/b/prueba/importar/facebook?pagina=3" | grep -q "id=\"mas-filas\"" && curl -s $R -b $J1 "$P/b/prueba/importar/facebook?filtro=1&texto=1&excluir=n%C3%BAmero%201" | grep -q "filtro=1&amp;texto=1&amp;excluir=n%C3%BAmero%201&amp;pagina=2"'
+ok "texto largo: 3 líneas y «ver más»" 'echo "$VM" | grep -q "<details class=\"texto-post\"><summary><span class=\"corto\">Línea uno" && echo "$VM" | grep -q "ver más</span>"'
+code -b $J1 -X POST $P/b/prueba/importar/facebook/cancelar -d csrf=$T >/dev/null
+ok "cancelar borra lo subido" '[ -z "$(find data/importaciones -name "parte-*" 2>/dev/null)" ]'
 # 20. importar de Twitter/X: archivo FALSO (tweets.js partido en dos, hilo, retuit, respuesta, solo mención, foto y vídeo)
 python3 -I - "$S/tw.zip" <<'EOF'
 import json, struct, sys, zipfile, zlib
@@ -768,7 +788,7 @@ EOF
 ok "subir el archivo de X" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/tw.zip $P/b/prueba/importar/twitter/subir)" = 303 ]'
 TV=$(curl -s $R -b $J1 $P/b/prueba/importar/twitter)
 ok "X: vista previa con el hilo junto y las entidades deshechas" 'echo "$TV" | grep -q "Hola desde Llanes &amp; Poo con @amigafalsa" && ! echo "$TV" | grep -q "&amp;amp;\|t\.co/" && [ "$(echo "$TV" | grep -c "name=\"p\" value=\"tw-")" = 6 ]'
-ok "X: retuit, respuesta y mención sin marcar; 3 marcadas" 'echo "$TV" | grep -q "sin marcar: retuit de otra persona" && echo "$TV" | grep -q "sin marcar: respuesta a otra persona" && echo "$TV" | grep -q "sin marcar: solo menciona a alguien" && [ "$(echo "$TV" | grep -o "value=\"tw-[0-9]*\" id=\"p-[0-9]*\" checked" | wc -l | tr -d " ")" = 3 ]'
+ok "X: retuit, respuesta y mención sin marcar; 3 marcadas" 'echo "$TV" | grep -q "Fuera: retuit de otra persona" && echo "$TV" | grep -q "Fuera: respuesta a otra persona" && echo "$TV" | grep -q "Fuera: solo menciona a alguien" && [ "$(echo "$TV" | grep -o "value=\"tw-[0-9]*\" id=\"p-[0-9]*\" checked" | wc -l | tr -d " ")" = 3 ]'
 ok "X: no lee mensajes, me gusta ni seguidores" '! echo "$TV" | grep -q "MENSAJE-PRIVADO\|ME-GUSTA-AJENO\|user_id=777"'
 TWK=$(echo "$TV" | grep -o "value=\"tw-[0-9]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
 ok "X: importar las marcadas, publicadas" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/twitter/importar -d csrf=$T -d estado=publicar $TWK)" = 303 ]'
