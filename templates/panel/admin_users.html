@@ -21,16 +21,18 @@
   <span class="ayuda">{{ total }} usuario{% if total != 1 %}s{% endif %}</span>
 </form>
 {% if filas %}
-<table class="lista">
-  <tr><th>Usuario</th><th>Email</th><th>Blogs</th><th></th></tr>
+<p class="ayuda">Ordenados por su último post; los que no han escrito ninguno, al final y de más nuevo a más viejo.</p>
+<table class="lista admin-lista">
+  <tr><th>Usuario</th><th>Último post</th><th>Email</th><th>Blogs</th><th></th></tr>
   {% for u in filas %}
   <tr>
     <td><b>{{ u.username }}</b><br><span class="ayuda">{{ u.display_name }}</span>
       {% if u.is_admin %}<span class="etiqueta pub">admin</span>{% endif %}
       {% if u.importado %}<span class="etiqueta">antiguo</span>{% endif %}
       {% if u.disabled %}<span class="etiqueta">desactivado</span>{% endif %}</td>
-    <td>{{ u.email }}<br><span class="ayuda">{% if u.email_verified %}confirmado{% else %}sin confirmar{% endif %}{% if u.sin_clave %} · aún no ha entrado{% endif %}</span></td>
-    <td>{% for b in u.lista_blogs %}<a href="/b/{{ b.nombre }}">{{ b.texto }}</a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
+    <td class="ultima" data-et="Último post">{% if u.ultimo_post %}<span class="fecha">{{ u.ultimo_post.fecha }}</span>{% if u.ultimo_post.url %}<br><a href="{{ u.ultimo_post.url }}" target="_blank" rel="noopener">{{ u.ultimo_post.titulo }}</a>{% endif %}{% else %}—{% endif %}</td>
+    <td class="email">{{ u.email }}<br><span class="ayuda">{% if u.email_verified %}confirmado{% else %}sin confirmar{% endif %}{% if u.sin_clave %} · aún no ha entrado{% endif %}</span></td>
+    <td data-et="Blogs">{% for b in u.lista_blogs %}<a href="/b/{{ b.nombre }}">{{ b.texto }}</a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
     <td>{% if not u.disabled %}
       <form method="post" action="/admin/usuarios/{{ u.id }}/enlace" data-confirmar="¿Generar un enlace para que {{ u.username }} elija contraseña? Si ya tenía uno, dejará de valer.">
         <input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Enlace de contraseña</button>

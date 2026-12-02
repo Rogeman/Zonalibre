@@ -1219,4 +1219,21 @@ ok "cambiar la fecha: el archivo la pone en julio de 2005" 'curl -s $R $PB/archi
 # pasar una publicada al futuro: desaparece (404) hasta su hora
 curl -s $R -b $J1 -o /dev/null -X POST $P/b/prueba/post/$PASADA -d csrf=$T --data-urlencode "titulo=Entrada del pasado" -d slug=entrada-del-pasado -d formato=markdown --data-urlencode "texto=Escrita hace mucho." --data-urlencode "fecha=$FUT" -d accion=publicar
 ok "publicada pasada al futuro: sus URLs dan 404 (no 410) hasta su hora" '[ "$(code $PB/2005/07/entrada-del-pasado.html)" = 404 ] && [ "$(code $PB/2004/03/entrada-del-pasado.html)" = 404 ]'
+# 24. Admin: blogs por su última entrada y usuarios por su último post (las de fecha futura no cuentan);
+# sin entradas, al final y de más nuevo a más viejo
+pos(){ echo "$1" | grep -n -- "$2" | head -1 | cut -d: -f1; }
+antes(){ local a b; a=$(pos "$1" "$2"); b=$(pos "$1" "$3"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; }
+curl -s $R -b $J4 -o /dev/null -X POST $P/b/diariodelola/post/nuevo -d csrf=$T4 --data-urlencode "titulo=Lo último de <b>Lola</b>" -d formato=markdown -d texto=hoy -d accion=publicar
+AB=$(curl -s $R -b $J1 $P/admin | grep -o 'href="/b/[a-z0-9]*"><b>' | sed 's/href="\/b\///;s/".*//')
+ok "admin blogs: el de la última entrada, el primero" '[ "$(echo "$AB" | head -1)" = diariodelola ] && antes "$AB" "^diariodelola$" "^prueba$"'
+ok "admin blogs: los que no tienen entradas, al final y del más nuevo al más viejo" 'antes "$AB" "^prueba$" "^barra5$" && antes "$AB" "^barra5$" "^barra4$" && antes "$AB" "^barra2$" "^barra1$" && [ "$(echo "$AB" | tail -1)" = barra1 ]'
+HOY=$(TZ=Europe/Madrid date +%d/%m/%Y); HOYU=$(date -u +%d/%m/%Y)
+ok "admin blogs: columna «Última entrada» con la fecha y el título enlazado (sin etiquetas)" 'a=$(curl -s $R -b $J1 $P/admin); echo "$a" | grep -q "<th>Última entrada</th>" && echo "$a" | grep -q "class=\"fecha\">\($HOY\|$HOYU\)</span><br><a href=\"http://diariodelola.localhost:8080/[0-9]*/[0-9]*/lo-ultimo-de[-a-z]*.html\"[^>]*>Lo último de Lola</a>"'
+ok "admin blogs: una publicada con fecha futura no cuenta como última" '! curl -s $R -b $J1 $P/admin | grep -q ">Entrada del futuro</a>"'
+ok "admin blogs: los otros órdenes siguen funcionando" '[ "$(curl -s $R -b $J1 "$P/admin?orden=nombre" | grep -o "href=\"/b/[a-z0-9]*\"><b>" | head -1)" = "href=\"/b/barra1\"><b>" ] && [ "$(curl -s $R -b $J1 "$P/admin?orden=nuevos" | grep -o "href=\"/b/[a-z0-9]*\"><b>" | head -1)" = "href=\"/b/diariodelola\"><b>" ]'
+AU=$(curl -s $R -b $J1 $P/admin/usuarios | grep -o '<td><b>[^<]*</b>' | sed 's/<td><b>//;s/<.*//')
+ok "admin usuarios: por su último post (lola, roge, ana)" '[ "$(echo "$AU" | head -1)" = lola ] && antes "$AU" "^lola$" "^roge$" && antes "$AU" "^roge$" "^ana$"'
+ok "admin usuarios: sin posts, al final y del alta más nueva a la más vieja" 'antes "$AU" "^ana$" "^pepe$" && { ! echo "$AU" | grep -q "^qbitsenergy$" || antes "$AU" "^pepe$" "^qbitsenergy$"; }'
+ok "admin usuarios: columna «Último post» con la fecha y el título" 'u=$(curl -s $R -b $J1 $P/admin/usuarios); echo "$u" | grep -q "<th>Último post</th>" && echo "$u" | grep -q ">Lo último de Lola</a>" && echo "$u" | grep -q "data-et=\"Último post\">—</td>"'
+ok "admin: en el móvil, cada fila es una tarjeta" 'grep -q "\.admin-lista td\[data-et\]::before" templates/panel/panel.css'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

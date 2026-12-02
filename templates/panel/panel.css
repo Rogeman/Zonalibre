@@ -271,3 +271,19 @@ a.compartir-x{font-size:.85em;white-space:nowrap}
 .subidas li.hecho .cuanto{color:var(--ok)}
 .subidas li.error{color:#c0392b}
 .subidas li.error .nombre:empty{display:none}
+/* listas del panel de admin: «Última entrada» / «Último post»; en el móvil, cada fila es una tarjeta */
+.admin-lista td.ultima{min-width:140px;max-width:260px}
+.admin-lista td.ultima a{overflow-wrap:anywhere}
+.admin-lista .fecha{white-space:nowrap;font-variant-numeric:tabular-nums}
+.admin-lista td.email{overflow-wrap:anywhere}
+@media (max-width:640px){
+  .admin-lista,.admin-lista tbody,.admin-lista tr,.admin-lista td{display:block;width:auto}
+  .admin-lista tr:first-child{display:none}
+  .admin-lista tr{padding:8px 0;border-bottom:1px solid var(--linea)}
+  .admin-lista tr:last-child{border-bottom:0}
+  .admin-lista td{border:0;padding:3px 12px;max-width:none}
+  .admin-lista td.ultima{min-width:0}
+  .admin-lista td.ultima br{display:none}
+  .admin-lista td.ultima a{margin-left:6px}
+  .admin-lista td[data-et]::before{content:attr(data-et) ": ";color:var(--suave);font-size:13px}
+}

@@ -43,17 +43,33 @@ struct BlogFila {
     entradas: i64,
     ultima: Option<chrono::NaiveDateTime>,
     duenos: Option<String>,
+    ult_titulo: Option<String>,
+    ult_slug: Option<String>,
+    ult_legacy: Option<String>,
+}
+
+/// Fecha y enlace público de la última entrada (o el último post de un usuario)
+fn ultima(blog_url: &str, fecha: Option<chrono::NaiveDateTime>, titulo: Option<&str>, slug: Option<&str>, legacy: Option<&str>) -> Value {
+    let Some(f) = fecha else { return Value::from(()) };
+    let url = slug.map(|sl| format!("{blog_url}{}", generator::ruta_entrada(sl, Some(f), legacy)));
+    let titulo = titulo.map(crate::render::sin_etiquetas).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    context! { fecha => f.format("%d/%m/%Y").to_string(), titulo => titulo.unwrap_or_else(|| "(sin título)".into()), url => url }
 }
 
 /// GET /admin: todos los blogs
 pub async fn blogs(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<ListaQ>) -> R {
     solo_admin(&s)?;
     let orden = match q.orden.as_str() {
-        "entradas" => "entradas DESC, b.name",
-        "nombre" => "b.name",
-        "nuevos" => "b.id DESC",
-        _ => "ultima IS NULL, ultima DESC, b.name",
+        "entradas" => "{a}entradas DESC, {t}name",
+        "nombre" => "{t}name",
+        "nuevos" => "{t}id DESC",
+        // predeterminado: por la última entrada publicada (las programadas no cuentan);
+        // los blogs sin entradas, al final y de más nuevo a más viejo
+        _ => "{a}ultima IS NULL, {a}ultima DESC, {t}created_at DESC, {t}id DESC",
     };
+    // el mismo orden dentro (columnas de blogs b y alias calculados) y fuera (todo en la página t)
+    let orden_b = orden.replace("{t}", "b.").replace("{a}", "");
+    let orden_t = orden.replace("{t}", "t.").replace("{a}", "t.");
     let pagina = q.pagina.max(1);
     let filtro = patron(&q.q);
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM blogs b WHERE b.name LIKE ? OR b.title LIKE ?")
@@ -61,14 +77,22 @@ pub async fn blogs(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<Li
         .bind(&filtro)
         .fetch_one(&st.db)
         .await?;
+    // Primero la página (subconsultas agregadas por blog, sobre el índice posts_blog_published)
+    // y luego, solo para esas 50 filas, el título de la última entrada.
     let filas = sqlx::query_as::<_, BlogFila>(sqlx::AssertSqlSafe(format!(
-        "SELECT b.name, b.title, (b.legacy_mt_id IS NOT NULL) AS importado, b.design,
+        "SELECT t.name, t.title, t.importado, t.design, t.entradas, t.ultima, t.duenos,
+                lp.title AS ult_titulo, lp.slug AS ult_slug, lp.legacy_path AS ult_legacy
+         FROM (SELECT b.id, b.name, b.title, (b.legacy_mt_id IS NOT NULL) AS importado, b.design, b.created_at,
                 (SELECT COUNT(*) FROM posts p WHERE p.blog_id = b.id AND p.status = 'published') AS entradas,
-                (SELECT MAX(p.published_at) FROM posts p WHERE p.blog_id = b.id AND p.status = 'published') AS ultima,
+                (SELECT MAX(p.published_at) FROM posts p WHERE p.blog_id = b.id AND p.status = 'published'
+                  AND p.published_at <= NOW()) AS ultima,
                 (SELECT GROUP_CONCAT(u.username ORDER BY u.username SEPARATOR ', ') FROM blog_members m JOIN users u ON u.id = m.user_id
                   WHERE m.blog_id = b.id AND m.role = 'owner') AS duenos
-         FROM blogs b WHERE b.name LIKE ? OR b.title LIKE ?
-         ORDER BY {orden} LIMIT {POR_PAGINA} OFFSET ?"
+               FROM blogs b WHERE b.name LIKE ? OR b.title LIKE ?
+               ORDER BY {orden_b} LIMIT {POR_PAGINA} OFFSET ?) t
+         LEFT JOIN posts lp ON lp.id = (SELECT p.id FROM posts p WHERE p.blog_id = t.id AND p.status = 'published'
+                                         AND p.published_at = t.ultima ORDER BY p.id DESC LIMIT 1)
+         ORDER BY {orden_t}"
     )))
     .bind(&filtro)
     .bind(&filtro)
@@ -78,9 +102,10 @@ pub async fn blogs(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<Li
     let filas: Vec<Value> = filas
         .iter()
         .map(|b| {
+            let url = st.cfg.blog_url(&b.name);
             context! {
-                url => st.cfg.blog_url(&b.name),
-                fecha => b.ultima.as_ref().map(generator::fecha_larga).unwrap_or_default(),
+                ultima_entrada => ultima(&url, b.ultima, b.ult_titulo.as_deref(), b.ult_slug.as_deref(), b.ult_legacy.as_deref()),
+                url => url,
                 ..Value::from(Serde(b))
             }
         })
@@ -104,6 +129,11 @@ struct UsuarioFila {
     importado: bool,
     sin_clave: bool,
     blogs: Option<String>,
+    ultimo: Option<chrono::NaiveDateTime>,
+    ult_titulo: Option<String>,
+    ult_slug: Option<String>,
+    ult_legacy: Option<String>,
+    ult_blog: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -123,13 +153,24 @@ async fn usuarios_pagina(st: &AppState, s: &Session, q: &UsuariosQ, enlace: Opti
         .bind(&filtro)
         .fetch_one(&st.db)
         .await?;
+    // Orden: por su último post como autor (índice posts_autor_publicadas; las programadas no
+    // cuentan); los que no tienen, al final y por fecha de alta, de más nuevo a más viejo.
     let filas = sqlx::query_as::<_, UsuarioFila>(sqlx::AssertSqlSafe(format!(
-        "SELECT u.id, u.username, u.display_name, u.email, u.is_admin, u.email_verified, u.disabled,
+        "SELECT t.id, t.username, t.display_name, t.email, t.is_admin, t.email_verified, t.disabled, t.importado,
+                t.sin_clave, t.blogs, t.ultimo, lp.title AS ult_titulo, lp.slug AS ult_slug,
+                lp.legacy_path AS ult_legacy, lb.name AS ult_blog
+         FROM (SELECT u.id, u.username, u.display_name, u.email, u.is_admin, u.email_verified, u.disabled, u.created_at,
                 (u.legacy_mt_id IS NOT NULL) AS importado, (u.password_hash = '!') AS sin_clave,
                 (SELECT GROUP_CONCAT(CONCAT(b.name, IF(m.role = 'owner', '', ' (autor)')) ORDER BY m.role DESC, b.name SEPARATOR ', ')
-                   FROM blog_members m JOIN blogs b ON b.id = m.blog_id WHERE m.user_id = u.id) AS blogs
-         FROM users u WHERE u.username LIKE ? OR u.email LIKE ? OR u.display_name LIKE ?
-         ORDER BY u.username LIMIT {POR_PAGINA} OFFSET ?"
+                   FROM blog_members m JOIN blogs b ON b.id = m.blog_id WHERE m.user_id = u.id) AS blogs,
+                (SELECT MAX(p.published_at) FROM posts p WHERE p.author_id = u.id AND p.status = 'published'
+                   AND p.published_at <= NOW()) AS ultimo
+               FROM users u WHERE u.username LIKE ? OR u.email LIKE ? OR u.display_name LIKE ?
+               ORDER BY ultimo IS NULL, ultimo DESC, u.created_at DESC, u.id DESC LIMIT {POR_PAGINA} OFFSET ?) t
+         LEFT JOIN posts lp ON lp.id = (SELECT p.id FROM posts p WHERE p.author_id = t.id AND p.status = 'published'
+                                         AND p.published_at = t.ultimo ORDER BY p.id DESC LIMIT 1)
+         LEFT JOIN blogs lb ON lb.id = lp.blog_id
+         ORDER BY t.ultimo IS NULL, t.ultimo DESC, t.created_at DESC, t.id DESC"
     )))
     .bind(&filtro)
     .bind(&filtro)
@@ -150,7 +191,11 @@ async fn usuarios_pagina(st: &AppState, s: &Session, q: &UsuariosQ, enlace: Opti
                 .filter(|x| !x.is_empty())
                 .map(|x| context! { nombre => x.split(' ').next().unwrap_or(x), texto => x })
                 .collect();
-            context! { lista_blogs => lista, ..Value::from(Serde(u)) }
+            let ult = match &u.ult_blog {
+                Some(blog) => ultima(&st.cfg.blog_url(blog), u.ultimo, u.ult_titulo.as_deref(), u.ult_slug.as_deref(), u.ult_legacy.as_deref()),
+                None => ultima("", u.ultimo, None, None, None),
+            };
+            context! { lista_blogs => lista, ultimo_post => ult, ..Value::from(Serde(u)) }
         })
         .collect();
     page("admin_users.html", context! {

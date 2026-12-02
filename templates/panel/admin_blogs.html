@@ -20,14 +20,14 @@
   <span class="ayuda">{{ total }} blog{% if total != 1 %}s{% endif %}</span>
 </form>
 {% if filas %}
-<table class="lista">
-  <tr><th>Blog</th><th>Entradas</th><th>Última</th><th>Dueño</th><th></th></tr>
+<table class="lista admin-lista">
+  <tr><th>Blog</th><th>Última entrada</th><th>Entradas</th><th>Dueño</th><th></th></tr>
   {% for b in filas %}
   <tr>
     <td><a href="/b/{{ b.name }}"><b>{{ b.title }}</b></a><br><span class="ayuda">{{ b.name }}{% if b.importado %} · <span class="etiqueta">antiguo</span>{% endif %}{% if b.design == "mt" %} <span class="etiqueta pub">plantilla propia</span>{% endif %}</span></td>
-    <td>{{ b.entradas }}</td>
-    <td>{{ b.fecha or "—" }}</td>
-    <td>{{ b.duenos or "—" }}</td>
+    <td class="ultima" data-et="Última entrada">{% if b.ultima_entrada %}<span class="fecha">{{ b.ultima_entrada.fecha }}</span>{% if b.ultima_entrada.url %}<br><a href="{{ b.ultima_entrada.url }}" target="_blank" rel="noopener">{{ b.ultima_entrada.titulo }}</a>{% endif %}{% else %}—{% endif %}</td>
+    <td data-et="Entradas">{{ b.entradas }}</td>
+    <td data-et="Dueño">{{ b.duenos or "—" }}</td>
     <td><a href="{{ b.url }}/" target="_blank" rel="noopener">Ver ↗</a></td>
   </tr>
   {% endfor %}
