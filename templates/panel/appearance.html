@@ -153,7 +153,8 @@
     <span class="separador"></span>
     <label class="check ver-oscuro"><input type="checkbox" name="ver_oscuro" id="ver-oscuro"> Oscuro</label>
     <span class="ayuda" id="estado-vista" aria-live="polite"></span>
-    <div class="marco"><iframe title="Vista previa" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" class="visible"></iframe><iframe title="Vista previa" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" aria-hidden="true"></iframe></div>
+    <button type="button" class="pagina ampliar" id="ampliar" aria-pressed="false">Ampliar</button>
+    <div class="marco"><div class="desliza" tabindex="0" aria-label="Vista previa: desliza para ver toda la página"><iframe title="Vista previa" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" scrolling="no" class="visible"></iframe><iframe title="Vista previa" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" scrolling="no" aria-hidden="true"></iframe></div></div>
   </div>
   <div class="acciones publicar">
     <button>Publicar el aspecto</button>

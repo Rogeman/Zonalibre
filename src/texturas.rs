@@ -375,8 +375,10 @@ impl Paleta {
 /// CSS del tema con el estilo `id`: los colores de toda la página y la cabecera.
 /// `oscuro_auto`: el blog tiene el modo oscuro automático (los degradados claros tienen variante
 /// oscura; los oscuros son siempre oscuros). `vista_oscura` como en themes::blog_css_con.
-/// `con_cabecera`: la cabecera lleva el degradado (no, si tiene imagen).
-pub fn css_tema(id: &str, oscuro_auto: bool, vista_oscura: Option<bool>, con_cabecera: bool) -> String {
+/// `imagen`: None si la cabecera lleva el degradado; Some((títulos, texto)) si tiene imagen, con los
+/// colores que tenía el blog: dentro de la cabecera se quedan esos (el título y el lema se pensaron
+/// para esa imagen; con los del degradado un título claro puede acabar sobre una imagen clara).
+pub fn css_tema(id: &str, oscuro_auto: bool, vista_oscura: Option<bool>, imagen: Option<(&str, &str)>) -> String {
     let Some(e) = estilo(id) else { return String::new() };
     let principal = e.paleta(e.es_oscuro());
     let mut css = format!("/* tema: {} ({}) */\n{}\n", e.nombre, e.textura.nombre(), principal.variables());
@@ -403,8 +405,9 @@ pub fn css_tema(id: &str, oscuro_auto: bool, vista_oscura: Option<bool>, con_cab
 .form-comentario button,.boton-comentar{background:var(--acento);color:var(--fondo)}\
 .tarjeta-imagen{background:var(--borde)}\n",
     );
-    if con_cabecera {
-        css.push_str(&css_cabecera(id));
+    match imagen {
+        None => css.push_str(&css_cabecera(id)),
+        Some((titulo, texto)) => css.push_str(&format!(".cabecera.con-imagen{{--titulo:{titulo};--texto:{texto}}}\n")),
     }
     css
 }

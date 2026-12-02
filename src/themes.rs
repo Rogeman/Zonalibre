@@ -404,7 +404,9 @@ pub fn blog_css_con(theme_id: &str, s: &Settings, raiz_fuentes: &str, vista_oscu
     };
     // degradado con textura: colorea todo el blog (y la cabecera, si no tiene imagen)
     let estilo = crate::texturas::estilo(&s.cabecera_estilo);
-    let estilo_css = crate::texturas::css_tema(&s.cabecera_estilo, s.oscuro, vista_oscura, !ruta_imagen_valida(&s.cabecera_imagen));
+    let (titulo_antes, texto_antes) = (pick(&s.titulo, t.titulo), pick(&s.texto, t.texto));
+    let imagen = ruta_imagen_valida(&s.cabecera_imagen).then_some((titulo_antes.as_str(), texto_antes.as_str()));
+    let estilo_css = crate::texturas::css_tema(&s.cabecera_estilo, s.oscuro, vista_oscura, imagen);
     // modo oscuro: los colores oscuros del tema cuando el lector tiene el sistema en oscuro
     let oscuro = match (s.oscuro, t.oscuro, vista_oscura) {
         _ if estilo.is_some() => String::new(),
@@ -516,6 +518,8 @@ mod tests {
         assert_eq!(s.cabecera_estilo, "hora-indigo");
         let css = blog_css("moderno", &s);
         assert!(css.contains("--cabecera-img:") && css.contains("/* tema: Hora índigo") && !css.contains(".cabecera.con-estilo{"));
+        // y dentro de la cabecera con imagen, los colores de antes (los del tema, no los del degradado)
+        assert!(css.contains(".cabecera.con-imagen{--titulo:#111827;--texto:#1f2937}"));
         let mut s = Settings::parse(r#"{"cabecera_estilo":"x\"}body{"}"#);
         s.normalizar();
         assert!(s.cabecera_estilo.is_empty() && !blog_css("moderno", &s).contains("con-estilo"));

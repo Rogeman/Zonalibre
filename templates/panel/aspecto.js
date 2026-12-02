@@ -30,19 +30,63 @@
       });
   }
 
+  // la vista previa se desliza en .desliza: cada iframe mide lo que su página (así se puede hacer
+  // scroll también en el iPhone) y al cambiar de iframe el desplazamiento se queda donde estaba
+  var desliza = form.querySelector(".desliza"), marco = form.querySelector(".marco");
+  var observador = window.ResizeObserver ? new ResizeObserver(function () { medir(frames[activo]); }) : null;
+  function medir(f) {
+    try {
+      var d = f.contentDocument;
+      if (!d || !d.body) return;
+      var h = Math.max(d.body.scrollHeight, d.documentElement.offsetHeight);
+      f.style.height = Math.min(Math.max(h, desliza.clientHeight), 60000) + "px";
+    } catch (e) {}
+    finDesliza();
+  }
+  function finDesliza() {
+    marco.classList.toggle("al-final", desliza.scrollTop + desliza.clientHeight >= desliza.scrollHeight - 4);
+  }
+  desliza.addEventListener("scroll", finDesliza, { passive: true });
+  window.addEventListener("resize", function () { medir(frames[activo]); });
+
   function cargar(url) {
-    var viejo = frames[activo], nuevo = frames[1 - activo], y = 0;
-    try { y = viejo.contentWindow.scrollY || 0; } catch (e) {}
+    var viejo = frames[activo], nuevo = frames[1 - activo];
+    // que mida su página desde el alto de la caja (si no, una página más corta no encogería)
+    nuevo.style.height = desliza.clientHeight + "px";
     nuevo.onload = function () {
       nuevo.onload = null;
-      try { nuevo.contentWindow.scrollTo(0, y); } catch (e) {}
+      medir(nuevo);
       nuevo.classList.add("visible"); nuevo.removeAttribute("aria-hidden");
       viejo.classList.remove("visible"); viejo.setAttribute("aria-hidden", "true");
+      viejo.style.height = "";
       activo = 1 - activo;
+      if (observador) {
+        observador.disconnect();
+        try { observador.observe(nuevo.contentDocument.body); } catch (e) {}
+      }
+      // las imágenes cambian el alto al ir llegando
+      try {
+        nuevo.contentDocument.querySelectorAll("img").forEach(function (i) {
+          i.loading = "eager";
+          if (!i.complete) i.addEventListener("load", function () { medir(nuevo); });
+        });
+      } catch (e) {}
       if (!pidiendo) estado.textContent = "";
     };
     nuevo.src = url;
   }
+
+  // ampliar la vista previa a toda la pantalla (en el móvil se ve mucho mejor); Esc la cierra
+  var ampliar = document.getElementById("ampliar"), vista = form.querySelector(".vista");
+  function ponerAmpliada(si) {
+    vista.classList.toggle("ampliada", si);
+    document.body.classList.toggle("con-vista-ampliada", si);
+    ampliar.textContent = si ? "Cerrar" : "Ampliar";
+    ampliar.setAttribute("aria-pressed", si ? "true" : "false");
+    medir(frames[activo]);
+  }
+  ampliar.addEventListener("click", function () { ponerAmpliada(!vista.classList.contains("ampliada")); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && vista.classList.contains("ampliada")) ponerAmpliada(false); });
 
   function refrescar() {
     clearTimeout(temporizador);

@@ -176,11 +176,22 @@ span.mini b{width:14px;background:var(--acento);opacity:.7;border-radius:1px}
 .separador{flex:0 0 8px}
 button.pagina{padding:3px 12px;font-size:14px;border-radius:14px;background:transparent;color:var(--texto);border-color:var(--linea)}
 button.pagina.activa{border-color:var(--acento);color:var(--acento)}
-.editor .marco{position:relative;height:calc(100vh - 190px);min-height:420px}
-.editor .marco iframe{position:absolute;top:0;left:50%;transform:translateX(-50%);width:100%;height:100%;opacity:0;pointer-events:none;transition:opacity .15s}
+.editor .marco{position:relative;height:calc(100vh - 190px);min-height:420px;overflow:hidden;border-radius:6px}
+/* la vista previa se desliza aquí (no dentro del iframe: en el iPhone un iframe no siempre deja hacer scroll);
+   el iframe mide lo que su página y el desplazamiento se conserva al cambiar de ajustes */
+.editor .desliza{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.editor .marco::after{content:"";position:absolute;left:0;right:0;bottom:0;height:36px;background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.22));pointer-events:none;border-radius:0 0 6px 6px;transition:opacity .2s}
+.editor .marco.al-final::after{opacity:0}
+.editor .marco iframe{position:absolute;top:0;left:50%;transform:translateX(-50%);width:100%;height:100%;opacity:0;pointer-events:none;transition:opacity .15s;border-radius:6px 6px 0 0}
 .editor .marco iframe.visible{opacity:1;pointer-events:auto}
 .editor #p-movil:checked~.marco iframe{width:390px;max-width:100%}
 .publicar{margin-top:10px}
+button.ampliar{margin-left:auto}
+/* vista previa ampliada: ocupa la pantalla, con los botones de publicar abajo */
+.vista.ampliada{position:fixed;inset:0;z-index:50;margin:0;padding:8px;background:var(--fondo);display:flex;flex-direction:column}
+.vista.ampliada .marco{height:calc(100vh - 150px)!important;height:calc(100dvh - 150px)!important;min-height:0}
+body.con-vista-ampliada{overflow:hidden}
+@media (prefers-reduced-motion:reduce){.editor .marco iframe,.editor .marco::after{transition:none}}
 .aviso-mt{border-left:4px solid var(--acento)}
 @media (max-width:960px){
   .editor{grid-template-columns:1fr}
