@@ -99,6 +99,7 @@ pub struct Disco {
     libre: String,
     libre_bytes: u64,
     pct: f64,
+    pct_txt: String,
     nivel: &'static str,
 }
 
@@ -134,6 +135,7 @@ pub fn discos(cfg: &Config) -> Vec<Disco> {
             libre: tam(libre as i64),
             libre_bytes: libre,
             pct,
+            pct_txt: fmt_pct(pct),
             nivel: nivel(pct, libre),
         });
     }
@@ -605,7 +607,7 @@ mod tests {
 
     #[test]
     fn aviso_solo_en_rojo() {
-        let d = |nivel| Disco { nombre: "Disco".into(), ruta: "/".into(), total: "75,0 GB".into(), usado: "".into(), libre: "3,0 GB".into(), libre_bytes: 3 * GB, pct: 95.0, nivel };
+        let d = |nivel| Disco { nombre: "Disco".into(), ruta: "/".into(), total: "75,0 GB".into(), usado: "".into(), libre: "3,0 GB".into(), libre_bytes: 3 * GB, pct: 95.0, pct_txt: "95,0".into(), nivel };
         assert!(texto_aviso(&[d("ambar")]).is_none());
         assert!(texto_aviso(&[d("rojo")]).unwrap().contains("95,0 %"));
     }

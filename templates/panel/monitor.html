@@ -36,8 +36,8 @@
   <h2 style="margin-top:0">Disco del servidor <a class="ayuda" href="/admin/espacio">qué ocupa cada blog →</a></h2>
   {% for d in discos %}
   <div class="disco disco-{{ d.nivel }}">
-    <div class="disco-cab"><b>{{ d.nombre }}</b> <code class="ayuda">{{ d.ruta }}</code> <span class="disco-cifras">{{ d.usado }} de {{ d.total }} · <b>{{ d.libre }} libres</b> · {{ d.pct }} %</span></div>
-    <div class="disco-barra" role="img" aria-label="{{ d.nombre }}: {{ d.pct }} % ocupado"><span style="width:{{ d.pct }}%"></span></div>
+    <div class="disco-cab"><b>{{ d.nombre }}</b> <code class="ayuda">{{ d.ruta }}</code> <span class="disco-cifras">{{ d.usado }} de {{ d.total }} · <b>{{ d.libre }} libres</b> · {{ d.pct_txt }} %</span></div>
+    <div class="disco-barra" role="img" aria-label="{{ d.nombre }}: {{ d.pct_txt }} % ocupado"><span style="width:{{ d.pct }}%"></span></div>
   </div>
   {% else %}<p class="vacio">No se ha podido leer el disco.</p>{% endfor %}
   {% if copia.hace %}<p class="copia{% if copia.rojo %} copia-vieja{% endif %}">Última copia a claudiobox: <b>{{ copia.hace }}</b>{% if copia.resumen %} <span class="ayuda">({{ copia.resumen }})</span>{% endif %}{% if copia.rojo %} · hace más de 2 días{% endif %}</p>{% else %}<p class="copia copia-vieja">Todavía no hay ninguna copia de seguridad en claudiobox.</p>{% endif %}
