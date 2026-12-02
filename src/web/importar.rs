@@ -147,10 +147,50 @@ struct Fila {
     borrador: bool,
     descartar: Option<&'static str>,
     ya: bool,
+    /// entra con el filtro elegido
+    entra: bool,
+    /// por qué no entra
+    motivo: Option<String>,
+}
+
+/// 1320 -> «1.320»
+fn miles(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Resumen del filtro para la vista previa
+#[derive(Serialize, Default)]
+struct Resumen {
+    total: String,
+    entran: String,
+    n_entran: usize,
+    /// candidatas de cada tipo (sin las ya importadas ni las que no tienen contenido propio)
+    n_foto: usize,
+    n_enlace: usize,
+    n_texto: usize,
+    /// (motivo, cuántas) de las que se quedan fuera
+    grupos: Vec<(String, usize)>,
+    /// (título, tipo) de algunas que entran
+    si: Vec<(String, String)>,
+    /// (título, motivo) de algunas que no entran (primero las que quita el filtro)
+    no: Vec<(String, String)>,
 }
 
 /// GET /b/{blog}/importar/{red}
-pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Path((name, red)): Path<(String, String)>) -> R {
+pub async fn pagina(
+    State(st): State<AppState>,
+    Auth(s): Auth,
+    Path((name, red)): Path<(String, String)>,
+    axum::extract::Query(filtro): axum::extract::Query<imp::filtro::Filtro>,
+) -> R {
     let red = red_de(&red)?;
     let (blog, role) = access(&st, &s, &name).await?;
     let k = clave_trabajo(&blog, s.user.id, red);
@@ -159,6 +199,8 @@ pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Path((name, red))
     let prog = progreso(&k);
     let mut filas = Vec::new();
     let mut avisos: Vec<String> = Vec::new();
+    let mut resumen = Resumen::default();
+    let mut otras_fuera: Vec<(String, String)> = Vec::new();
     if !ps.is_empty() && !prog.as_ref().is_some_and(|p| p.activo) {
         let ps2 = ps.clone();
         let leido = tokio::task::spawn_blocking(move || -> anyhow::Result<_> { red.leer(&mut imp::abrir(&ps2)?) }).await?;
@@ -176,7 +218,35 @@ pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Path((name, red))
                     .await?
                     .into_iter()
                     .collect();
+                let criterio = filtro.criterio();
                 for p in &exp.publicaciones {
+                    let es_ya = ya.contains(&p.clave);
+                    let fuera = criterio.fuera(p, es_ya);
+                    if !es_ya && p.descartar.is_none() {
+                        let t = imp::filtro::tipos(p);
+                        resumen.n_foto += t.foto as usize;
+                        resumen.n_enlace += t.enlace as usize;
+                        resumen.n_texto += t.texto as usize;
+                    }
+                    match &fuera {
+                        None => {
+                            resumen.n_entran += 1;
+                            if resumen.si.len() < 5 {
+                                resumen.si.push((imp::titulo(p), imp::filtro::descripcion(imp::filtro::tipos(p)).to_string()));
+                            }
+                        }
+                        Some(f) => {
+                            match resumen.grupos.iter_mut().find(|g| g.0 == f.grupo) {
+                                Some(g) => g.1 += 1,
+                                None => resumen.grupos.push((f.grupo.clone(), 1)),
+                            }
+                            if !es_ya && p.descartar.is_none() && resumen.no.len() < 6 {
+                                resumen.no.push((imp::titulo(p), f.motivo.clone()));
+                            } else {
+                                otras_fuera.push((imp::titulo(p), f.motivo.clone()));
+                            }
+                        }
+                    }
                     let fotos_zip = p.medios.iter().filter(|m| m.tipo == Tipo::Foto).count();
                     let fotos = fotos_zip + p.fotos.len();
                     filas.push(Fila {
@@ -192,17 +262,33 @@ pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Path((name, red))
                         categorias: p.categorias.join(", "),
                         borrador: p.borrador,
                         descartar: p.descartar,
-                        ya: ya.contains(&p.clave),
+                        ya: es_ya,
+                        entra: fuera.is_none(),
+                        motivo: fuera.map(|f| f.motivo),
                     });
                 }
             }
         }
     }
+    // ejemplos de fuera: primero los que quita el filtro, luego los demás
+    for x in otras_fuera.into_iter().filter(|x| x.1 != "ya importada") {
+        if resumen.no.len() >= 6 {
+            break;
+        }
+        resumen.no.push(x);
+    }
+    resumen.grupos.sort_by(|a, b| b.1.cmp(&a.1));
+    resumen.total = miles(filas.len());
+    resumen.entran = miles(resumen.n_entran);
+    let c = filtro.criterio();
     let propuestas = filas.iter().filter(|f| f.descartar.is_none() && !f.ya).count();
     let faltan = filas.iter().map(|f| f.faltan).sum::<usize>();
     page("importar.html", context! {
         blog => Serde(&blog), role => role, red => red.id(), red_nombre => red.nombre(), admite_xml => red.admite_xml(),
-        filas => Serde(&filas), propuestas => propuestas, faltan => faltan,
+        filas => Serde(&filas), propuestas => propuestas, faltan => faltan, resumen => Serde(&resumen),
+        f_foto => c.tipos.foto, f_enlace => c.tipos.enlace, f_texto => c.tipos.texto,
+        f_excluir => filtro.excluir, f_solo => filtro.solo, f_desde => c.desde.map(|d| d.to_string()), f_hasta => c.hasta.map(|d| d.to_string()),
+        filtrado => filtro.filtro.is_some(),
         partes => ps.len(), mb => tamano(&ps) / (1024 * 1024),
         a_medias => recibidos(&dir).iter().map(|x| x.2).sum::<u64>() / (1024 * 1024), avisos => avisos, progreso => Serde(&prog),
         max_gb => MAX_PARTE / (1024 * 1024 * 1024), puede_mas => ps.len() < MAX_PARTES,

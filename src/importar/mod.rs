@@ -10,6 +10,7 @@
 
 pub mod descargas;
 pub mod facebook;
+pub mod filtro;
 pub mod html_mt;
 pub mod linkedin;
 pub mod twitter;
@@ -369,7 +370,7 @@ pub fn parrafos(texto: &str) -> String {
 }
 
 /// Texto plano de una publicación (el suyo, o el de su HTML)
-fn texto_plano(p: &Publicacion) -> String {
+pub(crate) fn texto_plano(p: &Publicacion) -> String {
     match &p.html {
         Some(h) if p.texto.trim().is_empty() => texto_de_html(h),
         _ => sin_menciones(&p.texto),

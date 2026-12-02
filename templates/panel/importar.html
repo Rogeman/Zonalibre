@@ -71,14 +71,46 @@
 {% endif %}
 
 {% if filas %}
+<form class="carta filtro-importar" id="filtro" method="get" action="/b/{{ blog.name }}/importar/{{ red }}">
+  <input type="hidden" name="filtro" value="1">
+  <h3>¿Qué quieres importar?</h3>
+  <fieldset>
+    <legend>Por tipo</legend>
+    <label class="en-linea"><input type="checkbox" name="foto" value="1"{% if f_foto %} checked{% endif %}> Con foto o vídeo ({{ resumen.n_foto }})</label>
+    <label class="en-linea"><input type="checkbox" name="enlace" value="1"{% if f_enlace %} checked{% endif %}> Solo un enlace, sin apenas texto tuyo ({{ resumen.n_enlace }})</label>
+    <label class="en-linea"><input type="checkbox" name="texto" value="1"{% if f_texto %} checked{% endif %}> Con texto tuyo ({{ resumen.n_texto }})</label>
+    <p class="ayuda">Una publicación puede ser de varios tipos (una foto con texto cuenta en los dos): entra si cualquiera de sus tipos está marcado.</p>
+  </fieldset>
+  <label for="f-excluir">No importar las que contengan</label>
+  <input id="f-excluir" type="text" name="excluir" value="{{ f_excluir }}" placeholder="felicidades, feliz cumpleaños, zorionak" maxlength="2000">
+  <label for="f-solo">Importar solo las que contengan <span class="ayuda">(opcional)</span></label>
+  <input id="f-solo" type="text" name="solo" value="{{ f_solo }}" placeholder="Asturias, montaña" maxlength="2000">
+  <p class="ayuda">Separa las palabras o frases con comas. Da igual mayúsculas, tildes y signos: «felicidades» también quita «¡¡Felicidades!!».</p>
+  <div class="fechas-filtro">
+    <label>Desde <input type="date" name="desde" value="{{ f_desde or "" }}"></label>
+    <label>Hasta <input type="date" name="hasta" value="{{ f_hasta or "" }}"></label>
+  </div>
+  <p class="herramientas-filtro"><button>Aplicar el filtro</button>{% if filtrado %} <a href="/b/{{ blog.name }}/importar/{{ red }}">Quitar el filtro</a>{% endif %}</p>
+</form>
+
+<div class="carta" id="resumen-filtro">
+  <p class="grande"><b>Se importarán {{ resumen.entran }} de {{ resumen.total }} publicaciones.</b></p>
+  {% if resumen.grupos %}<p class="ayuda">Se quedan fuera: {% for g in resumen.grupos %}{{ g[1] }} {{ g[0] }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>{% endif %}
+  {% if resumen.si %}<p><b>Entran, por ejemplo:</b></p>
+  <ul class="ejemplos">{% for e in resumen.si %}<li>{{ e[0] }} <span class="etiqueta">{{ e[1] }}</span></li>{% endfor %}</ul>{% endif %}
+  {% if resumen.no %}<p><b>Se quedan fuera, por ejemplo:</b></p>
+  <ul class="ejemplos">{% for e in resumen.no %}<li>{{ e[0] }} <span class="etiqueta">{{ e[1] }}</span></li>{% endfor %}</ul>{% endif %}
+  <p class="ayuda">Más abajo está la lista entera: puedes marcar o desmarcar una a una. Si luego importas otra vez con otro filtro, solo se añade lo que falte, sin repetir.</p>
+</div>
+
 <form method="post" action="/b/{{ blog.name }}/importar/{{ red }}/importar" id="form-importar">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="carta">
-    <p><b>{{ filas|length }} publicaciones</b>. {% if propuestas %}Marcadas, las {{ propuestas }} que tienen contenido tuyo y no se han importado aún{% else %}No queda ninguna con contenido tuyo por importar{% endif %}{% if faltan %}; {{ faltan }} fotos o vídeos no vienen en lo subido (si te dieron varias partes, súbelas también){% endif %}.</p>
+    <p><b>{{ filas|length }} publicaciones</b>. {% if resumen.n_entran %}Marcadas, las {{ resumen.entran }} que pasan el filtro{% elif propuestas %}Ninguna pasa el filtro{% else %}No queda ninguna con contenido tuyo por importar{% endif %}{% if faltan %}; {{ faltan }} fotos o vídeos no vienen en lo subido (si te dieron varias partes, súbelas también){% endif %}.</p>
     <p class="herramientas">
       <button type="button" data-marcar="todas">Marcar todas</button>
       <button type="button" data-marcar="ninguna">Desmarcar todas</button>
-      <button type="button" data-marcar="propuestas">Solo las propuestas</button>
+      <button type="button" data-marcar="propuestas">Solo las del filtro</button>
       <span id="contador" class="ayuda"></span>
     </p>
     <p>
@@ -92,7 +124,7 @@
     <tr><th></th><th>Publicación</th><th>Fecha</th></tr>
     {% for f in filas %}
     <tr{% if f.ya %} class="ya"{% endif %}>
-      <td><input type="checkbox" name="p" value="{{ f.clave }}" id="p-{{ loop.index }}"{% if not f.descartar and not f.ya %} checked data-propuesta="1"{% endif %}{% if f.ya %} disabled{% endif %}></td>
+      <td><input type="checkbox" name="p" value="{{ f.clave }}" id="p-{{ loop.index }}"{% if f.entra %} checked data-propuesta="1"{% endif %}{% if f.ya %} disabled{% endif %}></td>
       <td><label for="p-{{ loop.index }}"><b>{{ f.titulo }}</b></label>
         {% if f.extracto %}<br><span class="ayuda">{{ f.extracto }}</span>{% endif %}
         <br>{% if f.ya %}<span class="etiqueta pub">ya importada</span> {% endif %}
@@ -103,7 +135,7 @@
         {% if f.comentarios %}<span class="etiqueta">{{ f.comentarios }} comentario{% if f.comentarios > 1 %}s{% endif %}</span> {% endif %}
         {% if f.categorias %}<span class="etiqueta">{{ f.categorias }}</span> {% endif %}
         {% if f.faltan %}<span class="etiqueta">faltan {{ f.faltan }} en el zip</span> {% endif %}
-        {% if f.descartar and not f.ya %}<span class="etiqueta">sin marcar: {{ f.descartar }}</span>{% endif %}
+        {% if f.motivo and not f.ya %}<span class="etiqueta">sin marcar: {{ f.motivo }}</span>{% endif %}
       </td>
       <td>{{ f.fecha }}</td>
     </tr>

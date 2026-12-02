@@ -687,9 +687,53 @@ ok "los zips se borran al terminar" '[ -z "$(find data/importaciones -name "*.zi
 n_antes=$(find data/sites/prueba/2015 -name "*.html" | wc -l)
 code -b $J1 -F csrf=$T -F archivo=@$S/fb.zip $P/b/prueba/importar/facebook/subir >/dev/null
 V2=$(curl -s $R -b $J1 $P/b/prueba/importar/facebook)
-ok "el mismo zip otra vez: salen como ya importadas" '[ "$(echo "$V2" | grep -c "ya importada")" = 4 ] && ! echo "$V2" | grep -q "checked data-propuesta"'
+ok "el mismo zip otra vez: salen como ya importadas" '[ "$(echo "$V2" | grep -c "etiqueta pub\">ya importada")" = 4 ] && ! echo "$V2" | grep -q "checked data-propuesta"'
 code -b $J1 -X POST $P/b/prueba/importar/facebook/importar -d csrf=$T -d estado=publicar $FBK >/dev/null
 ok "importar dos veces no duplica" 'fbfin && curl -s $R -b $J1 $P/b/prueba/importar/facebook | grep -q "0 entradas nuevas publicadas, 4 ya estaban importadas" && [ "$(find data/sites/prueba/2015 -name "*.html" | wc -l)" = "$n_antes" ]'
+# 19b. filtros de la importación (por tipo, por palabra, por fecha) con otro zip FALSO
+python3 -I - "$S/fbf.zip" <<'EOF'
+import json, struct, sys, zipfile, zlib
+def fb(s): return s.encode("utf-8").decode("latin-1")
+def png(w, h):
+    raw = b"".join(b"\0" + b"\x10\x90\x40" * w for _ in range(h))
+    ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+M = "your_facebook_activity/posts/media/Fotos_2/"
+enl = lambda u, n: [{"data": [{"external_context": {"url": u, "name": fb(n)}}]}]
+posts = [
+  {"timestamp": 1460000000, "data": [{"post": fb("Mi gato durmiendo")}], "attachments": [{"data": [{"media": {"uri": M + "gato.png"}}]}]},
+  {"timestamp": 1460100000, "attachments": enl("https://ejemplo.org/noticia-filtro", "Noticia compartida sin texto")},
+  {"timestamp": 1460200000, "data": [{"post": "Mirad esto"}], "attachments": enl("https://ejemplo.org/otra-filtro", "Otra noticia")},
+  {"timestamp": 1460300000, "data": [{"post": fb("¡¡Felicidades, Marta!!")}]},
+  {"timestamp": 1460400000, "data": [{"post": fb("FELIZ CUMPLEAÑOS hermano")}]},
+  {"timestamp": 1460500000, "data": [{"post": fb("Hoy he subido al Naranco y hacía un día estupendo")}]},
+  {"timestamp": 1460600000, "data": [{"post": "Felicitaciones al equipo por el trabajo de este mes"}]},
+]
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("your_facebook_activity/posts/your_posts_1.json", json.dumps(posts))
+    z.writestr(M + "gato.png", png(3, 3))
+EOF
+fbv(){ curl -s $R -b $J1 -G "$P/b/prueba/importar/facebook" "$@"; }
+marcadas(){ grep -o "value=\"fb-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | wc -l | tr -d " "; }
+code -b $J1 -F csrf=$T -F archivo=@$S/fbf.zip $P/b/prueba/importar/facebook/subir >/dev/null
+V=$(fbv)
+ok "filtro: paso «¿Qué quieres importar?» con el recuento de cada tipo" 'echo "$V" | grep -q "¿Qué quieres importar?" && echo "$V" | grep -q "Con foto o vídeo (1)" && echo "$V" | grep -q "Solo un enlace, sin apenas texto tuyo (2)" && echo "$V" | grep -q "Con texto tuyo (5)" && echo "$V" | grep -q "entra si cualquiera de sus tipos está marcado"'
+ok "filtro: sin filtro entran las 7" 'echo "$V" | grep -q "Se importarán 7 de 7 publicaciones" && [ "$(echo "$V" | marcadas)" = 7 ]'
+VF=$(fbv --data-urlencode filtro=1 --data-urlencode foto=1 --data-urlencode texto=1 --data-urlencode "excluir=felicidades, feliz cumpleaños")
+ok "filtro: sin enlaces y sin «felicidades» ni «feliz cumpleaños» (mayúsculas, tildes y signos dan igual)" 'echo "$VF" | grep -q "Se importarán 3 de 7 publicaciones" && [ "$(echo "$VF" | marcadas)" = 3 ] && echo "$VF" | grep -q "contiene «felicidades»" && echo "$VF" | grep -q "contiene «feliz cumpleaños»" && echo "$VF" | grep -q "tipo no marcado: solo enlace"'
+ok "filtro: «Felicitaciones» no es «felicidades» y la foto con texto entra" 'echo "$VF" | grep -o "value=\"fb-[0-9a-f]*\" id=\"p-[0-9]*\" checked" >/dev/null && echo "$VF" | grep -q "Se quedan fuera, por ejemplo" && echo "$VF" | grep -A3 "Entran, por ejemplo" | grep -q "Mi gato durmiendo\|Felicitaciones al equipo\|Naranco"'
+ok "filtro: el formulario recuerda lo elegido" 'echo "$VF" | grep -q "value=\"felicidades, feliz cumpleaños\"" && ! echo "$VF" | grep -q "name=\"enlace\" value=\"1\" checked"'
+ok "filtro: solo las que contengan una palabra" 'fbv --data-urlencode solo=naranco | grep -q "Se importarán 1 de 7 publicaciones"'
+ok "filtro: por fechas" 'fbv --data-urlencode desde=2016-04-09 --data-urlencode hasta=2016-04-11 | grep -q "Se importarán 3 de 7 publicaciones"'
+FK=$(echo "$VF" | grep -o "value=\"fb-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
+code -b $J1 -X POST $P/b/prueba/importar/facebook/importar -d csrf=$T -d estado=publicar $FK >/dev/null
+ok "filtro: entran solo las 3 filtradas" 'fbfin && curl -s $R -b $J1 $P/b/prueba/importar/facebook | grep -q "3 entradas nuevas publicadas" && [ "$(find data/sites/prueba/2016/04 -name "*.html" ! -name "index.html" | wc -l | tr -d " ")" = 3 ] && ! grep -rqi "felicidades\|feliz cumple" data/sites/prueba/2016'
+code -b $J1 -F csrf=$T -F archivo=@$S/fbf.zip $P/b/prueba/importar/facebook/subir >/dev/null
+VE=$(fbv --data-urlencode filtro=1 --data-urlencode enlace=1)
+ok "filtro: otra vez con solo enlaces, las ya importadas no cuentan" 'echo "$VE" | grep -q "Se importarán 2 de 7 publicaciones" && [ "$(echo "$VE" | grep -c "ya importada")" -ge 3 ]'
+TODAS=$(echo "$VE" | grep -o "name=\"p\" value=\"fb-[0-9a-f]*\"" | sed 's/.*value="//;s/"$//' | sed 's/^/-d p=/' | tr '\n' ' ')
+code -b $J1 -X POST $P/b/prueba/importar/facebook/importar -d csrf=$T -d estado=publicar $TODAS >/dev/null
+ok "filtro: reimportar todo añade lo que faltaba sin duplicar" 'fbfin && curl -s $R -b $J1 $P/b/prueba/importar/facebook | grep -q "4 entradas nuevas publicadas, 3 ya estaban importadas" && [ "$(find data/sites/prueba/2016/04 -name "*.html" ! -name "index.html" | wc -l | tr -d " ")" = 7 ]'
 # 20. importar de Twitter/X: archivo FALSO (tweets.js partido en dos, hilo, retuit, respuesta, solo mención, foto y vídeo)
 python3 -I - "$S/tw.zip" <<'EOF'
 import json, struct, sys, zipfile, zlib
@@ -980,7 +1024,7 @@ ok "WordPress: categorías y etiquetas como categorías del blog" 'curl -s $R ht
 ok "WordPress: el comentario aprobado, sin email ni IP; el spam no" 'echo "$WP1" | grep -q "Lectora Falsa" && echo "$WP1" | grep -q "¡Qué envidia de viaje!" && ! grep -rq "EMAIL-SECRETO\|203.0.113.77\|COMENTARIO-SPAM" data/sites/prueba && ! curl -s $R -b $J1 $P/b/prueba/comentarios | grep -q "EMAIL-SECRETO\|203.0.113.77\|COMENTARIO-SPAM"'
 ok "WordPress: el borrador queda en borrador, sin comentarios de Gutenberg" '! [ -n "$(find data/sites/prueba -name "borrador-con-bloques*")" ] && curl -s $R -b $J1 $P/b/prueba | grep -q "Borrador con bloques"'
 code -b $J1 -F csrf=$T -F archivo=@$S/wp.xml $P/b/prueba/importar/wordpress/subir >/dev/null
-ok "WordPress: el mismo .xml otra vez sale como ya importado" '[ "$(curl -s $R -b $J1 $P/b/prueba/importar/wordpress | grep -c "ya importada")" = 2 ]'
+ok "WordPress: el mismo .xml otra vez sale como ya importado" '[ "$(curl -s $R -b $J1 $P/b/prueba/importar/wordpress | grep -c "etiqueta pub\">ya importada")" = 2 ]'
 code -b $J1 -X POST $P/b/prueba/importar/wordpress/importar -d csrf=$T -d estado=original $WPK >/dev/null
 ok "WordPress: importar dos veces no duplica" 'wpfin && curl -s $R -b $J1 $P/b/prueba/importar/wordpress | grep -q "0 entradas nuevas, 2 ya estaban importadas" && [ "$(curl -s $R http://prueba.localhost:8080/2014/07/viaje-llanes.html | grep -c "Lectora Falsa")" = 1 ]'
 # 22. importar de LinkedIn: zip FALSO (Shares.csv con comillas y saltos de línea, artículos en HTML);
@@ -1024,7 +1068,7 @@ LART=$(curl -s $R http://prueba.localhost:8080/2023/01/mi-articulo-de-linkedin.h
 ok "LinkedIn: artículo con título, fecha, cuerpo, su foto bajada, sin la que falta ni el script" 'echo "$LART" | grep -q "Mi artículo de LinkedIn" && echo "$LART" | grep -q "11 de enero de 2023" && echo "$LART" | grep -q "<strong>negrita</strong>" && echo "$LART" | grep -q "imagenes/2023/01/mi-articulo-de-linkedin/galeria.png" && ! echo "$LART" | grep -q "no-esta.png\|LI-XSS\|Created on"'
 ok "LinkedIn: lista de direcciones antiguas y nuevas" 'curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -q "https://www.linkedin.com/pulse/mi-articulo-falso http://prueba.localhost:8080/2023/01/mi-articulo-de-linkedin.html"'
 code -b $J1 -F csrf=$T -F archivo=@$S/linkedin.zip $P/b/prueba/importar/linkedin/subir >/dev/null
-ok "LinkedIn: el mismo zip otra vez sale como ya importado" '[ "$(curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -c "ya importada")" = 4 ]'
+ok "LinkedIn: el mismo zip otra vez sale como ya importado" '[ "$(curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -c "etiqueta pub\">ya importada")" = 4 ]'
 code -b $J1 -X POST $P/b/prueba/importar/linkedin/importar -d csrf=$T -d estado=publicar $LIK >/dev/null
 ok "LinkedIn: importar dos veces no duplica" 'lifin && curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -q "0 entradas nuevas publicadas, 4 ya estaban importadas"'
 ok "reanudable: un zip a trozos pasa tal cual" 'r=$(python3 -I $S/reanudar/cliente.py http://127.0.0.1:8080/b/prueba/importar/linkedin "$CK" $T $S/linkedin.zip=linkedin.zip); echo "$r" | grep -q "\"status\": 200" && curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -q "ya importada"'
