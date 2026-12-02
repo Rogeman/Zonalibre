@@ -399,7 +399,7 @@ pub async fn vista_previa(cfg: &Config, db: &db::Db, blog: &Blog, plantillas: Op
                 .collect();
             env().get_template("post.html")?.render(context! {
                 ..ctx,
-                ..context! { post => Serde(v), comments => Serde(comments), moderated => blog.moderate_comments, comment_action => format!("{}/comentar/{}", cfg.panel_url, p.id) }
+                ..context! { post => Serde(v), comments => Serde(comments), moderated => blog.moderate_comments == 1, comment_action => format!("{}/comentar/{}", cfg.panel_url, p.id) }
             })?
         }
         _ => {
@@ -636,7 +636,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
             ..context! {
                 post => Serde(v),
                 comments => Serde(comments),
-                moderated => blog.moderate_comments,
+                moderated => blog.moderate_comments == 1,
                 comment_action => format!("{}/comentar/{}", cfg.panel_url, p.id),
             }
         })?;

@@ -66,9 +66,9 @@ BID=$(echo "$loc2" | grep -o 'post/[0-9]*' | cut -d/ -f2)
 ok "borrador: ni aviso ni enlace de X" '! curl -s $R -b $J1 "$P/b/prueba/post/$BID?ok=publicado" | grep -q "x.com/intent" && ! curl -s $R -b $J1 $P/b/prueba | grep -q "Borrador%20para%20X"'
 curl -s $R -b $J1 -o /dev/null -X POST $P/b/prueba/post/$BID/borrar -d csrf=$T
 ok "ajuste «Ofrecer compartir en X» activado por defecto" 'curl -s $R -b $J1 $P/b/prueba/ajustes | grep -q "name=\"compartir_x\" checked"'
-code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog de prueba" -d descripcion=lema -d comentarios=on -d moderar=on -d dias=0 >/dev/null
+code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog de prueba" -d descripcion=lema -d comentarios=on -d moderar=1 -d dias=0 >/dev/null
 ok "con el ajuste apagado no sale el aviso (el enlace pequeño sí)" 'e=$(curl -s $R -b $J1 "$P/b/prueba/post/$PID?ok=publicado"); ! echo "$e" | grep -q "boton-compartir-x" && echo "$e" | grep -q "class=\"compartir-x\""'
-code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog de prueba" -d descripcion=lema -d comentarios=on -d moderar=on -d dias=0 -d compartir_x=on >/dev/null
+code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog de prueba" -d descripcion=lema -d comentarios=on -d moderar=1 -d dias=0 -d compartir_x=on >/dev/null
 ok "ajuste vuelto a activar" 'curl -s $R -b $J1 "$P/b/prueba/post/$PID?ok=publicado" | grep -q "boton-compartir-x"'
 # 4c. la barra de pestañas del blog es la misma en todas las páginas (una sola copia: pestanas.html)
 pestanas(){ curl -s $R "$@" | sed -n '/class="subnav pestanas-blog"/,/<\/nav>/p' | grep -o 'href="[^"]*">[^<(]*' | sed 's/ *$//' | tr '\n' '|'; }
@@ -99,7 +99,7 @@ ok "feeds sin emails ni Movable Type" '! curl -s $R $F/feed.xml $F/atom.xml $F/i
 ok "archivo" 'curl -s $R http://prueba.localhost:8080/archivo/ | grep -q "Primera entrada"'
 ok "404 propio" '[ "$(code http://prueba.localhost:8080/no-existe.html)" = 404 ]'
 ok "path traversal bloqueado" '[ "$(code --path-as-is http://prueba.localhost:8080/../../Cargo.toml)" != 200 ]'
-# 5. comentario (moderado por defecto), con token firmado y prueba de trabajo
+# 5. comentario (el blog está en «Revisar todos antes de publicar»), con token firmado y prueba de trabajo
 tok(){ curl -s $R "$P/comentar/$PID" | grep -o 'name="token" value="[^"]*"' | sed 's/.*value="//;s/"//'; }
 T1=$(tok); T2=$(tok); T3=$(tok)
 ok "formulario de comentar con token" '[ -n "$T1" ] && [ "$T1" != "$T2" ]'
@@ -109,7 +109,7 @@ W1=$(pow $T1); sleep 5
 ok "sin prueba de trabajo no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T2 -d pow=0 -d nombre=x -d texto=y | grep -q "preparar el envío"'
 ok "campo web sin type=url (el móvil no exige https://)" 'f=$(curl -s $R "$P/comentar/$PID"); echo "$f" | grep -q "name=\"web\" type=\"text\" inputmode=\"url\"" && ! echo "$f" | grep -q "type=\"url\""'
 c=$(curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T1 -d pow=$W1 -d nombre=Lector -d email=l@example.com -d "web= roge.zonalibre.org " --data-urlencode "texto=<b>Gran</b> post" )
-ok "comentario queda pendiente" 'echo "$c" | grep -q "cuando lo apruebe"'
+ok "comentario queda pendiente" 'echo "$c" | grep -q "cuando lo revise"'
 ok "web sin esquema se guarda con https://" 'curl -s $R -b $J1 $P/b/prueba/comentarios | grep -q "l@example.com · https://roge.zonalibre.org · "'
 ok "token repetido no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d token=$T1 -d pow=$W1 -d nombre=Lector -d texto=otra | grep -q "ya se envió"'
 ok "comentario de bot (trampa) no se guarda" '[ "$(code -X POST "$P/comentar/$PID" -d nombre=bot -d texto=spam -d sitio=x)" = 303 ]'
@@ -129,6 +129,50 @@ ok "contador de comentarios en portada" 'curl -s $R http://prueba.localhost:8080
 ok "comentarios junto a la fecha en la entrada, con enlace a #comentarios" 'echo "$page" | grep -q "<p class=\"fecha\"><time datetime=\"[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\" title=\"[0-9]\{1,2\} de [a-z]* de [0-9]\{4\}\">[0-9]\{2\}/[0-9]\{2\}/[0-9]\{4\}</time>[^<]*<span class=\"comentarios-n\"> · <a href=\"#comentarios\">1 comentario</a></span>"'
 ok "comentarios en las tarjetas de la portada, con enlace a la entrada" 'u=$(curl -s $R -b $J1 -X POST $P/b/prueba/aspecto/vista -d csrf=$T -d tema=clasico -d listado=resumen | grep -o "/b/prueba/borrador/[a-f0-9]*/vista/") && curl -s $R -b $J1 "$P$u" | grep -q "<p class=\"fecha\"><time datetime=\"[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\" title=\"[0-9]\{1,2\} de [a-z]* de [0-9]\{4\}\">[0-9]\{2\}/[0-9]\{2\}/[0-9]\{4\}</time>[^<]*<span class=\"comentarios-n\"> · <a href=\"$url#comentarios\">1 comentario</a></span></p>"'
 ok "archivo: fecha y número de comentarios" 'curl -s $R http://prueba.localhost:8080/archivo/ | grep -q "<time>[0-9]\{1,2\} [a-z]\{3\} [0-9]\{4\}</time> · 1 comentario</span>"'
+# 5b. las tres opciones de publicación. Cada comentario sale de una IP de loopback distinta
+# (127.0.0.x, en Linux todas valen; en macOS: sudo ifconfig lo0 alias 127.0.0.x) para no chocar con
+# el límite de 5 por IP y para que cuente como persona nueva; «Lector» (l@example.com) ya es conocido.
+ok "ajustes: tres opciones de comentarios y la elegida marcada" 'a=$(curl -s $R -b $J1 $P/b/prueba/ajustes); echo "$a" | grep -q "value=\"1\" checked> Revisar todos antes de publicar" && echo "$a" | grep -q "value=\"0\" > Publicar directamente los que no sean spam" && echo "$a" | grep -q "value=\"2\" > Revisar solo los de personas nuevas o con enlaces"'
+ok "revisar todos: el formulario avisa de que se revisa" 'curl -s $R "$P/comentar/$PID" | grep -q "Tu comentario se revisará antes de publicarse."'
+# comentar <ip> <campos de curl...>: pide el formulario y lo envía desde esa IP
+comentar(){ local ip=$1; shift; local t; t=$(curl -s $R --interface $ip "$P/comentar/$PID" | grep -o 'name="token" value="[^"]*"' | sed 's/.*value="//;s/"//'); local w; w=$(pow $t); sleep 5; curl -s $R --interface $ip -o /dev/null -w "%{http_code} %{redirect_url}" -X POST "$P/comentar/$PID" -H "$O" -d token=$t -d pow=$w "$@"; }
+pendientes(){ curl -s $R -b $J1 "$P/b/prueba/comentarios" | grep -c "comentarios/[0-9]*/aprobar"; }
+enspam(){ curl -s $R -b $J1 "$P/b/prueba/comentarios?estado=spam"; }
+entrada(){ curl -s $R http://prueba.localhost:8080$url; }
+r=$(comentar 127.0.0.11 -d nombre=Lector -d email=l@example.com --data-urlencode "texto=MODO-TODOS sin enlaces")
+ok "revisar todos: hasta el de alguien conocido queda pendiente" '[[ "$r" == 200* ]] && [ "$(pendientes)" = 1 ] && ! entrada | grep -q "MODO-TODOS"'
+r=$(comentar 127.0.0.12 -d nombre=Delmar -d web=https://realmoneyonlinecasinocanada.com/sports-betting.html --data-urlencode "texto=What's up, I check your blogs on a regular basis. Keep it up! SPAM-TODOS")
+ok "revisar todos: el spam va a Spam, no a Pendientes" '[[ "$r" == 200* ]] && [ "$(pendientes)" = 1 ] && enspam | grep -q "SPAM-TODOS"'
+# publicar directamente (lo que tienen ahora todos los blogs)
+code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog de prueba" -d descripcion=lema -d comentarios=on -d moderar=0 -d dias=0 -d compartir_x=on >/dev/null
+ok "publicar directamente: guardado y el formulario lo dice" 'curl -s $R -b $J1 $P/b/prueba/ajustes | grep -q "value=\"0\" checked> Publicar directamente" && curl -s $R "$P/comentar/$PID" | grep -q "Tu comentario se publicará al momento."'
+r=$(comentar 127.0.0.13 -d nombre=Marta -d email=marta@example.com --data-urlencode "texto=MODO-DIRECTO ¡Qué buena entrada! Mira esto: https://elpais.com/cultura")
+ok "publicar directamente: alguien nuevo se publica al momento (vuelve a la entrada) y cuenta junto a la fecha y en portada" '[[ "$r" == "303 "*"#comentarios" ]] && e=$(entrada) && echo "$e" | grep -q "MODO-DIRECTO" && echo "$e" | grep -q "<a href=\"#comentarios\">2 comentarios</a>" && curl -s $R http://prueba.localhost:8080/ | grep -q "2 comentarios<"'
+r=$(comentar 127.0.0.14 -d nombre=Pedro --data-urlencode "texto=MODO-DUDOSO Os dejo dos enlaces: https://elpais.com/a y https://elmundo.es/b")
+ok "publicar directamente: lo dudoso (nuevo con varios enlaces) va a Pendientes" '[[ "$r" == 200* ]] && [ "$(pendientes)" = 2 ] && ! entrada | grep -q "MODO-DUDOSO"'
+r=$(comentar 127.0.0.15 -d nombre=Samara -d web=https://linktr.ee/auroravpn --data-urlencode "texto=This is very interesting, You are a very skilled blogger. I have joined your feed. SPAM-DIRECTO")
+r2=$(comentar 127.0.0.16 -d nombre="cheap viagra" --data-urlencode "texto=Hola, muy bueno SPAM-DIRECTO-2")
+r3=$(comentar 127.0.0.17 -d nombre=JamesPUp --data-urlencode "texto=https://moipozvonochnik.ru/news/1xbet_promokod_bonus__4.html")
+ok "publicar directamente: el spam no se publica, va a Spam" '[[ "$r$r2$r3" == 200*200*200* ]] && ! entrada | grep -q "SPAM-DIRECTO\|1xbet\|viagra" && s=$(enspam) && echo "$s" | grep -q "SPAM-DIRECTO<" && echo "$s" | grep -q "SPAM-DIRECTO-2" && echo "$s" | grep -q "1xbet" && [ "$(pendientes)" = 2 ]'
+# revisar solo los de personas nuevas o con enlaces
+code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog de prueba" -d descripcion=lema -d comentarios=on -d moderar=2 -d dias=0 -d compartir_x=on >/dev/null
+ok "revisar nuevos o con enlaces: guardado y el formulario lo dice" 'curl -s $R -b $J1 $P/b/prueba/ajustes | grep -q "value=\"2\" checked> Revisar solo" && curl -s $R "$P/comentar/$PID" | grep -q "Si es tu primer comentario aquí o lleva enlaces"'
+r=$(comentar 127.0.0.18 -d nombre=Lector -d email=l@example.com --data-urlencode "texto=MODO-NUEVOS conocido y sin enlaces")
+ok "revisar nuevos o con enlaces: alguien conocido sin enlaces se publica" '[[ "$r" == "303 "* ]] && entrada | grep -q "MODO-NUEVOS"'
+r=$(comentar 127.0.0.19 -d nombre=Lector -d email=l@example.com --data-urlencode "texto=MODO-NUEVOS-ENLACE mira https://elpais.com/x")
+ok "revisar nuevos o con enlaces: un conocido con un enlace queda pendiente" '[[ "$r" == 200* ]] && [ "$(pendientes)" = 3 ] && ! entrada | grep -q "MODO-NUEVOS-ENLACE"'
+r=$(comentar 127.0.0.20 -d nombre=Rosa --data-urlencode "texto=MODO-NUEVOS-PERSONA primera vez que comento, sin enlaces")
+ok "revisar nuevos o con enlaces: alguien nuevo sin enlaces queda pendiente" '[[ "$r" == 200* ]] && [ "$(pendientes)" = 4 ] && ! entrada | grep -q "MODO-NUEVOS-PERSONA"'
+r=$(comentar 127.0.0.21 -d nombre=Olen -d web=https://best-slots-ever.com/slots-games-odds.html --data-urlencode "texto=fantastic put up, very informative. SPAM-NUEVOS")
+ok "revisar nuevos o con enlaces: el spam va a Spam" '[[ "$r" == 200* ]] && [ "$(pendientes)" = 4 ] && enspam | grep -q "SPAM-NUEVOS"'
+ok "los pendientes no se publican solos al cambiar de opción" 'curl -s $R -b $J1 $P/b/prueba/comentarios | grep -q "MODO-TODOS" && ! entrada | grep -q "MODO-TODOS"'
+# Mis blogs: columna «Pendientes» (4 esperando; el spam no cuenta) con enlace a Comentarios → Pendientes
+h=$(curl -s $R -b $J1 $P/)
+ok "Mis blogs: columna Pendientes con la insignia y el enlace" 'echo "$h" | grep -q "<th class=\"col-pend\">Pendientes</th>" && echo "$h" | grep -q "<a class=\"pend\" href=\"/b/prueba/comentarios?estado=pending\" title=\"4 comentarios esperando revisión\">4</a>"'
+ok "Mis blogs: la dirección también bajo el título (para el móvil)" 'echo "$h" | grep -q "<a class=\"dir-movil\" href=\"http://prueba.localhost:8080/\""'
+ok "barra: total de pendientes junto a «Mis blogs»" 'echo "$h" | grep -q "Mis blogs <span class=\"pend-total\" title=\"4 comentarios esperando revisión\">4</span></a>"'
+ok "pestaña Comentarios y subpestaña Pendientes con el número" 'c=$(curl -s $R -b $J1 $P/b/prueba/comentarios); echo "$c" | grep -q "Comentarios (4)</a>" && echo "$c" | grep -q "Pendientes <span class=\"pend\">4</span>"'
+code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog de prueba" -d descripcion=lema -d comentarios=on -d moderar=1 -d dias=0 -d compartir_x=on >/dev/null
 # 6. desactivar comentarios en el post
 code -b $J1 -X POST $P/b/prueba/post/$PID -d csrf=$T --data-urlencode "titulo=¡Primera entrada, señores!" -d formato=markdown --data-urlencode "texto=$body" -d accion=publicar >/dev/null
 page=$(curl -s $R http://prueba.localhost:8080$url)

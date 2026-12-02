@@ -28,9 +28,14 @@ pub struct Flash {
 
 pub(super) async fn my_blogs(st: &AppState, uid: i64) -> Result<Vec<BlogWithRole>, AppError> {
     Ok(sqlx::query_as::<_, BlogWithRole>(
-        "SELECT b.id, b.name, b.title, m.role FROM blogs b JOIN blog_members m ON m.blog_id = b.id
+        "SELECT b.id, b.name, b.title, m.role, COALESCE(pc.n, 0) AS pendientes
+         FROM blogs b JOIN blog_members m ON m.blog_id = b.id
+         LEFT JOIN (SELECT p.blog_id, COUNT(*) AS n FROM comments c JOIN posts p ON p.id = c.post_id
+                    JOIN blog_members mm ON mm.blog_id = p.blog_id AND mm.user_id = ?
+                    WHERE c.status = 'pending' GROUP BY p.blog_id) pc ON pc.blog_id = b.id
          WHERE m.user_id = ? ORDER BY b.title",
     )
+    .bind(uid)
     .bind(uid)
     .fetch_all(&st.db)
     .await?)
@@ -1129,6 +1134,12 @@ pub async fn settings(State(st): State<AppState>, Auth(s): Auth, Path(name): Pat
         return Err(AppError::BadRequest("Pon un título (máximo 100 caracteres).".into()));
     }
     let comments = f.comentarios.is_some();
+    let modo: i8 = match f.moderar.as_deref().map(str::trim) {
+        Some("1") | Some("on") => super::comments::REVISAR_TODOS,
+        Some("2") => super::comments::REVISAR_NUEVOS,
+        Some("0") => super::comments::PUBLICAR,
+        _ => blog.moderate_comments,
+    };
     let dias: i32 = match f.dias.as_deref().map(str::trim) {
         None => blog.comment_days,
         Some("") => 0,
@@ -1138,7 +1149,7 @@ pub async fn settings(State(st): State<AppState>, Auth(s): Auth, Path(name): Pat
         .bind(titulo)
         .bind(f.descripcion.trim().chars().take(300).collect::<String>())
         .bind(comments)
-        .bind(f.moderar.is_some())
+        .bind(modo)
         .bind(dias)
         .bind(f.compartir_x.is_some())
         .bind(blog.id)
@@ -1254,7 +1265,11 @@ pub async fn comments_list(State(st): State<AppState>, Auth(s): Auth, Path(name)
         .into_iter()
         .map(|c| context! { date => generator::fecha_larga(&c.created_at), ..Value::from(Serde(&c)) })
         .collect();
-    page("comments.html", context! { blog => Serde(&blog), role => "owner", comments => rows, estado => estado, ok => q.ok, ..base(&st, &s).await? })
+    let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.blog_id = ? AND c.status = 'pending'")
+        .bind(blog.id)
+        .fetch_one(&st.db)
+        .await?;
+    page("comments.html", context! { blog => Serde(&blog), role => "owner", comments => rows, estado => estado, ok => q.ok, pending => pending, ..base(&st, &s).await? })
 }
 
 pub async fn moderate_comment(

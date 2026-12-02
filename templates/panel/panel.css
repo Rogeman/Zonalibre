@@ -242,3 +242,11 @@ a.compartir-x{font-size:.85em;white-space:nowrap}
 .copia{margin:4px 0 0}.copia-vieja{color:#c0392b}
 @media (prefers-color-scheme:dark){.copia-vieja{color:#ef6b5b}}
 .actualizado{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0 0 12px}.actualizado button{padding:4px 10px;font-size:14px}
+
+/* Mis blogs: comentarios pendientes (insignia en el color de acento) y, en el móvil, la dirección bajo el título */
+.pend{display:inline-block;min-width:1.7em;padding:1px 7px;border-radius:999px;background:var(--acento);color:var(--carta);font-weight:700;font-size:13px;line-height:1.5;text-align:center;text-decoration:none}
+.pend-0{color:var(--suave);text-decoration:none}
+.pend-total{display:inline-block;min-width:1.5em;padding:0 5px;border-radius:999px;background:var(--acento);color:var(--carta);font-size:11px;font-weight:700;line-height:1.5;text-align:center;vertical-align:1px}
+.mis-blogs .col-pend{text-align:center;white-space:nowrap}
+.mis-blogs .dir-movil{display:none;font-size:13px;color:var(--suave);margin-top:2px;overflow-wrap:anywhere}
+@media (max-width:640px){.mis-blogs .col-dir{display:none}.mis-blogs .dir-movil{display:block}.mis-blogs th,.mis-blogs td{padding:9px 8px}.mis-blogs th{font-size:11px}}

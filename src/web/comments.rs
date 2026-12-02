@@ -67,7 +67,7 @@ fn formulario(st: &AppState, post: &db::Post, blog: &db::Blog, post_url: &str, h
     let token = antispam::token(&st.cfg.ip_key, post.id, unix(), huella);
     let mut res = page("comentar.html", context! {
         post_title => &post.title, blog_title => &blog.title, post_url => post_url, post_id => post.id,
-        token => token, bits => antispam::POW_BITS, moderado => blog.moderate_comments,
+        token => token, bits => antispam::POW_BITS, modo => blog.moderate_comments,
         nombre => &f.nombre, email => &f.email, web => &f.web, texto => &f.texto, error => error,
     })?;
     res.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
@@ -216,7 +216,7 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
     .bind(&huella.hash)
     .fetch_one(&st.db)
     .await?;
-    let status = clasificar(nombre, texto, conocido, blog.moderate_comments);
+    let status = clasificar(nombre, &web, texto, conocido, blog.moderate_comments);
     sqlx::query("INSERT INTO comments (post_id, author_name, author_email, author_url, body, status, ip, country, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(post.id)
         .bind(nombre)
@@ -236,7 +236,7 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
     }
     page("message.html", context! {
         title => "¡Gracias!",
-        message => "Tu comentario se publicará cuando lo apruebe el autor del blog.",
+        message => "Tu comentario se publicará cuando lo revise el autor del blog.",
         back => post_url,
     })
 }
@@ -245,18 +245,131 @@ fn cirilico(c: char) -> bool {
     ('\u{0400}'..='\u{04FF}').contains(&c)
 }
 
-/// Estado de un comentario nuevo: "spam", "pending" (a revisar) o "approved".
-/// - spam: muchos enlaces, BBCode de enlaces ([url=...]) o escrito sobre todo en cirílico
-///   (los blogs son en español; es casi todo el spam que llega).
-/// - a revisar: el blog modera, o trae enlaces y quien escribe no ha comentado antes.
-pub fn clasificar(nombre: &str, texto: &str, conocido: bool, moderar: bool) -> &'static str {
+/// Letras de alfabetos no latinos (griego, cirílico, hebreo, árabe, tailandés, chino, japonés,
+/// coreano): los blogs son en español y casi todo lo que llega así es spam.
+fn no_latino(c: char) -> bool {
+    matches!(c, '\u{0370}'..='\u{052F}' | '\u{0590}'..='\u{06FF}' | '\u{0E00}'..='\u{0E7F}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}')
+}
+
+fn re(cell: &'static std::sync::OnceLock<regex::Regex>, patron: &str) -> &'static regex::Regex {
+    cell.get_or_init(|| regex::Regex::new(patron).unwrap())
+}
+
+/// Enlaces: URLs completas o un dominio suelto con una terminación típica del spam.
+fn re_enlace() -> &'static regex::Regex {
+    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    re(&R, r#"(?i)(?:https?://|www\.)[^\s<>"']+|\b[a-z0-9-]+\.(?:com|net|org|ru|info|biz|xyz|top|online|site|store|shop|io|co|me|tk|pl|at|cc|to|app|live|markets?|exchange)\b"#)
+}
+
+/// Lo que anuncia el spam (farmacia, casinos y apuestas, porno, préstamos, SEO, imitaciones,
+/// descargas...). Se busca en el nombre, en la web y en los enlaces del comentario.
+fn re_anuncio() -> &'static regex::Regex {
+    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    re(&R, r"(?i)viagra|\bcialis|levitra|pharmacy|\bpharma\b|apteka|\bpills?\b|casino|poker|holdem|blackjack|roulette|\bslots\b|betting|bet365|1xbet|1hbet|promokod|\bporn(?:hub|star|s|o)?\b|[a-z0-9]porn|porn[-.]|\bsex(?:y|[^a-z\u{00e0}-\u{00ff}]|$)|\brape\b|incest|bestiality|fetish|\bescorts?\b|shemale|\bnude\b|\bteens\b|cumshot|\bdebt\b|\bloans?\b|payday|mortgage|insurance|forex|crypto|bitcoin|\bseo\b|backlink|\breplicas?\b|\boutlet\b|moncler|belstaff|woolrich|barbour|peuterey|canada.?goose|\buggs?\b|louis.?vuitton|michael.?kors|ray.?ban|oakley|jordans|cheap|discount|wholesale|\bdating\b|webcam|essay|keygen|ringtone|phentermin|xanax|tramadol|valium|glucophage|lipitor|propecia|adipex|0day|kraken|tripscan")
+}
+
+/// Las mismas palabras, más estrictas, para el texto del comentario (en español se habla de
+/// «poker» o de «outlet» sin ser spam: solo cuentan si además hay enlaces).
+fn re_anuncio_texto() -> &'static regex::Regex {
+    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    re(&R, r"(?i)\b(?:viagra|cialis|levitra|phentermine|adipex|xanax|tramadol|valium|propecia|fioricet|pharmacy|online casino|casino online|casinos? (?:bonus|games?|sites?)|poker online|online poker|texas hold.?em|blackjack|roulette|slots?|betting|bet9ja|1xbet|sportsbook|porn|pornhub|xnxx|xvideos|hentai|nude|escorts?|shemale|penis|enlargement|payday|loans?|mortgage|insurance|forex|bitcoins?|crypto|seo|backlinks?|link building|louis vuitton|uggs?|michael kors|ray ban|rayban|nike air|air max|oakley|cheap|discount|wholesale|weight loss|diet pills|promo ?code|promokod|essay writing|writing service|keygen|serial key|free download|ringtones?|online dating|webcams?|vpn|0daymusic|kraken|tripscan|megamarket|telegra\.ph)\b")
+}
+
+/// Frases de elogio genérico en inglés, las del spam de toda la vida («great post», «visit my site»...).
+fn re_elogio() -> &'static regex::Regex {
+    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    re(&R, r"(?i)great (?:post|article|blog|site|job|work)|nice (?:post|article|blog|site)|your (?:blog|site|website|web site|article|post|writing)|this (?:blog|site|website|web site|article|post|paragraph|piece of writing)|bookmark|rss feed|keep (?:it )?up|visit my|check out my|my (?:web ?site|web-site|webpage|blog|homepage|web page)|feel free to|look at my|i have joined|fastidious|very informative|well written|thanks for (?:sharing|the post|this)|i (?:really )?(?:like|love|enjoy(?:ed)?) (?:this|your|reading)|wonderful (?:post|blog|site)|awesome (?:post|blog|site)|informative|exchanging links|guest (?:post|writ)|this is (?:really|very|a) ")
+}
+
+const PALABRAS_ES: &[&str] = &[
+    "de", "la", "que", "el", "en", "y", "los", "se", "del", "las", "un", "por", "con", "no", "una", "su", "para", "es", "al", "lo", "como", "más", "mas",
+    "pero", "sus", "le", "ya", "este", "sí", "si", "porque", "esta", "muy", "sin", "sobre", "también", "tambien", "me", "hasta", "hay", "donde", "quien",
+    "desde", "todo", "nos", "uno", "les", "ni", "ese", "eso", "ante", "ellos", "esto", "mí", "antes", "algunos", "qué", "unos", "yo", "otro", "él", "tanto",
+    "esa", "estos", "mucho", "nada", "cual", "poco", "ella", "estar", "estas", "algo", "mi", "mis", "tú", "te", "ti", "tu", "tus", "os", "gracias", "hola",
+    "pues", "bueno", "ha", "he", "has", "era", "fue", "son", "está", "estoy", "vez", "cuando", "así", "bien", "jaja", "jajaja", "jeje", "q", "xd", "pq", "tb", "ke",
+];
+const PALABRAS_EN: &[&str] = &[
+    "the", "and", "you", "your", "is", "are", "this", "that", "it", "to", "of", "for", "with", "have", "was", "my", "on", "be", "will", "very", "post",
+    "blog", "great", "article", "site", "website", "thanks", "really", "just", "more", "about", "what", "i'm", "it's", "can", "these", "thank", "would",
+    "some", "here", "from", "i",
+];
+
+/// Cuántas palabras corrientes del español y del inglés tiene el texto.
+fn idioma(texto: &str) -> (usize, usize) {
     let t = texto.to_lowercase();
-    let enlaces = t.matches("http").count() + t.matches("www.").count();
+    let palabras = t.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty());
+    let (mut es, mut en) = (0, 0);
+    for w in palabras {
+        es += PALABRAS_ES.contains(&w) as usize;
+        en += PALABRAS_EN.contains(&w) as usize;
+    }
+    (es, en)
+}
+
+/// Cómo se publican los comentarios de un blog (columna blogs.moderate_comments).
+pub const PUBLICAR: i8 = 0;
+pub const REVISAR_TODOS: i8 = 1;
+pub const REVISAR_NUEVOS: i8 = 2;
+
+/// Estado de un comentario nuevo: "spam", "pending" (a revisar) o "approved".
+/// `conocido`: quien escribe ya tiene algún comentario publicado (mismo email o misma huella).
+///
+/// Es spam lo que anuncia algo (farmacia, casinos, porno, préstamos, SEO, imitaciones...) en el
+/// nombre, la web o los enlaces; lo escrito en otro alfabeto (cirílico, chino...); lo que trae
+/// muchos enlaces o BBCode; y el elogio genérico en inglés con enlace («great post, visit my site»).
+/// Es dudoso (Pendientes) lo de alguien nuevo con varios enlaces, solo un enlace, palabras de
+/// spam, HTML de enlaces o en inglés con enlace. Lo demás se publica, según el modo del blog.
+pub fn clasificar(nombre: &str, web: &str, texto: &str, conocido: bool, modo: i8) -> &'static str {
+    let t = texto.to_lowercase();
+    let enlaces: Vec<&str> = re_enlace().find_iter(texto).map(|m| m.as_str()).collect();
+    let n_enl = enlaces.len();
     let letras = texto.chars().filter(|c| c.is_alphabetic()).count();
     let cir = texto.chars().filter(|c| cirilico(*c)).count();
-    if enlaces > 3 || t.contains("[url") || t.contains("[link=") || (letras > 0 && cir * 100 / letras > 30) || nombre.chars().any(cirilico) {
-        "spam"
-    } else if moderar || (enlaces > 0 && !conocido) {
+    let otras = texto.chars().filter(|c| no_latino(*c)).count();
+    let (es, en) = idioma(texto);
+    let ingles = en >= 2 && en > es;
+    let con_web = !web.trim().is_empty();
+    let web_ajena = {
+        let w = web.to_ascii_lowercase();
+        let host = w.split("://").nth(1).unwrap_or(&w).split(['/', '?', '#']).next().unwrap_or("").to_string();
+        !(host == "zonalibre.org" || host.ends_with(".zonalibre.org"))
+    };
+    let html = t.contains("<a ") || t.contains("href=");
+    let anuncio_texto = re_anuncio_texto().find_iter(texto).count() + re_anuncio_texto().find_iter(web).count();
+    let elogio = re_elogio().is_match(texto);
+    let resto_letras = re_enlace().replace_all(texto, " ").chars().filter(|c| c.is_alphabetic()).count();
+    let solo_enlace = n_enl >= 1 && resto_letras < 20;
+    let numero_delante = {
+        let d = texto.trim_start().chars().take_while(|c| c.is_ascii_digit()).count();
+        (3..=5).contains(&d) && texto.trim_start().chars().nth(d) == Some(' ') && es < 2
+    };
+
+    let spam = (n_enl > 3 && es < 3)
+        || n_enl > 8
+        || t.contains("[url")
+        || t.contains("[link=")
+        || (letras > 0 && cir * 100 / letras > 30)
+        || (letras > 0 && otras * 100 / letras > 30)
+        || nombre.chars().any(cirilico)
+        || re_anuncio().is_match(nombre)
+        || (web_ajena && re_anuncio().is_match(web))
+        || enlaces.iter().any(|e| re_anuncio().is_match(e))
+        || (solo_enlace && !conocido && es == 0)
+        || (numero_delante && (con_web || n_enl > 0))
+        || (anuncio_texto >= 2 && (con_web || n_enl > 0))
+        || (ingles && (con_web || n_enl > 0) && (elogio || anuncio_texto > 0 || html))
+        || (html && (n_enl > 0 || con_web) && es < 2);
+    if spam {
+        return "spam";
+    }
+    let dudoso = !conocido
+        && (solo_enlace || n_enl >= 2 || anuncio_texto > 0 || html || re_enlace().is_match(nombre) || (ingles && (con_web || n_enl > 0 || elogio)));
+    let revisar = match modo {
+        REVISAR_TODOS => true,
+        REVISAR_NUEVOS => !conocido || n_enl > 0,
+        _ => dudoso,
+    };
+    if revisar {
         "pending"
     } else {
         "approved"
@@ -353,21 +466,61 @@ mod tests {
         assert_eq!(normalizar_web(&format!("https://example.com/{}", "x".repeat(200))), "");
     }
 
+    use super::{PUBLICAR, REVISAR_NUEVOS, REVISAR_TODOS};
+
+    fn c(nombre: &str, web: &str, texto: &str, conocido: bool) -> &'static str {
+        clasificar(nombre, web, texto, conocido, PUBLICAR)
+    }
+
     #[test]
     fn spam() {
-        assert_eq!(clasificar("Justincet", "Стоимость эвакуатора межгород https://x.ru", true, false), "spam");
-        assert_eq!(clasificar("Pepe", "Great work! [URL=http://x]cheap[/URL]", true, false), "spam");
-        assert_eq!(clasificar("Pepe", "a http://1 http://2 http://3 http://4", true, false), "spam");
-        assert_eq!(clasificar("Иван", "hola", true, false), "spam");
+        assert_eq!(c("Justincet", "", "Стоимость эвакуатора межгород https://x.ru", true), "spam");
+        assert_eq!(c("Pepe", "", "Great work! [URL=http://x]cheap[/URL]", true), "spam");
+        assert_eq!(c("Pepe", "", "a http://1.com http://2.com http://3.com http://4.com", true), "spam");
+        assert_eq!(c("Иван", "", "hola", true), "spam");
+        // anuncio en el nombre, en la web o en el enlace
+        assert_eq!(c("cheap viagra", "", "Muy bueno", false), "spam");
+        assert_eq!(c("Delmar", "https://realmoneyonlinecasinocanada.com/x.html", "What's up, I check your blogs on a regular basis.", false), "spam");
+        assert_eq!(c("JamesPUp", "", "https://moipozvonochnik.ru/news/1xbet_promokod_bonus__4.html", false), "spam");
+        // elogio genérico en inglés con web
+        assert_eq!(c("Samara", "https://linktr.ee/x", "This is very interesting, You are a very skilled blogger. I have joined your feed.", false), "spam");
+        // solo un enlace, sin nada en español
+        assert_eq!(c("Jameswet", "", "https://cherwellcricketleague.com/", false), "spam");
+        // chino o japonés
+        assert_eq!(c("Ana", "", "東芝 パソコン 激安 通販 電動スク", false), "spam");
+        // HTML de enlaces y casi nada en español
+        assert_eq!(c("Tammi", "", r#"Very nice <a href="http://x.com">x</a>"#, false), "spam");
+        // también se considera spam con el blog en «revisar todos»
+        assert_eq!(clasificar("cheap viagra", "", "hola", false, REVISAR_TODOS), "spam");
+    }
+
+    #[test]
+    fn dudosos() {
+        assert_eq!(c("Ana", "", "Mira esto: https://elpais.com/x y esto https://elmundo.es/y", false), "pending");
+        assert_eq!(c("Ana", "", "Si necesitas un préstamo con buen seguro, cheap y rápido, aquí está todo lo que quieres", false), "pending");
+        assert_eq!(c("Helene", "http://blog.example.com", "Why viewers still make use of to read news papers when in this technological globe all is presented on the web?", false), "pending");
+        // conocido: se publica
+        assert_eq!(c("Ana", "", "Mira esto: https://elpais.com/x y esto https://elmundo.es/y", true), "approved");
     }
 
     #[test]
     fn legitimos() {
-        assert_eq!(clasificar("Ana", "¡Qué buena entrada! Me ha encantado.", false, false), "approved");
-        assert_eq!(clasificar("Ana", "Mira esto: https://elpais.com/x", false, false), "pending");
-        assert_eq!(clasificar("Ana", "Mira esto: https://elpais.com/x", true, false), "approved");
-        assert_eq!(clasificar("Ana", "Hola", true, true), "pending");
+        assert_eq!(c("Ana", "", "¡Qué buena entrada! Me ha encantado.", false), "approved");
+        assert_eq!(c("Ana", "https://ana.zonalibre.org", "¡Qué buena entrada! Me ha encantado.", false), "approved");
+        assert_eq!(c("Ana", "", "Mira esto, que te va a gustar: https://elpais.com/x", false), "approved");
+        assert_eq!(c("odyseo", "http://odyseo.zonalibre.org", "Pues yo creo que tiene razón, el sexo y el poker no tienen nada que ver", false), "approved");
+        assert_eq!(c("Lobo", "http://www.houseofwere.com", "Nada, nada, por probar... ¿qué vamos a perder?", false), "approved");
         // una palabra rusa suelta en un texto en español no lo hace spam
-        assert_eq!(clasificar("Ana", "En Moscú dicen спасибо por todo, qué viaje tan bonito hicimos este verano", false, false), "approved");
+        assert_eq!(c("Ana", "", "En Moscú dicen спасибо por todo, qué viaje tan bonito hicimos este verano", false), "approved");
+    }
+
+    #[test]
+    fn modos() {
+        let enlace = "Mira esto, que te va a gustar: https://elpais.com/x";
+        assert_eq!(clasificar("Ana", "", "Hola", true, REVISAR_TODOS), "pending");
+        assert_eq!(clasificar("Ana", "", "Hola", true, REVISAR_NUEVOS), "approved");
+        assert_eq!(clasificar("Ana", "", "Hola", false, REVISAR_NUEVOS), "pending");
+        assert_eq!(clasificar("Ana", "", enlace, true, REVISAR_NUEVOS), "pending");
+        assert_eq!(clasificar("Ana", "", enlace, true, PUBLICAR), "approved");
     }
 }

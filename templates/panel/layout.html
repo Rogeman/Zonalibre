@@ -13,11 +13,12 @@
   <nav>
     {# con muchos blogs (los recuperados del zonalibre antiguo) la barra ocuparía pantallas enteras:
        entonces solo «Mis blogs (N)» y el blog en el que se está #}
+    {% set pend_total = blogs|selectattr("role", "eq", "owner")|map(attribute="pendientes")|sum %}
     {% if blogs|length > 5 %}
-    <a href="/">Mis blogs <span class="cuantos">({{ blogs|length }})</span></a>
+    <a href="/">Mis blogs <span class="cuantos">({{ blogs|length }})</span>{% if pend_total %} <span class="pend-total" title="{{ pend_total }} comentario{% if pend_total != 1 %}s{% endif %} esperando revisión">{{ pend_total }}</span>{% endif %}</a>
     {% if blog %}<a href="/b/{{ blog.name }}" class="activo">{{ blog.title }}</a>{% endif %}
     {% else %}
-    <a href="/">Mis blogs</a>
+    <a href="/">Mis blogs{% if pend_total %} <span class="pend-total" title="{{ pend_total }} comentario{% if pend_total != 1 %}s{% endif %} esperando revisión">{{ pend_total }}</span>{% endif %}</a>
     {% for b in blogs %}<a href="/b/{{ b.name }}" {% if blog and blog.name == b.name %}class="activo"{% endif %}>{{ b.title }}</a>{% endfor %}
     {% endif %}
     <a href="/blogs/nuevo">+ Blog</a>

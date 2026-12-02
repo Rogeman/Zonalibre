@@ -50,7 +50,9 @@ pub struct Blog {
     pub theme: String,
     pub settings: String,
     pub comments_default: bool,
-    pub moderate_comments: bool,
+    /// Comentarios: 0 publicar al momento lo que no sea spam, 1 revisar todos,
+    /// 2 revisar los de personas nuevas o con enlaces (ver web/comments.rs)
+    pub moderate_comments: i8,
     /// 'zl' (temas de zonalibre) o 'mt' (plantillas propias de Movable Type)
     pub design: String,
     /// Días tras publicar en que una entrada admite comentarios (0 = siempre)
@@ -78,6 +80,8 @@ pub struct BlogWithRole {
     pub name: String,
     pub title: String,
     pub role: String,
+    /// Comentarios esperando revisión (Pendientes; el spam no cuenta)
+    pub pendientes: i64,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]

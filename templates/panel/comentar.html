@@ -15,7 +15,7 @@
     <p><label>Comentario<br><textarea name="texto" rows="8" required maxlength="5000">{{ texto }}</textarea></label></p>
     <p><button type="submit">Enviar comentario</button> <span class="ayuda" id="estado-pow"></span></p>
     <noscript><p class="error">Para evitar el spam, enviar un comentario necesita JavaScript.</p></noscript>
-    <p class="ayuda">{% if moderado %}Los comentarios de este blog se revisan antes de publicarse. {% endif %}Los comentarios con enlaces de alguien que no ha comentado antes también se revisan. No guardamos tu IP.</p>
+    <p class="ayuda">{% if modo == 1 %}Tu comentario se revisará antes de publicarse.{% elif modo == 2 %}Si es tu primer comentario aquí o lleva enlaces, se revisará antes de publicarse; si no, se publicará al momento.{% else %}Tu comentario se publicará al momento. Si parece publicidad o trae varios enlaces, se revisará antes.{% endif %} No guardamos tu IP.</p>
   </form>
 </div>
 <script src="/static/comentar.js?v={{ asset_v }}"></script>

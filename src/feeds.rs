@@ -217,7 +217,7 @@ mod tests {
             theme: String::new(),
             settings: String::new(),
             comments_default: true,
-            moderate_comments: true,
+            moderate_comments: 1,
             design: "zl".into(),
             comment_days: 0,
             share_x: true,

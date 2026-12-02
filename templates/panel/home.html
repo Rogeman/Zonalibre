@@ -9,12 +9,13 @@
 {% endif %}
 <h1>Mis blogs</h1>
 {% if blogs %}
-<table class="lista">
-  <tr><th>Blog</th><th>Dirección</th><th>Tu papel</th></tr>
+<table class="lista mis-blogs">
+  <tr><th>Blog</th><th class="col-dir">Dirección</th><th class="col-pend">Pendientes</th><th>Tu papel</th></tr>
   {% for b in blogs %}
   <tr>
-    <td><a href="/b/{{ b.name }}"><b>{{ b.title }}</b></a></td>
-    <td><a href="{{ scheme }}://{{ b.name }}.{{ base_domain }}/" target="_blank" rel="noopener">{{ b.name }}.{{ base_domain }}</a></td>
+    <td><a href="/b/{{ b.name }}"><b>{{ b.title }}</b></a><a class="dir-movil" href="{{ scheme }}://{{ b.name }}.{{ base_domain }}/" target="_blank" rel="noopener">{{ b.name }}.{{ base_domain }}</a></td>
+    <td class="col-dir"><a href="{{ scheme }}://{{ b.name }}.{{ base_domain }}/" target="_blank" rel="noopener">{{ b.name }}.{{ base_domain }}</a></td>
+    <td class="col-pend">{% if b.role != "owner" %}<span class="pend-0" title="Solo el dueño revisa los comentarios">—</span>{% elif b.pendientes > 0 %}<a class="pend" href="/b/{{ b.name }}/comentarios?estado=pending" title="{{ b.pendientes }} comentario{% if b.pendientes != 1 %}s{% endif %} esperando revisión">{{ b.pendientes }}</a>{% else %}<a class="pend-0" href="/b/{{ b.name }}/comentarios?estado=pending" title="Ningún comentario esperando revisión">0</a>{% endif %}</td>
     <td>{% if b.role == "owner" %}Dueño{% else %}Autor{% endif %}</td>
   </tr>
   {% endfor %}

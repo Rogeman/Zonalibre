@@ -504,7 +504,7 @@ pub async fn run(db: &Db, opts: &Opts) -> Result<Stats> {
         let mut tx = db.begin().await?;
         let bid: i64 = sqlx::query_scalar(
             "INSERT INTO blogs (name, title, description, settings, comments_default, moderate_comments, legacy_mt_id, legacy_dir)
-             VALUES (?, ?, ?, '{}', ?, 1, ?, ?) RETURNING id",
+             VALUES (?, ?, ?, '{}', ?, 0, ?, ?) RETURNING id",
         )
         .bind(&name)
         .bind(&title)

@@ -70,7 +70,7 @@ cargo run -- make-admin <usuario>
 - La cookie de sesión es solo de `panel.` (sin `Domain`), `HttpOnly`, `Secure` y `SameSite=Lax`.
 - Todos los formularios del panel llevan token CSRF y se comprueba `Origin`, porque los blogs son subdominios del mismo sitio.
 - El HTML de las entradas pasa por una lista blanca (ammonia): sin `<script>`, `<iframe>`, atributos `on*` ni `javascript:`.
-- Los comentarios son texto plano escapado. Trampa anti-bots, límite por IP y moderación opcional.
+- Los comentarios son texto plano escapado. Trampa anti-bots, prueba de trabajo, límite por IP y antispam (web/comments.rs): por defecto se publica al momento lo que no es spam; el dueño puede elegir revisar los de personas nuevas o con enlaces, o todos.
 - El CSS propio de cada blog va en un fichero aparte y se le quitan `@import`, `javascript:` y `<`.
 - Las rutas de los ficheros generados se validan para que nada escriba fuera de la carpeta del blog.
 - Las imágenes se decodifican y se vuelven a codificar: se rechaza lo que no sea una imagen real (p. ej. PHP con extensión .jpg) y se eliminan los metadatos. Límite contra bombas de descompresión.

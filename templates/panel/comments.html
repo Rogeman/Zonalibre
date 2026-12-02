@@ -1,9 +1,9 @@
 {% extends "layout.html" %}
 {% block title %}Comentarios · {{ blog.title }}{% endblock %}
 {% block main %}
-{% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "comentarios") }}
+{% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "comentarios", pending) }}
 <nav class="subnav">
-  <a {% if estado == "pending" %}class="activo"{% endif %} href="?estado=pending">Pendientes</a>
+  <a {% if estado == "pending" %}class="activo"{% endif %} href="?estado=pending">Pendientes{% if pending %} <span class="pend">{{ pending }}</span>{% endif %}</a>
   <a {% if estado == "approved" %}class="activo"{% endif %} href="?estado=approved">Publicados</a>
   <a {% if estado == "spam" %}class="activo"{% endif %} href="?estado=spam">Spam</a>
 </nav>
