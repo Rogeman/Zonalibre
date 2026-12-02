@@ -43,11 +43,18 @@
 {% endif %}
 
 {% if puede_mas %}
-<form class="carta" id="form-subida" method="post" action="/b/{{ blog.name }}/importar/{{ red }}/subir" enctype="multipart/form-data">
+<form class="carta" id="form-subida" method="post" action="/b/{{ blog.name }}/importar/{{ red }}/subir" enctype="multipart/form-data" data-red="{{ red }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="archivo">{% if partes %}Subir otra parte{% else %}Subir el archivo{% endif %}</label>
-  <input id="archivo" name="archivo" type="file" accept="{% if admite_xml %}.xml,.zip,text/xml,application/xml,{% endif %}.zip,application/zip" required>
+  <input id="archivo" name="archivo" type="file" accept="{% if admite_xml %}.xml,.zip,text/xml,application/xml{% else %}.zip,application/zip{% if red == "twitter" %},.js{% elif red == "linkedin" %},.csv{% elif red == "facebook" %},.json{% endif %}{% endif %}" required>
   <p class="ayuda">{% if admite_xml %}El .xml o un zip{% else %}El zip{% endif %}, hasta {{ max_gb }} GB. Desde el móvil, mejor con wifi.</p>
+  {% if not admite_xml %}
+  <div id="elegir-carpeta" hidden>
+    <label for="carpeta">O, si tu navegador ya lo descomprimió, elige la carpeta</label>
+    <input id="carpeta" type="file" webkitdirectory directory multiple>
+    <p class="ayuda">Solo se suben tus {% if red == "twitter" %}tuits{% else %}publicaciones{% endif %} y sus fotos, no tus mensajes privados ni nada más de la carpeta.</p>
+  </div>
+  {% endif %}
   <progress id="subida-progreso" class="barra-progreso" max="100" value="0" hidden></progress>
   <p id="subida-estado" class="ayuda"></p>
   <button>Subir</button>

@@ -593,6 +593,71 @@ ok "X: sin retuits ni datos ajenos, sin zip-slip" '! grep -rq "RETUIT-AJENO\|MEN
 code -b $J1 -F csrf=$T -F archivo=@$S/tw.zip $P/b/prueba/importar/twitter/subir >/dev/null
 code -b $J1 -X POST $P/b/prueba/importar/twitter/importar -d csrf=$T -d estado=publicar $TWK >/dev/null
 ok "X: importar dos veces no duplica" 'twfin && curl -s $R -b $J1 $P/b/prueba/importar/twitter | grep -q "0 entradas nuevas publicadas, 3 ya estaban importadas"'
+# 20b. X con la carpeta ya descomprimida (Safari lo hace): el navegador escoge solo los ficheros que
+# hacen falta y los sube en un zip (aquí se hace igual que importar.js). Carpeta FALSA con la forma
+# de la de verdad: tuits largos (note-tweet.js), uno editado, de comunidad, artículo y una foto que falta.
+ok "X: se puede elegir la carpeta, con su explicación" 'v=$(curl -s $R -b $J1 $P/b/prueba/importar/twitter); echo "$v" | grep -q "webkitdirectory" && echo "$v" | grep -q "no tus mensajes privados"'
+XC=$S/xcarpeta/twitter-2026-12-01-falso
+python3 -I - "$XC" "$S/xcarpeta.zip" <<'EOF'
+import json, os, re, struct, sys, zipfile, zlib
+root, out = sys.argv[1], sys.argv[2]
+def png(w, h):
+    raw = b"".join(b"\0" + b"\x60\x20\xa0" * w for _ in range(h))
+    ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+def js(var, datos): return "window.YTD.%s = %s" % (var, json.dumps(datos, ensure_ascii=False, indent=2))
+def escribe(r, d):
+    p = os.path.join(root, r); os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "wb").write(d if isinstance(d, bytes) else d.encode())
+t = lambda **k: {"tweet": {"edit_info": {"initial": {"editTweetIds": [k["id_str"]]}}, "entities": {"urls": [], "user_mentions": [], "hashtags": []}, **k}}
+tw = [
+  t(id_str="3001", created_at="Mon Jun 05 10:00:00 +0000 2023", full_text="Un tuit larguísimo de verdad que empieza así… https://t.co/n1",
+    entities={"urls": [{"url": "https://t.co/n1", "expanded_url": "https://twitter.com/i/web/status/3001"}], "user_mentions": [], "hashtags": []}),
+  dict(tweet=dict(id_str="3002", created_at="Tue Jun 06 10:00:00 +0000 2023", full_text="VERSION-CON-ERRATA", edit_info={"initial": {"editTweetIds": ["3002", "3003"]}}, entities={"urls": []})),
+  dict(tweet=dict(id_str="3003", created_at="Tue Jun 06 10:05:00 +0000 2023", full_text="Versión corregida del tuit", edit_info={"edit": {"initialTweetId": "3002"}}, entities={"urls": []})),
+  t(id_str="3004", created_at="Wed Jun 07 10:00:00 +0000 2023", full_text="Dos fotos y solo llega una https://t.co/m",
+    extended_entities={"media": [{"url": "https://t.co/m", "media_url_https": "https://pbs.twimg.com/media/a.jpg", "type": "photo"}, {"url": "https://t.co/m", "media_url_https": "https://pbs.twimg.com/media/b.jpg", "type": "photo"}]}),
+  t(id_str="3005", created_at="Thu Jun 08 10:00:00 +0000 2023", full_text="Mi artículo nuevo https://t.co/art"),
+]
+escribe("Your archive.html", "<html>falso</html>")
+escribe("data/README.txt", "falso")
+escribe("data/manifest.js", 'window.__THAR_CONFIG = {}')
+escribe("data/account.js", js("account.part0", [{"account": {"email": "CORREO-PRIVADO@example.com", "username": "usuariafalsa", "accountId": "111", "accountDisplayName": "Falsa"}}]))
+escribe("data/tweets.js", js("tweets.part0", tw))
+escribe("data/community-tweet.js", js("community_tweet.part0", [{"tweet": {"id_str": "3006", "created_at": "Fri Jun 09 10:00:00 +0000 2023", "full_text": "Tuit en una comunidad", "community_id_str": "9"}}]))
+escribe("data/note-tweet.js", js("note_tweet.part0", [{"noteTweet": {"noteTweetId": "77", "createdAt": "2023-06-05T10:00:01.000Z", "updatedAt": "2023-06-05T10:00:01.000Z",
+  "core": {"text": "Un tuit larguísimo de verdad que empieza así y termina con NOTA-COMPLETA y https://t.co/x", "urls": [{"shortUrl": "https://t.co/x", "expandedUrl": "https://ejemplo.org/nota-larga"}], "mentions": [], "hashtags": []}}}]))
+escribe("data/article.js", js("article.part0", [{"article": {"id": "555", "title": "Mi artículo en X",
+  "content": {"blocks": [{"type": "header-two", "text": "Primera sección"}, {"type": "unstyled", "text": "Texto del ARTICULO-DE-X"}]}}}]))
+escribe("data/article-metadata.js", js("article_metadata.part0", [{"articleMetadata": {"tweetId": "3005", "firstPublishedAtMs": "1686218400000", "lifecycleState": "Published"}}]))
+escribe("data/deleted-tweets.js", js("deleted_tweets.part0", [{"tweet": {"id_str": "9", "created_at": "Fri Jun 09 10:00:00 +0000 2023", "full_text": "TUIT-BORRADO"}}]))
+escribe("data/direct-messages.js", js("direct_messages.part0", [{"dmConversation": {"messages": [{"messageCreate": {"text": "MENSAJE-PRIVADO"}}]}}]))
+escribe("data/grok-chat-item.js", js("grok_chat_item.part0", [{"grokChatItem": {"message": "CHARLA-PRIVADA"}}]))
+escribe("data/tweets_media/3004-a.png", png(4, 3))
+escribe("data/direct_messages_media/1-privada.png", png(2, 2))
+# lo mismo que hace importar.js con la carpeta: solo estos ficheros, y de account.js solo el número
+datos = re.compile(r"^(tweets?|community-tweets?)(-part\d+)?\.js$|^(note-tweets?|articles?|article-metadata)\.js$", re.I)
+top = os.path.basename(root)
+with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+    for d, _, fs in os.walk(root):
+        for f in sorted(fs):
+            r = os.path.relpath(os.path.join(d, f), root)
+            if datos.match(f) or re.search(r"(^|/)(tweets_media|community_tweet_media)/", r):
+                z.write(os.path.join(d, f), top + "/" + r)
+            elif f == "account.js":
+                z.writestr(top + "/" + r, 'window.YTD.account.part0 = [{"account":{"accountId":"111"}}]')
+EOF
+ok "X carpeta: lo que se sube no lleva mensajes, correo ni otros datos" '! unzip -p $S/xcarpeta.zip | grep -q "MENSAJE-PRIVADO\|CHARLA-PRIVADA\|CORREO-PRIVADO\|TUIT-BORRADO" && ! unzip -l $S/xcarpeta.zip | grep -q "direct\|grok\|Your archive"'
+ok "X carpeta: subir" '[ "$(code -b $J1 -F csrf=$T -F archivo=@$S/xcarpeta.zip $P/b/prueba/importar/twitter/subir)" = 303 ]'
+XV=$(curl -s $R -b $J1 $P/b/prueba/importar/twitter)
+ok "X carpeta: tuit largo entero, solo la última edición, comunidad y artículo" 'echo "$XV" | grep -q "NOTA-COMPLETA" && ! echo "$XV" | grep -q "VERSION-CON-ERRATA" && echo "$XV" | grep -q "Versión corregida del tuit" && echo "$XV" | grep -q "Tuit en una comunidad" && echo "$XV" | grep -q "Mi artículo en X"'
+ok "X carpeta: avisa de la foto que falta; el tuit del artículo, sin marcar" 'echo "$XV" | grep -q "1 fotos o vídeos no vienen" && echo "$XV" | grep -q "anuncia un artículo"'
+XK=$(echo "$XV" | grep -o "value=\"tw-[0-9a-z-]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
+ok "X carpeta: importar" '[ "$(code -b $J1 -X POST $P/b/prueba/importar/twitter/importar -d csrf=$T -d estado=publicar $XK)" = 303 ]'
+ok "X carpeta: 5 entradas y 1 foto" 'twfin && v=$(curl -s $R -b $J1 $P/b/prueba/importar/twitter); echo "$v" | grep -q "5 entradas nuevas publicadas" && echo "$v" | grep -q "Fotos y vídeos: 1 (1 no se pudieron"'
+ok "X carpeta: el tuit largo con su enlace de verdad" 'f=$(grep -rl "NOTA-COMPLETA" data/sites/prueba/2023/06 | head -1); [ -n "$f" ] && grep -q "href=\"https://ejemplo.org/nota-larga\"" $f && ! grep -q "t\.co" $f'
+ok "X carpeta: el artículo, con su título, fecha y secciones" 'f=$(find data/sites/prueba/2023/06 -name "mi-articulo-en-x*.html" | head -1); [ -n "$f" ] && grep -q "8 de junio de 2023" $f && grep -q "<h2>Primera sección</h2>" $f && grep -q "ARTICULO-DE-X" $f'
+ok "X carpeta: nada privado en el blog" '! grep -rq "MENSAJE-PRIVADO\|CHARLA-PRIVADA\|CORREO-PRIVADO\|TUIT-BORRADO\|VERSION-CON-ERRATA" data/sites/prueba data/importaciones 2>/dev/null'
 
 # 21. importar de WordPress: WXR FALSO; las imágenes se bajan de un servidor de pruebas en 127.0.0.1
 # (en desarrollo se permite; en producción nunca) y una de una IP privada no se baja
