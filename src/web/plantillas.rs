@@ -117,6 +117,8 @@ pub async fn guardar(State(st): State<AppState>, Auth(s): Auth, Path((name, id))
 pub struct DisenoForm {
     csrf: String,
     diseno: String,
+    #[serde(default)]
+    scroll_continuo: Option<String>,
 }
 
 /// POST /b/{blog}/diseno: 'mt' (plantilla propia) o 'zl' (temas de zonalibre)
@@ -130,8 +132,16 @@ pub async fn diseno(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
             return Err(AppError::BadRequest("Este blog no tiene plantillas propias.".into()));
         }
     }
+    // el scroll continuo también vale con la plantilla propia (en las entradas)
+    let mut ajustes = crate::themes::Settings::parse(&blog.settings);
+    ajustes.scroll_continuo = f.scroll_continuo.is_some();
     crate::versiones::antes(&st.db, blog.id).await;
-    sqlx::query("UPDATE blogs SET design = ? WHERE id = ?").bind(d).bind(blog.id).execute(&st.db).await?;
+    sqlx::query("UPDATE blogs SET design = ?, settings = ? WHERE id = ?")
+        .bind(d)
+        .bind(serde_json::to_string(&ajustes)?)
+        .bind(blog.id)
+        .execute(&st.db)
+        .await?;
     generator::build_blog(&st.cfg, &st.db, blog.id).await?;
     crate::versiones::despues(&st.db, blog.id, Some(s.user.id), "panel", None).await;
     crate::actividad::registrar(&st.db, "diseno_cambiado", Some(s.user.id), Some(blog.id), d).await;

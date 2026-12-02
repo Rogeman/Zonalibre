@@ -47,6 +47,7 @@ ok "Origin ajeno -> 403" '[ "$(code -b $J1 -H "Origin: http://evil.localhost:808
 ok "nombre reservado rechazado" 'curl -s $R -b $J1 -X POST $P/blogs/nuevo -d csrf=$T -d nombre=www -d titulo=x | grep -q "reservado"'
 c=$(code -b $J1 -X POST $P/blogs/nuevo -d csrf=$T -d nombre=prueba --data-urlencode "titulo=Blog de prueba" -d descripcion=lema)
 ok "blog creado" '[ "$c" = 303 ]'
+ok "scroll continuo activado por defecto en un blog nuevo" 'curl -s $R -b $J1 $P/b/prueba/aspecto | grep -q "name=\"scroll_continuo\" checked"'
 ok "portada estática generada" 'curl -s $R http://prueba.localhost:8080/ | grep -q "Blog de prueba"'
 # 4. post en markdown con intento de XSS
 body=$'Hola **mundo**\n\n<script>alert(1)</script><img src=x onerror=alert(2)>\n\n[malo](javascript:alert(3))'

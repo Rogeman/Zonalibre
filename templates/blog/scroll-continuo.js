@@ -1,76 +1,50 @@
-// Scroll continuo en la portada, las páginas de categoría y las entradas de los blogs de zonalibre.
-// Mejora progresiva: el enlace «Entradas anteriores» (o, en una entrada, el de la entrada anterior)
-// sigue en el HTML (sin JS, buscadores); con JS se oculta y, al acercarse al final, se trae la
-// página siguiente y se añaden sus entradas (en una entrada: la anterior, más antigua, entera).
-// Lo activa el ajuste «Scroll continuo en la portada» (Aspecto); lo sirve el panel y la CSP de
-// los blogs solo deja ejecutar este fichero (deploy/apache-zonalibre-blogs-nuevos.conf).
-// En una entrada, cada anterior trae también sus comentarios y su botón para comentar.
+// Scroll continuo en los blogs de zonalibre (ajuste «Scroll continuo», activado por defecto).
+// Mejora progresiva: los enlaces de siempre («Entradas anteriores», la entrada anterior) siguen en
+// el HTML para quien no tenga JS y para los buscadores. Con JS, al acercarse al final se trae la
+// página siguiente y se añade debajo. Tres modos:
+//  - portada y categorías de los temas de zonalibre (nav.paginas): se añaden sus tarjetas/entradas;
+//  - entrada de los temas de zonalibre (nav.entre-entradas): debajo, la anterior (más antigua) entera,
+//    con sus comentarios y su botón para comentar;
+//  - entrada con plantilla propia de Movable Type (data-modo="mt" en el <script>): el marcado es
+//    libre, así que se compara la página con la de la entrada anterior (<link rel="prev">) y se
+//    añade la zona que cambia (la entrada y sus comentarios), sin cabecera ni columnas laterales.
+//    Si no se encuentra una zona clara, no se hace nada: la página se queda como siempre.
+// Lo sirve el panel y la CSP de los blogs solo deja ejecutar este fichero (y el de lectores).
 // Visitas: las páginas de la portada traídas no cuentan (su baliza no se copia); cada entrada
-// traída cuenta como vista de esa entrada cuando aparece en pantalla (se pide su baliza).
+// traída cuenta como vista de esa entrada cuando pasa a ser la que se lee (la de la dirección).
 (function () {
   "use strict";
-  if (!("IntersectionObserver" in window) || !window.fetch || !window.DOMParser || !document.querySelector) return;
+  if (!("IntersectionObserver" in window) || !window.fetch || !window.DOMParser || !window.URL || !document.querySelector) return;
 
-  // En una entrada: nav.entre-entradas (a.entrada-anterior = la más antigua)
-  var navEntrada = document.querySelector("main nav.entre-entradas");
-  var enEntrada = !!(navEntrada && navEntrada.querySelector("a.entrada-anterior"));
-  var nav = enEntrada ? navEntrada : document.querySelector("main nav.paginas");
-  if (!nav) return;
-  var siguiente = nav.querySelector(enEntrada ? "a.entrada-anterior" : "a:not(.mas-nuevas)");
-  if (!siguiente) return;
-  var principal = nav.parentNode;
-  var SEL_SIGUIENTE = enEntrada ? "main nav.entre-entradas a.entrada-anterior" : "main nav.paginas a:not(.mas-nuevas)";
+  var yo = document.currentScript;
+  var modo = yo && yo.getAttribute("data-modo") === "mt" ? modoMt() : modoTema();
+  if (!modo) return;
 
-  // Las entradas y dónde van, según el listado de la portada
-  function lista(raiz) {
-    if (enEntrada) {
-      var a = raiz.querySelector("main article.entrada");
-      return { cont: null, items: a ? [a] : [] };
-    }
-    var t = raiz.querySelector(".tarjetas");
-    if (t) return { cont: t, items: hijos(t, "article") };
-    var l = raiz.querySelector(".lista-titulos");
-    if (l) return { cont: l, items: hijos(l, "li") };
-    var m = raiz.querySelector("main") || raiz;
-    return { cont: null, items: hijos(m, "article.entrada") };
-  }
-  function hijos(el, sel) {
-    var r = [];
-    for (var i = 0; i < el.children.length; i++) if (el.children[i].matches(sel)) r.push(el.children[i]);
-    return r;
-  }
-  var actual = lista(principal);
-  if (!actual.items.length) return;
-
-  var url = siguiente.href;
+  var url = modo.url;
   var vistas = {};
   vistas[location.pathname] = true;
   var cargando = false;
   var parado = false; // tras un fallo, solo con el botón «Cargar más»
-  var tandas = [{ url: location.pathname + location.search, el: actual.items[0], titulo: document.title }];
+  var numCargada = 0;
+  var tandas = [{ url: location.pathname + location.search, el: modo.primero, titulo: document.title }];
 
-  // El aviso de estado sustituye a «Entradas anteriores»; «Entradas más recientes» se queda
-  // (en una entrada se oculta toda la navegación: las anteriores van saliendo debajo)
-  siguiente.hidden = true;
-  if (enEntrada) nav.hidden = true;
   var estado = document.createElement("p");
-  estado.className = "scroll-estado";
+  estado.className = "scroll-estado zl-scroll";
   estado.setAttribute("aria-live", "polite");
-  nav.parentNode.insertBefore(estado, nav.nextSibling);
   var centinela = document.createElement("div");
-  centinela.className = "scroll-centinela";
+  centinela.className = "scroll-centinela zl-scroll";
   centinela.setAttribute("aria-hidden", "true");
-  estado.parentNode.insertBefore(centinela, estado);
+  modo.colocar(centinela, estado);
 
   function pon(texto, clase) {
     estado.textContent = texto;
-    estado.className = "scroll-estado" + (clase ? " " + clase : "");
+    estado.className = "scroll-estado zl-scroll" + (clase ? " " + clase : "");
   }
 
   function cargar() {
     if (cargando || !url) return;
     cargando = true;
-    pon(enEntrada ? "Cargando la entrada anterior…" : "Cargando más entradas…", "cargando");
+    pon(modo.cargando, "cargando");
     var pedida = url;
     fetch(pedida, { credentials: "same-origin" })
       .then(function (r) {
@@ -79,32 +53,24 @@
       })
       .then(function (html) {
         var doc = new DOMParser().parseFromString(html, "text/html");
-        var nueva = lista(doc);
-        var mas = doc.querySelector(SEL_SIGUIENTE);
         var ruta = new URL(pedida, location.href).pathname;
         if (!vistas[ruta]) {
           vistas[ruta] = true;
-          var primero = null;
-          nueva.items.forEach(function (it) {
-            var n = document.importNode(it, true);
-            var imgs = n.querySelectorAll("img");
-            for (var i = 0; i < imgs.length; i++) imgs[i].setAttribute("loading", "lazy");
-            if (enEntrada) preparaEntrada(n, doc, ruta);
-            if (actual.cont) actual.cont.appendChild(n);
-            else principal.insertBefore(n, nav);
-            if (!primero) primero = n;
-          });
-          if (primero) {
-            tandas.push({ url: ruta, el: primero, titulo: enEntrada ? doc.title : null });
+          numCargada++;
+          var t = modo.traer(doc, pedida, ruta, "-e" + numCargada);
+          if (t === false) { // no se sabe dónde va: todo como estaba
+            cargando = false;
+            quitar();
+            return;
           }
+          if (t && t.primero) tandas.push({ url: ruta, el: t.primero, titulo: t.titulo });
         }
-        url = mas ? new URL(mas.getAttribute("href"), new URL(pedida, location.href)).href : null;
+        url = modo.siguiente(doc, pedida);
         cargando = false;
         if (url) {
           pon("");
-          siguiente.href = url;
-          // si la pantalla aún no se llena, sigue cargando
-          requestAnimationFrame(comprobar);
+          if (modo.enlace) modo.enlace.href = url;
+          requestAnimationFrame(comprobar); // si la pantalla aún no se llena, sigue
         } else {
           fin();
         }
@@ -113,7 +79,7 @@
         cargando = false;
         parado = true;
         pon("");
-        estado.className = "scroll-estado error";
+        estado.className = "scroll-estado zl-scroll error";
         estado.appendChild(document.createTextNode("No se pudieron cargar más entradas. "));
         var b = document.createElement("button");
         b.type = "button";
@@ -124,43 +90,31 @@
       });
   }
 
-  // Una entrada traída: título enlazado (h2, no un segundo h1) y sus comentarios debajo, como en su
-  // página (con su propio botón «Escribe un comentario», que ya lleva el id de esa entrada). Los ids
-  // se cambian por unos propios de la entrada (dos #comentarios en la página llevarían siempre al
-  // de la primera) y los enlaces «#...» van a esos ids, o a su permalink si no hay.
-  var numCargada = 0;
-  function preparaEntrada(n, doc, ruta) {
-    numCargada++;
-    var sufijo = "-e" + numCargada;
-    n.classList.add("entrada-cargada");
-    n.setAttribute("data-ruta", ruta);
-    var h1 = n.querySelector("h1");
-    if (h1) {
-      var h2 = document.createElement("h2");
-      h2.className = h1.className;
-      var a = document.createElement("a");
-      a.href = ruta;
-      while (h1.firstChild) a.appendChild(h1.firstChild);
-      h2.appendChild(a);
-      h1.parentNode.replaceChild(h2, h1);
-    }
-    var com = doc.querySelector("main section#comentarios");
-    if (com) n.appendChild(document.importNode(com, true));
-    var ids = {};
-    var conId = n.querySelectorAll("[id]");
-    for (var i = 0; i < conId.length; i++) {
-      var viejo = conId[i].id;
-      // los de cada comentario (c123) ya son únicos en todo zonalibre
-      if (/^c[0-9]+$/.test(viejo)) { ids[viejo] = viejo; continue; }
-      ids[viejo] = viejo + sufijo;
-      conId[i].id = viejo + sufijo;
-    }
-    var locales = n.querySelectorAll('a[href^="#"]');
-    for (var j = 0; j < locales.length; j++) {
-      var h = locales[j].getAttribute("href").slice(1);
-      locales[j].setAttribute("href", ids[h] ? "#" + ids[h] : new URL(ruta + "#" + h, location.href).href);
-    }
+  function fin() {
+    obs.disconnect();
+    centinela.remove();
+    if (modo.enlace) modo.enlace.remove();
+    pon("No hay más entradas.", "fin");
   }
+
+  function quitar() {
+    url = null;
+    obs.disconnect();
+    centinela.remove();
+    estado.remove();
+    if (modo.enlace) modo.enlace.hidden = false;
+    if (modo.nav) modo.nav.hidden = false;
+  }
+
+  function comprobar() {
+    if (!url || cargando || parado) return;
+    if (centinela.getBoundingClientRect().top < window.innerHeight + 900) cargar();
+  }
+
+  var obs = new IntersectionObserver(function (es) {
+    if (es.some(function (e) { return e.isIntersecting; })) comprobar();
+  }, { rootMargin: "0px 0px 900px 0px" });
+  obs.observe(centinela);
 
   // Cada entrada traída cuenta como vista de esa entrada (una vez) cuando pasa a ser la que se lee
   // (la misma que la dirección): la baliza que llevaría su página, con la pantalla y el tema del
@@ -174,24 +128,7 @@
     new Image().src = "/zl-visita.gif?p=" + encodeURI(tanda.url) + "&s=" + s + "&t=" + t;
   }
 
-  function fin() {
-    obs.disconnect();
-    centinela.remove();
-    siguiente.remove();
-    pon("No hay más entradas.", "fin");
-  }
-
-  function comprobar() {
-    if (!url || cargando || parado) return;
-    if (centinela.getBoundingClientRect().top < window.innerHeight + 900) cargar();
-  }
-
-  var obs = new IntersectionObserver(function (es) {
-    if (es.some(function (e) { return e.isIntersecting; })) comprobar();
-  }, { rootMargin: "0px 0px 900px 0px" });
-  obs.observe(centinela);
-
-  // La dirección sigue a la tanda que se está leyendo: al recargar o volver se abre esa página
+  // La dirección (y el título) siguen a la tanda que se está leyendo: al recargar o volver se abre esa
   var marcada = tandas[0].url;
   var pendiente = false;
   window.addEventListener("scroll", function () {
@@ -210,8 +147,233 @@
         marcada = u;
         try { history.replaceState(history.state, "", u); } catch (e) {}
         if (tandas[k].titulo) document.title = tandas[k].titulo;
-        if (enEntrada && k > 0) baliza(tandas[k]);
+        if (modo.cuenta && k > 0) baliza(tandas[k]);
       }
     });
   }, { passive: true });
+
+  // ---------------------------------------------------------------- comunes
+
+  function absoluta(href, base) {
+    try { return new URL(href, base).href; } catch (e) { return null; }
+  }
+
+  // Imágenes diferidas; ids propios de la entrada traída (dos #comentarios en la página llevarían
+  // siempre al de la primera) y los enlaces «#...» a esos ids, o a su página si no están
+  function prepara(n, ruta, sufijo) {
+    var imgs = n.querySelectorAll("img");
+    for (var i = 0; i < imgs.length; i++) imgs[i].setAttribute("loading", "lazy");
+    var ids = {};
+    var conId = n.querySelectorAll("[id]");
+    for (var j = 0; j < conId.length; j++) {
+      var viejo = conId[j].id;
+      if (/^c[0-9]+$/.test(viejo)) { ids[viejo] = viejo; continue; } // los comentarios ya son únicos
+      ids[viejo] = viejo + sufijo;
+      conId[j].id = viejo + sufijo;
+    }
+    var locales = n.querySelectorAll('a[href^="#"]');
+    for (var k = 0; k < locales.length; k++) {
+      var h = locales[k].getAttribute("href").slice(1);
+      locales[k].setAttribute("href", ids[h] ? "#" + ids[h] : new URL(ruta + "#" + h, location.href).href);
+    }
+  }
+
+  function hijos(el, sel) {
+    var r = [];
+    for (var i = 0; i < el.children.length; i++) if (el.children[i].matches(sel)) r.push(el.children[i]);
+    return r;
+  }
+
+  // ---------------------------------------------------------------- temas de zonalibre
+
+  function modoTema() {
+    // En una entrada: nav.entre-entradas (a.entrada-anterior = la más antigua)
+    var navEntrada = document.querySelector("main nav.entre-entradas");
+    var enEntrada = !!(navEntrada && navEntrada.querySelector("a.entrada-anterior"));
+    var nav = enEntrada ? navEntrada : document.querySelector("main nav.paginas");
+    if (!nav) return null;
+    var enlace = nav.querySelector(enEntrada ? "a.entrada-anterior" : "a:not(.mas-nuevas)");
+    if (!enlace) return null;
+    var principal = nav.parentNode;
+    var SEL = enEntrada ? "main nav.entre-entradas a.entrada-anterior" : "main nav.paginas a:not(.mas-nuevas)";
+
+    function lista(raiz) {
+      if (enEntrada) {
+        var a = raiz.querySelector("main article.entrada");
+        return { cont: null, items: a ? [a] : [] };
+      }
+      var t = raiz.querySelector(".tarjetas");
+      if (t) return { cont: t, items: hijos(t, "article") };
+      var l = raiz.querySelector(".lista-titulos");
+      if (l) return { cont: l, items: hijos(l, "li") };
+      var m = raiz.querySelector("main") || raiz;
+      return { cont: null, items: hijos(m, "article.entrada") };
+    }
+    var actual = lista(principal);
+    if (!actual.items.length) return null;
+
+    // El aviso de estado sustituye a «Entradas anteriores»; «Entradas más recientes» se queda
+    // (en una entrada se oculta toda la navegación: las anteriores van saliendo debajo)
+    enlace.hidden = true;
+    if (enEntrada) nav.hidden = true;
+
+    // Una entrada traída: título enlazado (h2, no un segundo h1) y sus comentarios debajo, como en
+    // su página, con su propio botón «Escribe un comentario» (lleva el id de esa entrada)
+    function preparaEntrada(n, doc, ruta) {
+      n.classList.add("entrada-cargada");
+      n.setAttribute("data-ruta", ruta);
+      var h1 = n.querySelector("h1");
+      if (h1) {
+        var h2 = document.createElement("h2");
+        h2.className = h1.className;
+        var a = document.createElement("a");
+        a.href = ruta;
+        while (h1.firstChild) a.appendChild(h1.firstChild);
+        h2.appendChild(a);
+        h1.parentNode.replaceChild(h2, h1);
+      }
+      var com = doc.querySelector("main section#comentarios");
+      if (com) n.appendChild(document.importNode(com, true));
+    }
+
+    return {
+      url: enlace.href,
+      enlace: enlace,
+      nav: enEntrada ? nav : null,
+      primero: actual.items[0],
+      cuenta: enEntrada,
+      cargando: enEntrada ? "Cargando la entrada anterior…" : "Cargando más entradas…",
+      colocar: function (centinela, estado) {
+        nav.parentNode.insertBefore(estado, nav.nextSibling);
+        estado.parentNode.insertBefore(centinela, estado);
+      },
+      traer: function (doc, pedida, ruta, sufijo) {
+        var primero = null;
+        lista(doc).items.forEach(function (it) {
+          var n = document.importNode(it, true);
+          if (enEntrada) preparaEntrada(n, doc, ruta);
+          prepara(n, ruta, sufijo);
+          if (actual.cont) actual.cont.appendChild(n);
+          else principal.insertBefore(n, nav);
+          if (!primero) primero = n;
+        });
+        return { primero: primero, titulo: enEntrada ? doc.title : null };
+      },
+      siguiente: function (doc, pedida) {
+        var mas = doc.querySelector(SEL);
+        return mas ? absoluta(mas.getAttribute("href"), pedida) : null;
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------- plantillas de Movable Type
+
+  function modoMt() {
+    function anterior(doc, base) {
+      var l = doc.querySelector('link[rel~="prev" i][href]') || doc.querySelector('a[rel~="prev" i][href]');
+      var u = l && absoluta(l.getAttribute("href"), base);
+      // solo dentro del mismo blog
+      return u && new URL(u).host === location.host ? u : null;
+    }
+    var primera = anterior(document, location.href);
+    if (!primera) return null;
+
+    // Copia de la página tal y como llegó: con ella se compara la primera entrada traída
+    var original = document.cloneNode(true);
+    var ultimo = original;
+    var contenedor = null; // dónde van las entradas traídas (la zona que cambia de esta página)
+
+    var FUERA = /^(SCRIPT|STYLE|NOSCRIPT|LINK|META|TEMPLATE)$/;
+    var LATERAL = /(^|[\s_-])(side|sidebar|lateral|links|menu|nav|navigation|calendar|calendario|banner|header|footer|right|left|derecha|izquierda)/i;
+
+    // nodos que cuentan de un elemento: elementos y textos no vacíos, sin scripts, sin la baliza
+    // de visitas (cambia en cada página) ni lo que pone este script
+    function nodos(el) {
+      var r = [];
+      for (var i = 0; i < el.childNodes.length; i++) {
+        var n = el.childNodes[i];
+        if (n.nodeType === 3) { if (n.nodeValue.trim()) r.push(n); continue; }
+        if (n.nodeType !== 1 || FUERA.test(n.tagName)) continue;
+        if (n.classList.contains("zl-scroll")) continue;
+        if ((n.tagName === "PICTURE" || n.tagName === "IMG") && /zl-visita/.test(n.outerHTML)) continue;
+        r.push(n);
+      }
+      return r;
+    }
+    function huella(n) { return n.nodeType === 3 ? "#" + n.nodeValue.trim() : n.outerHTML; }
+    function firma(n) { return n.tagName + "#" + n.id + "." + (typeof n.className === "string" ? n.className : ""); }
+    function lateral(n) { return n.nodeType === 1 && LATERAL.test((n.id || "") + " " + (typeof n.className === "string" ? n.className : "")); }
+
+    // La zona que cambia de A a B: se baja desde <body> mientras solo cambie un elemento (que no sea
+    // una columna lateral); donde cambian varios, de ahí se toma desde el primero al último.
+    // Devuelve el contenedor en A, su camino desde <body> y los nodos de B; null si no está claro.
+    function zona(docA, docB) {
+      var a = docA.body, b = docB.body, camino = [];
+      for (var vuelta = 0; vuelta < 30 && a && b; vuelta++) {
+        var na = nodos(a), nb = nodos(b);
+        var enA = {}, enB = {};
+        na.forEach(function (n) { enA[huella(n)] = true; });
+        nb.forEach(function (n) { enB[huella(n)] = true; });
+        var cambia = [];
+        nb.forEach(function (n, i) { if (!enA[huella(n)]) cambia.push(i); });
+        if (!cambia.length) return null;
+        var centro = cambia.filter(function (i) { return !lateral(nb[i]); });
+        if (!centro.length) return null;
+        if (centro.length === 1 && nb[centro[0]].nodeType === 1) {
+          var hb = nb[centro[0]];
+          var pareja = na.filter(function (n) { return n.nodeType === 1 && !enB[huella(n)] && firma(n) === firma(hb); });
+          if (pareja.length === 1) {
+            camino.push(Array.prototype.indexOf.call(a.childNodes, pareja[0]));
+            a = pareja[0];
+            b = hb;
+            continue;
+          }
+        }
+        if (a === docA.body) return null; // toda la página: no se sabe dónde está la entrada
+        var trozo = nb.slice(centro[0], centro[centro.length - 1] + 1);
+        var texto = trozo.map(function (n) { return n.textContent; }).join("").trim();
+        if (texto.length < 20) return null;
+        return { a: a, camino: camino, nodos: trozo };
+      }
+      return null;
+    }
+
+    return {
+      url: primera,
+      enlace: null,
+      nav: null,
+      primero: document.body,
+      cuenta: true,
+      cargando: "Cargando la entrada anterior…",
+      colocar: function (centinela, estado) {
+        document.body.appendChild(centinela);
+        document.body.appendChild(estado);
+      },
+      traer: function (doc, pedida, ruta, sufijo) {
+        var z = zona(ultimo, doc);
+        if (!z) return contenedor ? null : false;
+        if (!contenedor) {
+          // el mismo sitio en la página viva (lo de este script va al final de <body>)
+          var c = document.body;
+          for (var i = 0; i < z.camino.length && c; i++) c = c.childNodes[z.camino[i]];
+          if (!c || c.nodeType !== 1 || c.tagName !== z.a.tagName) return false;
+          contenedor = c;
+          contenedor.appendChild(document.querySelector(".scroll-centinela.zl-scroll"));
+          contenedor.appendChild(document.querySelector(".scroll-estado.zl-scroll"));
+          tandas[0].el = contenedor.firstElementChild || contenedor;
+        }
+        var envoltorio = document.createElement("div");
+        envoltorio.className = "entrada-cargada zl-entrada-cargada";
+        envoltorio.setAttribute("data-ruta", ruta);
+        z.nodos.forEach(function (n) { envoltorio.appendChild(document.importNode(n, true)); });
+        prepara(envoltorio, ruta, sufijo);
+        contenedor.insertBefore(envoltorio, contenedor.querySelector(".scroll-centinela.zl-scroll"));
+        ultimo = doc;
+        return { primero: envoltorio, titulo: doc.title };
+      },
+      siguiente: function (doc, pedida) {
+        return anterior(doc, pedida);
+      },
+    };
+  }
 })();

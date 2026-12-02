@@ -283,7 +283,9 @@ pub struct Settings {
     pub listado: String,
     /// Modo oscuro automático: con el sistema del lector en oscuro, los colores oscuros del tema
     pub oscuro: bool,
-    /// Portada y categorías con scroll continuo: al llegar al final se cargan solas las siguientes
+    /// Scroll continuo: al llegar al final de la portada o de una categoría se cargan solas las
+    /// siguientes, y al final de una entrada, la anterior (también con plantilla de Movable Type).
+    /// Activado por defecto (`parse` de unos ajustes vacíos, migración 0027); se quita en Aspecto.
     pub scroll_continuo: bool,
     /// Cuántas personas distintas han leído cada entrada («134 lectores», ver web/lectores.rs)
     pub lectores: bool,
@@ -318,6 +320,8 @@ impl Settings {
         let mut s: Settings = serde_json::from_str(json).unwrap_or_default();
         if json.trim() == "{}" || json.trim().is_empty() {
             s.sidebar = true;
+            // activado por defecto (blogs nuevos y los de plantilla propia, que no guardan ajustes)
+            s.scroll_continuo = true;
         }
         s
     }

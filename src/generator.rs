@@ -501,6 +501,21 @@ fn scroll_js_ruta() -> String {
     format!("/static/scroll-continuo.js?v={}", &v[..10])
 }
 
+/// ¿La página enlaza a la entrada anterior con rel="prev"? (lo que busca el JS en las plantillas de MT)
+fn enlaza_anterior(html: &str) -> bool {
+    let h = html.to_ascii_lowercase();
+    h.contains("rel=\"prev") || h.contains("rel='prev") || h.contains("rel=prev")
+}
+
+/// El JS de scroll continuo al final del <body> de una entrada con plantilla de MT
+fn con_script_mt(html: &str, js: &str) -> String {
+    let etiqueta = format!("<script src=\"{js}\" data-modo=\"mt\" defer></script>");
+    match html.to_ascii_lowercase().rfind("</body") {
+        Some(p) => format!("{}{}{}", &html[..p], etiqueta, &html[p..]),
+        None => format!("{html}{etiqueta}"),
+    }
+}
+
 /// La imagen de cada tarjeta, la que se puede enseñar (ver `og::tarjeta`); sin ella, ninguna
 async fn con_tarjetas(cfg: &Config, nombre: &str, posteres: &crate::og::Posteres, mut views: Vec<PostView>) -> Vec<PostView> {
     let (c, n, pos) = (cfg.clone(), nombre.to_string(), posteres.clone());
@@ -551,7 +566,17 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
             let unknown: Vec<String> = data.unknown.borrow().iter().cloned().collect();
             (files, unknown)
         };
+        // scroll continuo en las entradas (las que enlazan a la anterior con rel="prev")
+        let entradas: std::collections::HashSet<String> = if settings.scroll_continuo { posts.iter().map(post_path).collect() } else { Default::default() };
+        let js = format!("{}{}", cfg.panel_url, scroll_js_ruta());
         for (path, content) in &files {
+            let con_js;
+            let content = if entradas.contains(path) && enlaza_anterior(content) {
+                con_js = con_script_mt(content, &js);
+                &con_js
+            } else {
+                content
+            };
             if let Err(e) = write_og(&tmp, path, content, og) {
                 tracing::warn!("blog {}: no se escribe {path}: {e:#}", blog.name);
             }
@@ -796,6 +821,16 @@ pub fn remove_blog_dir(cfg: &Config, name: &str, legacy: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scroll_continuo_en_plantillas_mt() {
+        let h = "<html><head><LINK REL=\"prev\" href=\"/a.html\"></head><body><p>x</p></BODY></html>";
+        assert!(enlaza_anterior(h) && enlaza_anterior("<a rel='prev bookmark' href=x>") && !enlaza_anterior("<a href=x>anterior</a>"));
+        let c = con_script_mt(h, "https://panel.zonalibre.org/static/scroll-continuo.js?v=1");
+        assert!(c.ends_with("<p>x</p><script src=\"https://panel.zonalibre.org/static/scroll-continuo.js?v=1\" data-modo=\"mt\" defer></script></BODY></html>"));
+        assert!(con_script_mt("<p>sin body</p>", "j").ends_with("data-modo=\"mt\" defer></script>"));
+        // activado por defecto en los ajustes vacíos (blogs nuevos y de plantilla propia), no en los guardados sin él
+        assert!(Settings::parse("{}").scroll_continuo && Settings::parse("").scroll_continuo && !Settings::parse("{\"listado\":\"resumen\"}").scroll_continuo);
+    }
     #[test]
     fn rutas_seguras() {
         let r = Path::new("/x");

@@ -10,6 +10,7 @@
   <h2 style="margin-top:0">Diseño</h2>
   <label class="check"><input type="radio" name="diseno" value="mt" {% if blog.design == "mt" %}checked{% endif %}> <b>Plantilla propia</b> — el diseño de siempre de este blog, hecho con sus plantillas de Movable Type (se editan en <a href="/b/{{ blog.name }}/plantillas">Plantillas</a>)</label>
   <label class="check"><input type="radio" name="diseno" value="zl" {% if blog.design != "mt" %}checked{% endif %}> <b>Tema de zonalibre</b> — los temas y ajustes de esta página</label>
+  <label class="check" title="Al acabar de leer una entrada, debajo aparece la anterior (con la plantilla propia, en las entradas; con los temas de zonalibre, también en la portada)."><input type="checkbox" name="scroll_continuo" {% if settings.scroll_continuo %}checked{% endif %}> Scroll continuo</label>
   <div class="acciones"><button>Cambiar diseño y regenerar</button></div>
 </form>
 {% endif %}
