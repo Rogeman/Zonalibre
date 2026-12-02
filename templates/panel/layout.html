@@ -11,8 +11,15 @@
   <a class="marca" href="{{ www_url }}"><picture><source srcset="/static/marca-oscuro.png?v={{ asset_v }}" media="(prefers-color-scheme: dark)"><img src="/static/marca-claro.png?v={{ asset_v }}" alt="zonalibre.org" height="28"></picture></a>
   {% if user %}
   <nav>
+    {# con muchos blogs (los recuperados del zonalibre antiguo) la barra ocuparía pantallas enteras:
+       entonces solo «Mis blogs (N)» y el blog en el que se está #}
+    {% if blogs|length > 5 %}
+    <a href="/">Mis blogs <span class="cuantos">({{ blogs|length }})</span></a>
+    {% if blog %}<a href="/b/{{ blog.name }}" class="activo">{{ blog.title }}</a>{% endif %}
+    {% else %}
     <a href="/">Mis blogs</a>
     {% for b in blogs %}<a href="/b/{{ b.name }}" {% if blog and blog.name == b.name %}class="activo"{% endif %}>{{ b.title }}</a>{% endfor %}
+    {% endif %}
     <a href="/blogs/nuevo">+ Blog</a>
     {% if user.is_admin %}<a href="/admin">Admin</a>{% endif %}
   </nav>

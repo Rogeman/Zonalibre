@@ -980,4 +980,9 @@ ok "caché: /mcp, OAuth y .well-known -> no-store" 'for u in mcp .well-known/oau
 ok "caché: subida de importar -> no-store" 'case "$(cc -b $J1 -X POST "$P/b/prueba/importar/wordpress/trozo?nombre=a&tam=1&desde=0" --data-binary x)" in *no-store*) ;; *) false;; esac'
 ok "caché: estático con versión -> immutable; sin versión -> 1 hora" '[ "$(cc "$P/static/panel.css?v=abc")" = "public, max-age=31536000, immutable" ] && [ "$(cc $P/static/panel.css)" = "public, max-age=3600" ]'
 ok "caché: la versión solo vale en los estáticos que la llevan en su contenido" '[ "$(cc "$P/static/fuentes.css?v=abc")" = "public, max-age=3600" ]'
+# con más de 5 blogs, la barra no los lista todos: «Mis blogs (N)» y el blog en el que se está
+for n in 1 2 3 4 5; do code -b $J1 -X POST $P/blogs/nuevo -d csrf=$T -d nombre=barra$n -d titulo="Barra $n" >/dev/null; done
+ok "barra con muchos blogs: «Mis blogs (N)» y no la lista entera" 'h=$(curl -s $R -b $J1 $P/cuenta | sed -n "/<nav>/,/<\/nav>/p"); echo "$h" | grep -q "Mis blogs <span class=\"cuantos\">([0-9]*)</span>" && ! echo "$h" | grep -q "href=\"/b/barra2\""'
+ok "barra con muchos blogs: sale el blog en el que se está" 'curl -s $R -b $J1 $P/b/barra3 | sed -n "/<nav>/,/<\/nav>/p" | grep -q "href=\"/b/barra3\" class=\"activo\">Barra 3<"'
+ok "y «Mis blogs» los tiene todos" 'curl -s $R -b $J1 $P/ | grep -q "/b/barra5"'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

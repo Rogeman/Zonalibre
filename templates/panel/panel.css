@@ -10,6 +10,7 @@ a{color:var(--acento)}
 .marca img{display:block;height:28px;width:auto;filter:drop-shadow(0 0 4px rgba(247,147,30,.35))}
 .barra nav{display:flex;flex-wrap:wrap;gap:4px 14px;flex:1}
 .barra nav a{text-decoration:none;color:var(--suave)}.barra nav a.activo{color:var(--texto);font-weight:600}
+.barra nav a{white-space:nowrap}.barra nav a.activo{max-width:22em;overflow:hidden;text-overflow:ellipsis}.barra .cuantos{font-size:.85em}
 .cuenta{display:flex;gap:12px;align-items:center}.cuenta form{margin:0}
 .contenido{max-width:1000px;margin:0 auto;padding:24px 16px 64px}
 h1{font-size:26px;margin:0 0 16px}h2{font-size:19px;margin:28px 0 10px}
