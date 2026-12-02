@@ -7,7 +7,7 @@ mod comments;
 mod editor;
 mod estadisticas;
 mod historial;
-mod images;
+pub(crate) mod images;
 mod importar;
 mod mcp;
 mod oauth;

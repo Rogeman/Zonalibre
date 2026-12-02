@@ -828,5 +828,50 @@ if [ -n "$ZL_BIN" ]; then
   ok "estadísticas del autor: ?robots=0 también los oculta" 'e=$(curl -s $R -b $J1 "$P/b/prueba/estadisticas?dias=30&robots=0"); echo "$e" | grep -q "Páginas vistas</span><b>1<" && echo "$e" | grep -q "value=\"0\" checked"'
   ok "estadísticas del autor: desmarcar la casilla cuenta los disfrazados (2 páginas)" 'e=$(curl -s $R -b $J1 "$P/b/prueba/estadisticas?dias=30&filtro=1"); echo "$e" | grep -q "Páginas vistas</span><b>2<" && ! echo "$e" | grep -q "value=\"0\" checked" && echo "$e" | grep -q "dias=7&\(amp;\)\{0,1\}robots=1"'
   ok "estadísticas del autor: ?robots=1 cuenta los disfrazados" 'curl -s $R -b $J1 "$P/b/prueba/estadisticas?robots=1" | grep -q "Páginas vistas</span><b>2<"'
+  # importar-html-mt: blog viejo de Movable Type del que solo queda el HTML (carpeta FALSA hecha aquí, en latin-1)
+  HV=$S/viejo/htmlviejo; mkdir -p $HV/archives
+  python3 - "$HV" <<'PY'
+import sys, os
+d = sys.argv[1]; a = os.path.join(d, 'archives')
+def w(n, s): open(os.path.join(d, n), 'wb').write(s.encode('latin-1'))
+def entrada(n, titulo, fecha, iso, cuerpo, mas, coms):
+    return f"""<html><head><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1" /><title>Bit&aacute;cora vieja: {titulo}</title>
+<!-- <rdf:RDF><Work><dc:title>{titulo}</dc:title><dc:creator>Pepa</dc:creator><dc:date>{iso}</dc:date></Work></rdf:RDF> -->
+</head><body><!--Powered by ZL--><script type="text/javascript" src="http://www.zonalibre.org/zlpowered-header.js"></script>
+<div id="banner"><h1><a href="http://www.zonalibre.org/blog/htmlviejo/">Bit&aacute;cora vieja</a></h1><h2>Lema viejo</h2></div>
+<div class="content"><h2>{fecha}</h2><h3>{titulo}</h3>
+{cuerpo}
+<div id="a{n}more"><div id="more">{mas}</div></div>
+<p class="posted">Posted by Pepa at {fecha} 03:30 PM</p>
+<h2 id="comments">Comments</h2>{coms}</div></body></html>
+<!--Powered by ZL--><!-- e-planning v3 - PopUnder --><script type="text/javascript">document.write('<scri'+'pt src="http://cdn.cdmetrix.com/eb/x"></scr'+'ipt>');</script>"""
+coms = """<div id="c1"><p>¡Qué alegría, Pepa! Ñandú.</p></div>
+<p class="posted">Posted by: <a href="mailto&#58;ana&#64;ejemplo&#46;es">Ana Comentarista</a>  at Enero 13, 2004 10:00 AM</p>
+<div id="c2"><p>Free shemale video, porn pics, xxx sex galleries cheap pills.</p></div>
+<p class="posted">Posted by: <a href="http://spam.example.com/">SPAMMER-VIEJO</a>  at Diciembre 31, 2004 09:12 PM</p>"""
+w('archives/000101.html', entrada('000101', 'Inauguración del cañón', 'Enero 12, 2004', '2004-01-12T15:30:35+01:00',
+  '<p>Primera entrada con pingüino.</p><p><img src="http://www.zonalibre.org/blog/htmlviejo/archives/foto.png"> <a href="http://www.zonalibre.org/blog/htmlviejo/archives/000102.html">la siguiente</a> <a href="http://www.zonalibre.org/blog/htmlviejo/archives/playa.exe">salvapantallas</a></p>',
+  '<p>Continuación escondida.</p>', coms))
+w('archives/000102.html', entrada('000102', 'Segunda', 'Febrero 2, 2004', '2004-02-02T09:00:00+01:00', '<p>Hola otra vez</p>', '', ''))
+w('archives/000099.html', '<html><body><h2 class="date">Enero 10, 2004</h2><div class="blogbody"><h3 class="title">BORRADA</h3><p>Me arrepentí.</p><a name="more"></a><span class="posted">Escrito por Pepa a las Enero 10, 2004 11:00 AM<br /></span></div></body></html>')
+w('archives.html', '<html><body><a href="http://www.zonalibre.org/blog/htmlviejo/archives/000102.html">Segunda</a><a href="http://www.zonalibre.org/blog/htmlviejo/archives/000101.html">Inauguración</a></body></html>')
+w('archives/cat_vida.html', '<html><head><title>Bit&aacute;cora vieja: Vida diaria Archives</title></head><body><h3 id="a000101">Inauguración</h3></body></html>')
+w('index.xml', '<?xml version="1.0" encoding="iso-8859-1"?><rss version="2.0"><channel><title>Bitácora vieja</title><description>Lema viejo</description><item><link>http://www.zonalibre.org/blog/htmlviejo/archives/000102.html</link></item></channel></rss>')
+open(os.path.join(a, 'playa.exe'), 'wb').write(b'MZ')
+import base64
+open(os.path.join(a, 'foto.png'), 'wb').write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='))
+PY
+  HO=$($ZL_BIN importar-html-mt $HV htmlviejo --build 2>/dev/null)
+  ok "importar-html-mt: lee y cuenta (2 publicadas, 1 borrada por el autor, 1 spam, 1 imagen)" 'echo "$HO" | grep -q "3 entradas leídas: 2 publicadas y 1 que no salen" && echo "$HO" | grep -q "Blog creado: 2 entradas publicadas y 1 borradores nuevos (0 ya estaban), 2 comentarios (1 como spam), 1 imágenes" && echo "$HO" | grep -q "enlace quitado.*playa.exe"'
+  ok "importar-html-mt: sin cuenta del autor avisa y el dueño es el administrador" 'echo "$HO" | grep -q "AVISO: ninguna cuenta se llama como el autor; dueño: roge"'
+  RV="--resolve htmlviejo.localhost:8080:127.0.0.1"
+  HE=$(curl -s $RV http://htmlviejo.localhost:8080/archives/000101.html)
+  ok "importar-html-mt: la entrada en su dirección de siempre, con tildes, continuación y categoría" 'echo "$HE" | grep -q "Inauguración del cañón" && echo "$HE" | grep -q "pingüino" && echo "$HE" | grep -q "Continuación escondida" && echo "$HE" | grep -q "/categoria/vida-diaria/"'
+  ok "importar-html-mt: la imagen en la galería y el enlace a la otra entrada, cambiados" 'echo "$HE" | grep -q "src=\"http://htmlviejo.localhost:8080/imagenes/2004/01/inauguracion-del-canon/foto.png\"" && echo "$HE" | grep -q "href=\"http://htmlviejo.localhost:8080/archives/000102.html\"[^>]*>la siguiente" && ! echo "$HE" | grep -q "playa.exe\|zonalibre.org/blog/htmlviejo"'
+  ok "importar-html-mt: comentario con nombre (sin email) y el spam no se publica" 'echo "$HE" | grep -q "Ana Comentarista" && echo "$HE" | grep -q "Ñandú" && ! echo "$HE" | grep -q "SPAMMER-VIEJO\|ejemplo.es\|mailto"'
+  ok "importar-html-mt: nada de la publicidad ni los scripts viejos" '! echo "$HE" | grep -q "cdmetrix\|e-planning\|zlpowered\|<script"'
+  ok "importar-html-mt: portada con el título viejo y la entrada borrada da 410" 'curl -s $RV http://htmlviejo.localhost:8080/ | grep -q "Bitácora vieja" && [ "$(curl -s $RV -o /dev/null -w "%{http_code}" http://htmlviejo.localhost:8080/archives/000099.html)" = 410 ]'
+  ok "importar-html-mt: marca .desde-html para la redirección de www/blog/<nombre>" '[ -f data/sites/htmlviejo/.desde-html ] && [ ! -f data/sites/prueba/.desde-html ]'
+  ok "importar-html-mt: importar dos veces no duplica" '$ZL_BIN importar-html-mt $HV htmlviejo 2>/dev/null | grep -q "0 entradas publicadas y 0 borradores nuevos (3 ya estaban)"'
 fi
 echo; echo "RESULTADO: $pass OK, $fail fallos"

@@ -10,6 +10,7 @@ mod feeds;
 mod generator;
 mod geo;
 mod importar;
+mod import_html;
 mod import_mt;
 mod import_mt_templates;
 mod mailer;
@@ -110,6 +111,26 @@ enum Cmd {
     },
     /// Marca a un usuario como administrador.
     MakeAdmin { usuario: String },
+    /// Recupera un blog de Movable Type del que solo queda el HTML publicado (sin base de datos):
+    /// entradas con su dirección de siempre, comentarios (el spam, aparte), categorías e imágenes.
+    ImportarHtmlMt {
+        /// Carpeta del blog viejo (p. ej. /opt/zonalibre/mtzl38/www/html/blog/jasp)
+        dir: std::path::PathBuf,
+        /// Nombre del blog nuevo (subdominio)
+        blog: String,
+        /// Título (si no, el de la cabecera o el feed viejos)
+        #[arg(long)]
+        titulo: Option<String>,
+        /// Usuario dueño si no hay ninguna cuenta con el nombre del autor (si no, el primer administrador)
+        #[arg(long)]
+        dueno: Option<String>,
+        /// Solo leer y contar, sin escribir nada
+        #[arg(long)]
+        prueba: bool,
+        /// Generar el blog al terminar
+        #[arg(long)]
+        build: bool,
+    },
     /// Importa los blogs de Movable Type (base antigua).
     ImportMt {
         /// URL de la base antigua: mysql://usuario:clave@127.0.0.1/ZL_MT_37
@@ -203,6 +224,38 @@ async fn main() -> Result<()> {
                     }
                 }
                 println!("Generados {} blogs en {:?}", ids.len(), t.elapsed());
+            }
+        }
+        Cmd::ImportarHtmlMt { dir, blog, titulo, dueno, prueba, build } => {
+            let o = import_html::Opts { dir, blog: blog.clone(), titulo, dueno, prueba };
+            let (leido, inf) = import_html::run(&cfg, &db, &o).await?;
+            print!("{}", import_html::resumen(&leido));
+            if prueba {
+                println!("(prueba: no se ha escrito nada)");
+                return Ok(());
+            }
+            println!(
+                "{}: {} entradas publicadas y {} borradores nuevos ({} ya estaban), {} comentarios ({} como spam), {} imágenes",
+                if inf.blog_nuevo { "Blog creado" } else { "Blog completado" },
+                inf.publicadas,
+                inf.borradores,
+                inf.ya_estaban,
+                inf.comentarios,
+                inf.spam,
+                inf.imagenes
+            );
+            if inf.dueno_es_el_autor {
+                println!("Dueño: {} (la cuenta del autor)", inf.dueno);
+            } else {
+                println!("AVISO: ninguna cuenta se llama como el autor; dueño: {}", inf.dueno);
+            }
+            for q in &inf.enlaces_quitados {
+                println!("enlace quitado (no es una imagen ni una entrada, o ya no está): {q}");
+            }
+            if build {
+                let id = db::blog_by_name(&db, &blog).await?.context("blog")?.id;
+                generator::build_blog(&cfg, &db, id).await?;
+                println!("generado");
             }
         }
         Cmd::ImportMtTemplates { source, only, all, legacy_root, build } => {

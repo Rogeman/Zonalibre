@@ -665,6 +665,13 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     if legacy.is_none() {
         std::fs::write(tmp.join(".nuevo"), "")?;
     }
+    // Blogs recuperados del HTML de la copia antigua (importar-html-mt): tienen carpeta antigua pero
+    // no venían de la base de MT. Con esta marca, Apache lleva www.zonalibre.org/blog/<nombre>/...
+    // al blog nuevo en vez de servir la copia vieja (con su publicidad).
+    let carpeta_vieja: Option<String> = sqlx::query_scalar("SELECT legacy_dir FROM blogs WHERE id = ?").bind(blog.id).fetch_one(db).await?;
+    if legacy.is_none() && carpeta_vieja.as_deref() == Some(blog.name.as_str()) {
+        std::fs::write(tmp.join(".desde-html"), "")?;
+    }
 
     // Imágenes subidas (viven aparte; aquí solo se enlazan)
     crate::media::link_tree(&cfg.uploads_dir.join(&blog.name), &tmp)?;
