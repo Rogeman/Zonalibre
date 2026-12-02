@@ -81,6 +81,15 @@ fn spans(texto: &str) -> Vec<(usize, usize, String, usize)> {
             while texto[m.start()..fin].ends_with(')') && cierra(&texto[m.start()..fin]) > abre(&texto[m.start()..fin]) {
                 fin -= 1;
             }
+            // entre comillas, hasta la comilla de cierre (nombres con espacios: «17 dibujo.jpg»)
+            if let Some(q @ ('"' | '\'')) = texto[..m.start()].chars().last() {
+                if let Some(k) = texto[m.end()..].find(q) {
+                    let resto = &texto[m.end()..m.end() + k];
+                    if !resto.contains(['<', '>', '\n', '\\', '"', '\'']) && resto.len() < 200 {
+                        fin = m.end() + k;
+                    }
+                }
+            }
             let ini_ruta = c.get(2).map(|g| g.start()).unwrap_or(fin).min(fin);
             (m.start(), fin, c[1].to_string(), ini_ruta)
         })
@@ -244,7 +253,13 @@ impl Ctx<'_> {
 /// Copia un fichero al blog y devuelve su URL nueva.
 async fn copiar(st: &crate::web::AppState, blog: &db::Blog, uid: i64, f: &Path, cl: Clase, carpeta: &str, post_id: Option<i64>) -> Result<String> {
     let nombre = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if cl == Clase::Foto {
+    // las muy alargadas (tiras de 635x5200) quedarían diminutas al reducirlas a 2000: tal cual
+    let alargada = cl == Clase::Foto
+        && match image::ImageReader::open(f).and_then(|r| r.with_guessed_format()).map(|r| r.into_dimensions()) {
+            Ok(Ok((w, h))) => w.max(h) > 2000 && (w.min(h) as u64) * 2000 / (w.max(h) as u64) < 600,
+            _ => false,
+        };
+    if cl == Clase::Foto && !alargada {
         let datos = std::fs::read(f)?;
         let g = match crate::web::images::guardar_en(st, blog, uid, datos, Some(&nombre), carpeta).await? {
             Ok(g) => g,
@@ -263,6 +278,19 @@ async fn copiar(st: &crate::web::AppState, blog: &db::Blog, uid: i64, f: &Path, 
     std::fs::create_dir_all(dest.parent().unwrap())?;
     std::fs::copy(f, &dest)?;
     crate::web::images::enlazar_en_el_sitio(st, blog, &rel, &dest)?;
+    if alargada {
+        let (w, h) = image::image_dimensions(&dest).unwrap_or((0, 0));
+        sqlx::query("INSERT INTO media (blog_id, user_id, post_id, path, width, height, bytes) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            .bind(blog.id)
+            .bind(uid)
+            .bind(post_id)
+            .bind(&rel)
+            .bind(w as i32)
+            .bind(h as i32)
+            .bind(len as i64)
+            .execute(&st.db)
+            .await?;
+    }
     if cl == Clase::Video {
         let rp = crate::poster::ruta(&format!("/{rel}"));
         let pfile = st.cfg.uploads_dir.join(&blog.name).join(rp.trim_start_matches('/'));
@@ -408,6 +436,13 @@ mod pruebas {
         let r = referencias(r#"<img src="https://www.zonalibre.org/~r/f/Picture%2015%20(1).jpg"> url(https://www.zonalibre.org/~r/a.jpg)"#);
         assert_eq!(r[0].ruta, "f/Picture%2015%20(1).jpg");
         assert_eq!(r[1].url, "https://www.zonalibre.org/~r/a.jpg");
+        // espacios dentro de las comillas
+        let r = referencias(r#"<img alt="x" src="https://www.zonalibre.org/~xabi/Dibujos/K3 (1).jpg" width="635"> <a href=https://www.zonalibre.org/~x/a.jpg>y</a>"#);
+        assert_eq!(r[0].ruta, "Dibujos/K3 (1).jpg");
+        assert_eq!(r[1].ruta, "a.jpg");
+        // en el JSON de los ajustes no se alarga
+        let r = referencias(r#"url(\"https://www.zonalibre.org/~r/t.jpg\"),url(\"https://www.zonalibre.org/~r/u.jpg\")"#);
+        assert_eq!(r[0].ruta, "t.jpg");
     }
 
     #[test]
