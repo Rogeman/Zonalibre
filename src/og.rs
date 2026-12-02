@@ -593,20 +593,14 @@ fn estilo_sin_franjas(f: &Path, junto: &Path) -> String {
     }
 }
 
-/// Posición y tamaño (en % de la caja de 16/9) de una imagen w×h para que su trozo (x, y, cw, ch)
-/// cubra la caja, centrado
-pub fn estilo_recorte(w: f64, h: f64, x: f64, y: f64, cw: f64, ch: f64) -> String {
-    const A: f64 = 16.0 / 9.0;
-    // en anchos de caja (izquierda y ancho) y altos de caja (arriba y alto)
-    let (izq, arr, an, al) = if cw / ch >= A {
-        // el trozo es más ancho que la caja: llena el alto
-        let an_trozo = cw / ch / A;
-        (-(x / ch) / A - (an_trozo - 1.0) / 2.0, -(y / ch), w / ch / A, h / ch)
-    } else {
-        let al_trozo = ch / cw * A;
-        (-(x / cw), -(y / cw) * A - (al_trozo - 1.0) / 2.0, w / cw, h / cw * A)
-    };
-    format!("position:absolute;max-width:none;left:{:.2}%;top:{:.2}%;width:{:.2}%;height:{:.2}%", izq * 100.0, arr * 100.0, an * 100.0, al * 100.0)
+/// Tamaño y posición de una imagen w×h para que su trozo (x, y, cw, ch) cubra la caja de la
+/// tarjeta, centrado. En unidades de la caja (cqw/cqh: .tarjeta-imagen es un contenedor), porque
+/// cada tema le da la forma que quiere (16/9, 4/3...).
+pub fn estilo_recorte(w: f64, _h: f64, x: f64, y: f64, cw: f64, ch: f64) -> String {
+    let (a, b) = (100.0 * w / cw, 100.0 * w / ch);
+    let cx = (x + cw / 2.0) / w;
+    let cy = (y + ch / 2.0) / w;
+    format!("--zl-an:max({a:.3}cqw,{b:.3}cqh);position:absolute;max-width:none;width:var(--zl-an);height:auto;left:calc(50cqw - var(--zl-an) * {cx:.4});top:calc(50cqh - var(--zl-an) * {cy:.4})")
 }
 
 /// (url de la tarjeta, y si es de aquí: el fichero que se enseña y el que da nombre a su apunte
@@ -905,9 +899,9 @@ mod tests {
         }
         let d = DynamicImage::ImageRgb8(img.clone());
         assert_eq!(franjas(&d), Some((390, 255, 0, 0, 390, 210)));
-        // 390/210 es más ancho que 16/9: llena el alto y se centra a lo ancho
+        // el trozo cubre la caja sea cual sea su forma, centrado
         let e = estilo_recorte(390.0, 255.0, 0.0, 0.0, 390.0, 210.0);
-        assert_eq!(e, "position:absolute;max-width:none;left:-2.23%;top:-0.00%;width:104.46%;height:121.43%");
+        assert_eq!(e, "--zl-an:max(100.000cqw,185.714cqh);position:absolute;max-width:none;width:var(--zl-an);height:auto;left:calc(50cqw - var(--zl-an) * 0.5000);top:calc(50cqh - var(--zl-an) * 0.2692)");
         // sin franjas, o casi todo negro (una foto de noche): nada
         assert_eq!(franjas(&DynamicImage::ImageRgb8(image::RgbImage::from_pixel(300, 200, image::Rgb([200, 10, 10])))), None);
         assert_eq!(franjas(&DynamicImage::new_rgb8(300, 200)), None);
