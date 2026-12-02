@@ -78,6 +78,9 @@ pub fn resumen(b: &BlogHtml) -> String {
     if !b.perdidas.is_empty() {
         s += &format!("enlazadas sin página propia (no se pueden recuperar): {:?}\n", b.perdidas);
     }
+    if b.de_archivos > 0 {
+        s += &format!("{} entradas sacadas de los archivos mensuales o de categorías (su página suelta estaba vacía o no se entendía)\n", b.de_archivos);
+    }
     if !b.ilegibles.is_empty() {
         s += &format!("páginas con número que no son entradas: {:?}\n", b.ilegibles);
     }
@@ -96,7 +99,8 @@ pub async fn run(cfg: &Config, db: &Db, o: &Opts) -> Result<(BlogHtml, Informe)>
         return Ok((b, inf));
     }
     render::valid_blog_name(&o.blog).map_err(|e| anyhow::anyhow!("{}: {e}", o.blog))?;
-    let carpeta = o.dir.file_name().map(|n| html_mt::decodificar(n.as_encoded_bytes())).unwrap_or_default();
+    // la carpeta con la que se publicaba (sin la fecha que se le añadió al darlo de baja)
+    let carpeta = html_mt::carpeta_original(&o.dir.file_name().map(|n| html_mt::decodificar(n.as_encoded_bytes())).unwrap_or_default());
 
     // el autor de casi todas las entradas
     let mut veces: HashMap<&str, usize> = HashMap::new();

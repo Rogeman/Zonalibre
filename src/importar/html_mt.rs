@@ -69,6 +69,8 @@ pub struct BlogHtml {
     pub perdidas: Vec<String>,
     /// páginas con número que no se han podido leer como entrada
     pub ilegibles: Vec<String>,
+    /// entradas cuya página suelta no servía y se han sacado de un archivo mensual o de categoría
+    pub de_archivos: usize,
     /// diferencia horaria del blog (horas), sacada de las fechas completas de las entradas
     pub desfase_horas: i64,
     /// comienzos de URL que son el propio blog
@@ -185,7 +187,7 @@ pub fn fecha_mt(s: &str) -> Option<NaiveDateTime> {
     let ano: i32 = c[3].parse().ok()?;
     let mut h: u32 = c[4].parse().ok()?;
     let m: u32 = c[5].parse().ok()?;
-    match c.get(6).map(|x| x.as_str().to_ascii_uppercase()) {
+    match c.get(6).map(|x| x.as_str().replace('.', "").to_ascii_uppercase()) {
         Some(ap) if ap == "PM" && h < 12 => h += 12,
         Some(ap) if ap == "AM" && h == 12 => h = 0,
         _ => {}
@@ -195,8 +197,6 @@ pub fn fecha_mt(s: &str) -> Option<NaiveDateTime> {
 
 static FECHA: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b([a-záéíóú]{3,10})\.?\s+(\d{1,2}),\s+(\d{4})\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]\.?m\.?)?").unwrap());
-/// La misma fecha, como trozo de una expresión más larga
-const FECHA_RE: &str = r"[A-Za-záéíóúÁÉÍÓÚ]{3,10}\.?\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?";
 
 /// dc:date="2004-01-12T15:30:35+01:00" -> (hora UTC, desfase en horas)
 fn fecha_iso(s: &str) -> Option<(NaiveDateTime, i64)> {
@@ -386,42 +386,244 @@ struct Leida {
     titulo_blog: String,
 }
 
+static TITLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<title\b[^>]*>(.*?)</title\s*>").unwrap());
+/// La caja con el texto de la entrada, en plantillas sin título marcado
+static CAJA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)<(?:div|td|span|p)\b[^>]*?\bclass\s*=\s*"?(?:blogbody|entry-body|entrybody|entry-content|entrada|post-body)"?(?:\s[^>]*)?>"#).unwrap());
 static H3: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<h3\b[^>]*>(.*?)</h3\s*>").unwrap());
-static POSTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<(p|span|div)\s+class\s*=\s*"posted"\s*>"#).unwrap());
-static POR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"(?is)^\s*(?:Posted by|Escrito por|Publicado por|Enviado por)\s*:?\s*(.*?)\s+(?:at|a las|el|en|on)\s+(?:<a\b[^>]*>)?\s*({FECHA_RE})")).unwrap()
+/// Títulos marcados por la plantilla: <h3 class="title">, <div class="title">, <span class="titulo">...
+static TITULO_CLASE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?is)<(h[1-6]|div|span|td|p)\b[^>]*?\bclass\s*=\s*"?(?:title|titulo|entrytitle|entry-title|posttitle)"?(?:\s[^>]*)?>(.*?)</(?:h[1-6]|div|span|td|p)\s*>"#).unwrap()
 });
+/// Otros <h1>/<h2> (plantillas que ponen ahí el título de la entrada)
+static H12: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<h[12]\b([^>]*)>(.*?)</h[12]\s*>").unwrap());
+/// Cabecera con la fecha del día: <h2 class="date">, <div class="fecha">...
+static FECHA_CAB: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?is)<(?:h[1-6]|div|span|td|p)\b[^>]*?\bclass\s*=\s*"?(?:date|fecha|dateheader|date-header|datetime|dia)"?(?:\s[^>]*)?>(.*?)</(?:h[1-6]|div|span|td|p)\s*>|<h2\s*>(.*?)</h2\s*>"#).unwrap()
+});
+static POSTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<(p|span|div)\b[^>]*?\b(?:class|id)\s*=\s*"?posted"?[\s>/]"#).unwrap());
+/// Sin línea «posted»: la entrada acaba donde empiezan los comentarios
+static COMENTARIOS_INI: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)<a\s+name\s*=\s*"?comments"?|\bid\s*=\s*"?(?:comments"?[\s>]|c\d+")|class\s*=\s*"?comments-|mt-comments\.cgi"#).unwrap());
+static FIN_POSTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)</(?:p|span|div|td)\s*>").unwrap());
+static HORA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?\s*m?\.?\b").unwrap());
+static DIA_MES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b([a-záéíóú]{3,10})\.?\s+(\d{1,2}),?\s+(\d{4})\b").unwrap());
+static DIA_LARGO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})\s+(?:de\s+)?([a-záéíóú]{3,10})\.?,?\s+(?:(?:de|del)\s+)?(\d{4})\b").unwrap());
+static DIA_PUNTOS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,2})[./](\d{1,2})[./](\d{2}|\d{4})\b").unwrap());
+static ENLACE_PROPIO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)archives/0*(\d{1,9})\.(?:html?|php|shtml)").unwrap());
 static MAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<div\s+id\s*=\s*"a\d+more"\s*>|<a\s+name\s*=\s*"more"\s*>\s*</a>|<a\s+id\s*=\s*"more"\s*>\s*</a>"#).unwrap());
-static COMENTARIO_A: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r#"(?is)<div\s+id\s*=\s*"c\d+"\s*>(.*?)</div>\s*<p\s+class\s*=\s*"posted"\s*>\s*(?:Posted by|Escrito por|Publicado por|Enviado por)\s*:?\s*(.*?)\s+(?:at|a las|el|en|on)\s+({FECHA_RE})"#
-    ))
-    .unwrap()
-});
+/// Comentarios: el texto y la firma (que se lee con `firma`)
+static COMENTARIO_A: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)<div\s+id\s*=\s*"c\d+"\s*>(.*?)</div>\s*<p\s+class\s*=\s*"posted"\s*>(.*?)</p\s*>"#).unwrap());
 static COMENTARIO_B: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r#"(?is)<div\s+class\s*=\s*"comments-body"\s*>(.*?)<span\s+class\s*=\s*"comments-post"\s*>\s*(?:Posted by|Escrito por|Publicado por|Enviado por)\s*:?\s*(.*?)\s+(?:at|a las|el|en|on)\s+({FECHA_RE})"#
-    ))
-    .unwrap()
+    Regex::new(r#"(?is)<(?:div|td)\s+class\s*=\s*"comments-body"\s*>(.*?)<(?:span|div|p)\s+class\s*=\s*"comments-post"\s*>(.*?)</(?:span|div|p)\s*>"#).unwrap()
 });
 static DC_DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)dc:date(?:>|\s*=\s*")\s*(\d{4}-\d\d-\d\dT[0-9:]+(?:Z|[+-]\d\d:\d\d))"#).unwrap());
 static DC_TITLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<dc:title>(.*?)</dc:title>|dc:title\s*=\s*"([^"]*)""#).unwrap());
 static H1: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<h1\b[^>]*>(.*?)</h1\s*>").unwrap());
 static HREF_A: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap());
 
-/// Lee una página de entrada suelta. None: no tiene pinta de entrada.
-fn leer_entrada(html: &str) -> Option<Leida> {
+/// Enlace a una entrada del propio blog (el permalink del comentario, no la web de quien comenta)
+fn es_enlace_a_entrada(u: &str) -> bool {
+    ENLACE_PROPIO.is_match(u) && u.contains("zonalibre.org")
+}
+
+/// Corta un texto a n bytes como mucho, sin partir un carácter
+fn corta(s: &str, n: usize) -> &str {
+    if s.len() <= n {
+        return s;
+    }
+    let mut i = n;
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    &s[..i]
+}
+
+fn mes_de(nombre: &str) -> Option<u32> {
+    let m = nombre.to_lowercase();
+    MESES.iter().find(|(n, _)| *n == m || (m.len() >= 3 && n.starts_with(&m))).map(|x| x.1)
+}
+
+/// El día de un texto: «Octubre 14, 2003», «20 de Agosto de 2003» o «04.17.04» (mes.día.año, como sacaba MT)
+fn dia_de(t: &str) -> Option<NaiveDate> {
+    for c in DIA_MES.captures_iter(t) {
+        if let (Some(m), Ok(d), Ok(a)) = (mes_de(&c[1]), c[2].parse(), c[3].parse()) {
+            if let Some(f) = NaiveDate::from_ymd_opt(a, m, d) {
+                return Some(f);
+            }
+        }
+    }
+    for c in DIA_LARGO.captures_iter(t) {
+        if let (Some(m), Ok(d), Ok(a)) = (mes_de(&c[2]), c[1].parse(), c[3].parse()) {
+            if let Some(f) = NaiveDate::from_ymd_opt(a, m, d) {
+                return Some(f);
+            }
+        }
+    }
+    // «DÍA 240 DEL AÑO 2003: un 28 de Agosto cualquiera»: el año suelto en otra parte
+    static DIA_SIN_ANO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})\s+de\s+([a-záéíóú]{3,10})\b").unwrap());
+    static ANO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(19[89]\d|20[0-2]\d)\b").unwrap());
+    if let (Some(c), Some(a)) = (DIA_SIN_ANO.captures(t), ANO.captures(t)) {
+        if let (Some(m), Ok(d), Ok(a)) = (mes_de(&c[2]), c[1].parse(), a[1].parse()) {
+            if let Some(f) = NaiveDate::from_ymd_opt(a, m, d) {
+                return Some(f);
+            }
+        }
+    }
+    let c = DIA_PUNTOS.captures(t)?;
+    let (x, y): (u32, u32) = (c[1].parse().ok()?, c[2].parse().ok()?);
+    let mut a: i32 = c[3].parse().ok()?;
+    if a < 100 {
+        a += 2000;
+    }
+    let (m, d) = if x > 12 { (y, x) } else { (x, y) };
+    NaiveDate::from_ymd_opt(a, m, d)
+}
+
+/// Hora de un texto («08:19 PM», «21:05»); también dónde empieza
+fn hora_de(t: &str) -> Option<(u32, u32, usize)> {
+    let c = HORA.captures(t)?;
+    let mut h: u32 = c[1].parse().ok()?;
+    let m: u32 = c[2].parse().ok()?;
+    match c.get(3).map(|x| x.as_str().to_ascii_lowercase()) {
+        Some(ap) if ap == "p" && h < 12 => h += 12,
+        Some(ap) if ap == "a" && h == 12 => h = 0,
+        _ => {}
+    }
+    (h < 24 && m < 60).then_some((h, m, c.get(0)?.start()))
+}
+
+/// Quién firmó, a partir del texto de la línea «posted» que va antes de la fecha:
+/// «Escrito por Fulano a las», «Garabateado por Fulano», «·· Escribió fulano, el», «fulano»...
+fn autor_de(antes: &str) -> String {
+    static FINAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)[\s,|\-–·:]*(?:\b(?:a las|at|el|on|en|the|de|del|lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b[\s,|\-–·:]*)*$").unwrap());
+    static INICIO: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^.*?\b(?:(?:posted|escrito|publicado|enviado|\w+ado)\s+(?:por|by)|por|by|escribió|escribio|autora?)\b\s*:?\s*").unwrap());
+    let mut t = antes.replace('\u{a0}', " ");
+    for _ in 0..3 {
+        t = FINAL.replace(&t, "").to_string();
+    }
+    let t = INICIO.replace(&t, "").to_string();
+    let t = t.trim_matches(|c: char| c.is_whitespace() || ",|-–·:.".contains(c)).to_string();
+    if t.chars().count() > 60 { String::new() } else { t }
+}
+
+/// Fecha y autor de una firma («Escrito por Fulano a las Enero 3, 2004 10:00 PM», «Fulano, el 7 de Octubre de 2004 a las 02 AM»...).
+/// Si la firma solo trae la hora, el día sale de `cabecera` (la fecha de encima de la entrada).
+fn firma(txt: &str, cabecera: &str) -> (Option<NaiveDateTime>, String) {
+    if let Some(m) = FECHA.find(txt) {
+        if let Some(f) = fecha_mt(m.as_str()) {
+            return (Some(f), autor_de(&txt[..m.start()]));
+        }
+    }
+    let dia = dia_de(txt).or_else(|| dia_de(cabecera));
+    let (h, mi, pos) = hora_de(txt).or_else(|| hora_de(cabecera).map(|(h, m, _)| (h, m, txt.len()))).unwrap_or((12, 0, txt.len()));
+    let antes_dia = [DIA_MES.find(txt), DIA_LARGO.find(txt), DIA_PUNTOS.find(txt)].into_iter().flatten().map(|m| m.start()).min().unwrap_or(pos).min(pos);
+    (dia.and_then(|d| d.and_hms_opt(h, mi, 0)), autor_de(&txt[..antes_dia]))
+}
+
+/// Lee una página de entrada suelta (archives/<num>.html). None: no tiene pinta de entrada.
+/// `de_archivo`: la página es un archivo mensual o de categoría con varias entradas: solo vale la que enlaza a `num`.
+fn leer_entrada(html: &str, num: u64, de_archivo: bool) -> Option<Leida> {
     let cuerpo_pag = cuerpo_de(html);
     let off = html.len() - cuerpo_pag.len();
-    // la entrada: del título (<h3>) a la línea «Posted by»
-    let h3 = H3.captures(cuerpo_pag)?;
-    let ini = off + h3.get(0)?.end();
-    let posted = POSTED.find_at(html, ini)?;
-    let zona = &html[ini..posted.start()];
-    let tras = &html[posted.end()..];
-    let por = POR.captures(&tras[..tras.len().min(2000)])?;
-    let autor = texto(&por[1]);
-    let local = fecha_mt(&por[2])?;
+    // Algunas páginas viejas muestran varias entradas: entonces vale la que enlaza a sí misma desde su «posted»
+    // (las de los comentarios no cuentan: algunas plantillas firman también los comentarios con class="posted")
+    let ini_coment = COMENTARIOS_INI.find(cuerpo_pag).map(|m| m.start()).unwrap_or(cuerpo_pag.len());
+    let mut posteds: Vec<_> = POSTED.find_iter(cuerpo_pag).filter(|m| m.start() < ini_coment).collect();
+    if posteds.is_empty() {
+        // la línea de la entrada puede ir también tras el formulario... o no haber: entonces se mira la primera
+        posteds.extend(POSTED.find(cuerpo_pag));
+    }
+    let fin_de = |m: &regex::Match| -> &str {
+        let t = &cuerpo_pag[m.end()..];
+        let t = corta(t, 1500);
+        FIN_POSTED.find(t).map(|f| &t[..f.start()]).unwrap_or(t)
+    };
+    // una sola entrada que enlaza a otra: la página se sobrescribió con otra entrada (no es esta)
+    if posteds.len() == 1 && !de_archivo {
+        let nums: Vec<u64> = ENLACE_PROPIO.captures_iter(fin_de(&posteds[0])).filter_map(|c| c[1].parse().ok()).collect();
+        if !nums.is_empty() && !nums.contains(&num) {
+            return None;
+        }
+    }
+    let elegido = if posteds.len() > 1 || de_archivo {
+        let propio = posteds.iter().position(|m| {
+            ENLACE_PROPIO.captures_iter(fin_de(m)).any(|c| c[1].parse::<u64>().ok() == Some(num))
+        });
+        Some(propio?)
+    } else {
+        None
+    };
+    // el título: el último marcado como tal antes del «posted» que vale
+    let limite = match elegido {
+        Some(i) => posteds[i].start(),
+        None => posteds.first().map(|m| m.start()).unwrap_or(cuerpo_pag.len()),
+    };
+    let desde = match elegido {
+        Some(i) if i > 0 => posteds[i - 1].end(),
+        _ => 0,
+    };
+    let ventana = &cuerpo_pag[desde..limite];
+    // (un título vacío vale, pero solo si no hay otro con texto)
+    let primero_que = |re: &Regex, grupo: usize, todos: bool, vacio: bool| -> Option<(usize, usize, String)> {
+        let mut it = re.captures_iter(ventana).filter_map(|c| {
+            let g = c.get(grupo)?;
+            let t = texto(g.as_str());
+            ((vacio || !t.is_empty()) && !t.eq_ignore_ascii_case("comentarios")).then(|| (c.get(0).unwrap().start(), c.get(0).unwrap().end(), t))
+        });
+        if todos { it.last() } else { it.next() }
+    };
+    let hay_posted = !posteds.is_empty();
+    // <h4><a name="003052"></a>Título</h4>: el ancla con el número de la entrada
+    let ancla = Regex::new(&format!(r#"(?is)<(?:h[1-6]|div|span|p)\b[^>]*>\s*<a\s+(?:name|id)\s*=\s*"?0*{num}"?\s*>\s*</a>(.*?)</(?:h[1-6]|div|span|p)\s*>"#)).ok();
+    let (t_ini, t_fin, mut titulo) = ancla
+        .as_ref()
+        .and_then(|re| primero_que(re, 1, false, true))
+        .or_else(|| primero_que(&TITULO_CLASE, 2, hay_posted, false))
+        .or_else(|| primero_que(&TITULO_CLASE, 2, hay_posted, true))
+        .or_else(|| primero_que(&H3, 1, false, false))
+        .or_else(|| primero_que(&H3, 1, false, true))
+        .or_else(|| {
+            // <h1>/<h2> sin clase de fecha, que no sea el nombre del blog (el primer <h1>)
+            let primer_h1 = H1.find(cuerpo_pag).map(|m| m.start());
+            H12.captures_iter(ventana)
+                .filter(|c| !c[1].to_ascii_lowercase().contains("date") && Some(desde + c.get(0).unwrap().start()) != primer_h1)
+                .filter_map(|c| {
+                    let t = texto(&c[2]);
+                    (!t.is_empty() && dia_de(&t).is_none()).then(|| (c.get(0).unwrap().start(), c.get(0).unwrap().end(), t))
+                })
+                .last()
+        })
+        .or_else(|| {
+            // sin título marcado: la entrada empieza en la caja del texto (<td class="blogbody">...) y el título sale de <title>
+            CAJA.find(ventana).map(|m| (m.start(), m.end(), String::new()))
+        })?;
+    let ini = off + desde + t_fin;
+    // dónde acaba la entrada: el «posted», o si no hay, el principio de los comentarios
+    let (fin, posted_txt, tras) = match elegido.or(if posteds.is_empty() { None } else { Some(0) }) {
+        Some(i) => {
+            let m = posteds[i];
+            (off + m.start(), texto(fin_de(&m)), off + m.end())
+        }
+        None => {
+            let m = COMENTARIOS_INI.find_at(html, ini)?;
+            (m.start(), String::new(), m.start())
+        }
+    };
+    if fin < ini {
+        return None;
+    }
+    let zona = &html[ini..fin];
+    // la fecha: la del «posted»; si solo trae la hora, el día sale de la cabecera de fecha de encima
+    let cabecera = FECHA_CAB
+        .captures_iter(&cuerpo_pag[..desde + t_ini])
+        .filter_map(|c| c.get(1).or(c.get(2)).map(|g| texto(g.as_str())))
+        .filter(|t| dia_de(t).is_some())
+        .last()
+        .unwrap_or_default();
+    let (local, autor) = firma(&posted_txt, &cabecera);
     let (cuerpo, extendido) = match MAS.find(zona) {
         Some(m) => (&zona[..m.start()], &zona[m.end()..]),
         None => (zona, ""),
@@ -436,28 +638,47 @@ fn leer_entrada(html: &str) -> Option<Leida> {
             ext = ext[..ext.len() - 6].trim_end().to_string();
         }
     }
-    // fecha completa, con su zona horaria, si la plantilla la dejó en el RDF
-    let (fecha, utc, desfase) = match DC_DATE.captures(html).and_then(|c| fecha_iso(&c[1])) {
-        Some((f, d)) => (f, true, Some(d)),
-        None => (local, false, None),
+    // fecha completa, con su zona horaria, si la plantilla la dejó en el RDF (solo si la página es de una entrada)
+    let dc = if posteds.len() > 1 || de_archivo { None } else { DC_DATE.captures(html).and_then(|c| fecha_iso(&c[1])) };
+    let (fecha, utc, desfase) = match (dc, local) {
+        (Some((f, d)), _) => (f, true, Some(d)),
+        (None, Some(l)) => (l, false, None),
+        (None, None) => return None,
     };
-    let mut titulo = texto(&h3[1]);
     if titulo.is_empty() {
         titulo = DC_TITLE.captures(html).and_then(|c| c.get(1).or(c.get(2)).map(|m| texto(m.as_str()))).unwrap_or_default();
     }
+    if titulo.is_empty() {
+        // <title>Nombre del blog: Título de la entrada</title>
+        let blog = H1.captures(cuerpo_pag).map(|c| texto(&c[1])).unwrap_or_default();
+        titulo = TITLE
+            .captures(html)
+            .map(|c| texto(&c[1]))
+            .map(|t| match t.split_once(':') {
+                Some((_, d)) => d.trim().to_string(),
+                None if t == blog => String::new(),
+                None => t,
+            })
+            .unwrap_or_default();
+    }
     // comentarios: desde donde acaba la entrada
-    let resto = &html[posted.end()..];
+    let resto = &html[tras..];
     let mut comentarios = Vec::new();
     for re in [&*COMENTARIO_A, &*COMENTARIO_B] {
         for c in re.captures_iter(resto) {
-            let quien = &c[2];
+            let pie = &c[2];
             let url = HREF_A
-                .captures(quien)
-                .and_then(|h| h.get(1).or(h.get(2)).map(|m| crate::importar::entidades(m.as_str().trim())))
-                .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                .captures_iter(pie)
+                .filter_map(|h| h.get(1).or(h.get(2)).map(|m| crate::importar::entidades(m.as_str().trim())))
+                .find(|u| (u.starts_with("http://") || u.starts_with("https://")) && !es_enlace_a_entrada(u))
                 .unwrap_or_default();
-            let Some(f) = fecha_mt(&c[3]) else { continue };
-            comentarios.push((texto(quien), url, crate::import_mt::html_to_text(&sin_bloques(&c[1])), f));
+            let (Some(f), quien) = firma(&texto(pie), "") else { continue };
+            // el formulario de comentar también va en una caja comments-body: sin texto no es comentario
+            let cuerpo = crate::import_mt::html_to_text(&sin_bloques(&c[1]));
+            if cuerpo.trim().is_empty() {
+                continue;
+            }
+            comentarios.push((quien, url, cuerpo, f));
         }
     }
     let titulo_blog = H1.captures(cuerpo_pag).map(|c| texto(&c[1])).unwrap_or_default();
@@ -474,15 +695,25 @@ fn leer_entrada(html: &str) -> Option<Leida> {
     })
 }
 
+/// El nombre que tenía la carpeta cuando el blog estaba vivo: al darlos de baja se renombraban
+/// con la fecha detrás (scalope.270407, nomascarne241005) o con un apaño (lametonesdeamor_sitemeter)
+pub fn carpeta_original(carpeta: &str) -> String {
+    static SUFIJO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(.+?)(?:[._-]?\d{6,8}|_sitemeter)$").unwrap());
+    SUFIJO.captures(carpeta).map(|c| c[1].to_string()).unwrap_or_else(|| carpeta.to_string())
+}
+
 /// Comienzos de URL que son el propio blog
 pub fn bases_del_blog(carpeta: &str) -> Vec<String> {
-    let c = carpeta.to_ascii_lowercase();
     let mut v = Vec::new();
-    for esq in ["http://", "https://"] {
-        for host in ["www.zonalibre.org", "zonalibre.org"] {
-            v.push(format!("{esq}{host}/blog/{c}/"));
+    let original = carpeta_original(carpeta);
+    let nombres = if original == carpeta { vec![carpeta.to_ascii_lowercase()] } else { vec![original.to_ascii_lowercase(), carpeta.to_ascii_lowercase()] };
+    for c in nombres {
+        for esq in ["http://", "https://"] {
+            for host in ["www.zonalibre.org", "zonalibre.org"] {
+                v.push(format!("{esq}{host}/blog/{c}/"));
+            }
+            v.push(format!("{esq}{c}.zonalibre.org/"));
         }
-        v.push(format!("{esq}{c}.zonalibre.org/"));
     }
     v
 }
@@ -536,7 +767,13 @@ pub fn leer(raiz: &Path) -> Result<BlogHtml> {
             }
         }
     };
-    static ENLACE_ENTRADA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)archives/(\d{1,9})\.(?:html?|php|shtml)").unwrap());
+    // archives/013820.html, o el ancla en el archivo mensual (archives/2004_01.html#016371)
+    static ENLACE_ENTRADA: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)archives/(?:(\d{1,9})\.(?:html?|php|shtml)|\d{4}_\d\d(?:_\d\d)?\.(?:html?|php)#a?(\d{6,9})\b)").unwrap()
+    });
+    // y el ancla de cada entrada dentro de los archivos mensuales: <a name="016371"></a>
+    static ANCLA_ENTRADA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<a\s+(?:name|id)\s*=\s*"a?(\d{6,9})""#).unwrap());
+    let num_de = |c: &regex::Captures| c.get(1).or(c.get(2)).and_then(|m| m.as_str().parse::<u64>().ok());
     static RDF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<rdf:Description\b(.*?)/?>").unwrap());
     static ABOUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)rdf:about\s*=\s*"[^"]*?(?:#a?|archives/)(\d{1,9})(?:\.html?)?""#).unwrap());
     static SUBJECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)dc:subject\s*=\s*"([^"]*)""#).unwrap());
@@ -559,7 +796,7 @@ pub fn leer(raiz: &Path) -> Result<BlogHtml> {
         if es_feed {
             for it in ITEM.find_iter(&h) {
                 let it = it.as_str();
-                if let Some(n) = ENLACE_ENTRADA.captures(it).and_then(|c| c[1].parse().ok()) {
+                if let Some(n) = ENLACE_ENTRADA.captures(it).and_then(|c| num_de(&c)) {
                     listadas.insert(n);
                     en_feeds.insert(n);
                     for c in CATEGORIA.captures_iter(it) {
@@ -577,8 +814,9 @@ pub fn leer(raiz: &Path) -> Result<BlogHtml> {
             continue;
         }
         // páginas de archivo (archives.html, meses, categorías): sus enlaces a entradas
-        for c in ENLACE_ENTRADA.captures_iter(&h_sin) {
-            if let Ok(n) = c[1].parse() {
+        let anclas = if bajo.starts_with("archives/") { ANCLA_ENTRADA.captures_iter(&h_sin).collect() } else { vec![] };
+        for c in ENLACE_ENTRADA.captures_iter(&h_sin).chain(anclas) {
+            if let Some(n) = num_de(&c) {
                 listadas.insert(n);
                 if bajo == "archives.html" {
                     en_archivo.insert(n);
@@ -622,6 +860,8 @@ pub fn leer(raiz: &Path) -> Result<BlogHtml> {
     // entradas sueltas
     let mut leidas: Vec<(u64, String, Leida)> = Vec::new();
     let mut ilegibles = Vec::new();
+    let mut fallidas: Vec<(u64, String)> = Vec::new();
+    let mut de_archivos = 0;
     let mut nums: Vec<(u64, &String)> = ficheros.keys().filter_map(|r| numero_de(r).map(|n| (n, r))).collect();
     nums.sort();
     let mut vistos = HashSet::new();
@@ -633,10 +873,37 @@ pub fn leer(raiz: &Path) -> Result<BlogHtml> {
             ilegibles.push(rel.clone());
             continue;
         };
-        match leer_entrada(&h) {
+        match leer_entrada(&h, n, false) {
             Some(l) => leidas.push((n, format!("/{rel}"), l)),
-            None => ilegibles.push(rel.clone()),
+            None => fallidas.push((n, rel.clone())),
         }
+    }
+    // Páginas sueltas vacías o con otra plantilla: la entrada puede estar entera en un archivo mensual o de categoría
+    if !fallidas.is_empty() {
+        let mut paginas: Vec<(&String, String)> = ficheros
+            .iter()
+            .filter(|(r, _)| {
+                let b = r.to_ascii_lowercase();
+                numero_de(r).is_none()
+                    && [".html", ".htm", ".php", ".shtml"].iter().any(|e| b.ends_with(e))
+                    && (b.starts_with("archives/") && !b[9..].contains('/') || !b.contains('/'))
+            })
+            .filter_map(|(r, p)| leer_pagina(p).ok().map(|h| (r, h)))
+            .collect();
+        // primero los mensuales, luego las categorías, la portada al final
+        paginas.sort_by_key(|(r, _)| (!r.starts_with("archives/"), r.contains("/cat_"), (*r).clone()));
+        for (n, rel) in fallidas {
+            let (a, b) = (format!("archives/{n:06}."), format!("archives/{n}."));
+            let l = paginas.iter().filter(|(_, h)| h.contains(&a) || h.contains(&b)).find_map(|(_, h)| leer_entrada(h, n, true));
+            match l {
+                Some(l) => {
+                    leidas.push((n, format!("/{rel}"), l));
+                    de_archivos += 1;
+                }
+                None => ilegibles.push(rel),
+            }
+        }
+        leidas.sort_by_key(|x| x.0);
     }
 
     // la diferencia horaria del blog: la más repetida entre las entradas con fecha completa
@@ -704,6 +971,7 @@ pub fn leer(raiz: &Path) -> Result<BlogHtml> {
         en_feeds: en_feeds.len(),
         perdidas,
         ilegibles,
+        de_archivos,
         desfase_horas,
         bases,
         ficheros,
@@ -713,6 +981,27 @@ pub fn leer(raiz: &Path) -> Result<BlogHtml> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn carpetas_renombradas() {
+        assert_eq!(carpeta_original("scalope.270407"), "scalope");
+        assert_eq!(carpeta_original("nomascarne241005"), "nomascarne");
+        assert_eq!(carpeta_original("lametonesdeamor_sitemeter"), "lametonesdeamor");
+        assert_eq!(carpeta_original("jasp"), "jasp");
+        assert_eq!(carpeta_original("blog2004"), "blog2004");
+        assert!(bases_del_blog("scalope.270407").contains(&"http://www.zonalibre.org/blog/scalope/".to_string()));
+        assert_eq!(dia_de("DÍA 240 DEL AÑO 2003: un 28 de Agosto cualquiera"), NaiveDate::from_ymd_opt(2003, 8, 28));
+        assert_eq!(dia_de("18 Julio, 2003"), NaiveDate::from_ymd_opt(2003, 7, 18));
+        assert_eq!(dia_de("Martes, 23 de Diciembre de 2003"), NaiveDate::from_ymd_opt(2003, 12, 23));
+        assert_eq!(dia_de("04.17.04"), NaiveDate::from_ymd_opt(2004, 4, 17));
+        let (f, a) = firma("Escrito por: freeze-time, el Jueves, 07 de Octubre de 2004 a las 02 AM", "");
+        assert_eq!((f.map(|f| f.date()), a.as_str()), (NaiveDate::from_ymd_opt(2004, 10, 7), "freeze-time"));
+        let (f, a) = firma("Escrito por HaSS a las 02:47 PM", "Junio 05, 2004");
+        assert_eq!((f.map(|f| f.to_string()), a.as_str()), (Some("2004-06-05 14:47:00".into()), "HaSS"));
+        assert_eq!(firma("Garabateado por Chechu a las Febrero 26, 2004 06:40 PM", "").1, "Chechu");
+        assert_eq!(firma("eigual Octubre 14, 2003 08:19 PM", "").1, "eigual");
+        assert_eq!(corta("añoñ", 2), "a");
+    }
 
     #[test]
     fn fechas() {
@@ -901,5 +1190,99 @@ mod pruebas {
         assert_eq!(b.imagen_de_ventana("archives/ventana.html").as_deref(), Some("archives/grande.png"));
         assert_eq!(b.imagen_de_ventana("archives/000102.html"), None);
         assert!(b.fichero("ARCHIVES/FOTO.JPG").is_some());
+    }
+
+    /// Repaso de muchas carpetas: ZL_HTML_DIRS=dir1:dir2 cargo test repaso -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn repaso() {
+        let Ok(dirs) = std::env::var("ZL_HTML_DIRS") else { return };
+        for d in dirs.split(':') {
+            let mut subs: Vec<_> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            subs.sort();
+            for p in subs {
+                let n = p.file_name().unwrap().to_string_lossy().to_string();
+                match std::panic::catch_unwind(|| leer(&p)) {
+                    Ok(Ok(b)) => {
+                        let pub_ = b.entradas.iter().filter(|e| e.listada).count();
+                        let años = match (b.entradas.first(), b.entradas.last()) {
+                            (Some(a), Some(z)) => format!("{}-{}", a.fecha.format("%Y"), z.fecha.format("%Y")),
+                            _ => "-".into(),
+                        };
+                        let ej: Vec<_> = b.ilegibles.iter().take(2).cloned().collect();
+                        let sin_t = b.entradas.iter().filter(|e| e.titulo.is_empty()).count();
+                        let sin_c = b.entradas.iter().filter(|e| texto(&e.cuerpo).len() < 20 && texto(&e.extendido).is_empty()).count();
+                        let raras = b.entradas.iter().filter(|e| e.fecha.format("%Y").to_string().parse::<i32>().map_or(true, |a| !(2000..=2012).contains(&a))).count();
+                        let com: usize = b.entradas.iter().filter(|e| e.listada).map(|e| e.comentarios.iter().filter(|c| !c.spam).count()).sum();
+                        if let Ok(x) = std::env::var("ZL_HTML_NUM") {
+                            for e in b.entradas.iter().filter(|e| e.numero.to_string() == x) {
+                                println!("E {} {} com={} {:?}", e.numero, e.titulo, e.comentarios.len(), e.comentarios.first());
+                            }
+                        }
+                        {
+                            static PORNO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(porno?|xxx|sexo? (?:gratis|anal|oral)|follar|putas?|zorras?|tetas|polla|co[ñn]o|pussy|fuck|nude|desnud[oa]s|culos?|viagra|casino|poker|cialis|hentai|escort|webcam)\b").unwrap());
+                            let l: Vec<&Entrada> = b.entradas.iter().filter(|e| e.listada).collect();
+                            let (a, z) = (l.first().map(|e| e.fecha.format("%Y").to_string()), l.last().map(|e| e.fecha.format("%Y").to_string()));
+                            let com: usize = l.iter().map(|e| e.comentarios.iter().filter(|c| !c.spam).count()).sum();
+                            let mut autores: HashMap<&str, usize> = HashMap::new();
+                            for e in &l {
+                                *autores.entry(e.autor.as_str()).or_default() += 1;
+                            }
+                            let autor = autores.into_iter().max_by_key(|x| x.1).map(|x| x.0).unwrap_or("");
+                            let porno_t = l.iter().filter(|e| PORNO.is_match(&e.titulo)).count();
+                            let porno_c = l.iter().filter(|e| PORNO.find_iter(&texto(&e.cuerpo)).count() >= 2).count();
+                            if std::env::var("ZL_HTML_PORNO").is_ok() {
+                                for e in l.iter().filter(|e| PORNO.find_iter(&texto(&e.cuerpo)).count() >= 3).take(4) {
+                                    let t = texto(&e.cuerpo);
+                                    let m = PORNO.find(&t).unwrap().start();
+                                    let i = t.char_indices().map(|(i, _)| i).filter(|i| *i <= m.saturating_sub(80)).last().unwrap_or(0);
+                                    println!("P\t{n}\t{}\t{}", e.titulo, corta(&t[i..], 240));
+                                }
+                            }
+                            let paso = (l.len() / 8).max(1);
+                            let muestra: Vec<String> = l.iter().step_by(paso).take(8).map(|e| e.titulo.chars().take(40).collect()).collect();
+                            println!(
+                                "L\t{n}\t{}\t{}\t{}-{}\t{}\t{}\t{com}\t{autor}\t{porno_t}\t{porno_c}\t{}\t{}",
+                                b.titulo,
+                                b.descripcion.chars().take(80).collect::<String>(),
+                                a.unwrap_or_default(),
+                                z.unwrap_or_default(),
+                                l.len(),
+                                b.entradas.len(),
+                                b.ilegibles.len(),
+                                muestra.join(" | ")
+                            );
+                        }
+                        let todos: usize = b.entradas.iter().map(|e| e.comentarios.len()).sum();
+                        println!("Q\t{n}\ttodos={todos}\tsin_titulo={sin_t}\tsin_cuerpo={sin_c}\tfechas_raras={raras}\tcomentarios={com}");
+                        println!("R\t{n}\t{}\t{pub_}\t{}\t{años}\t{}\t{}\t{ej:?}", b.entradas.len(), b.ilegibles.len(), b.de_archivos, b.titulo);
+                    }
+                    Ok(Err(e)) => println!("R\t{n}\tERROR {e}"),
+                    Err(_) => println!("R\t{n}\tPANIC"),
+                }
+            }
+        }
+    }
+
+    /// Una página suelta: ZL_HTML_PAGINA=ruta/archives/012345.html cargo test una_pagina -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn una_pagina() {
+        let Ok(p) = std::env::var("ZL_HTML_PAGINA") else { return };
+        let h = leer_pagina(Path::new(&p)).unwrap();
+        let n = Path::new(&p).file_stem().unwrap().to_string_lossy().parse().unwrap_or(0);
+        match leer_entrada(&h, n, false) {
+            None => println!("NADA"),
+            Some(l) => println!(
+                "título: {}\nautor: {}\nfecha: {} utc={}\ncuerpo: {}\nextendido: {}\ncomentarios: {:#?}",
+                l.titulo,
+                l.autor,
+                l.fecha,
+                l.utc,
+                corta(&l.cuerpo, 400),
+                corta(&l.extendido, 200),
+                l.comentarios.iter().take(3).collect::<Vec<_>>()
+            ),
+        }
     }
 }
