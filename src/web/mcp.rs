@@ -713,7 +713,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             set.normalizar();
             if let Some(v) = s(x, "sobre") { set.about = v.chars().take(5000).collect(); }
             if let Some(v) = s(x, "css") { set.custom_css = v.chars().take(20_000).collect(); }
-            versiones::antes(&st.db, blog.id).await;
+            versiones::al_dia(&st.db, blog.id).await;
             sqlx::query("UPDATE blogs SET theme = ?, settings = ?, design = ? WHERE id = ?")
                 .bind(&tema_id)
                 .bind(serde_json::to_string(&set)?)
@@ -731,7 +731,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             }))
         }
         "historial_aspecto" => {
-            versiones::antes(&st.db, blog.id).await;
+            versiones::al_dia(&st.db, blog.id).await;
             let limite = n(x, "limite").unwrap_or(20).clamp(1, versiones::MAXIMO + 1);
             let vs = versiones::lista(&st.db, blog.id, limite).await?;
             let quien = |v: &versiones::Version| [v.autor.clone().unwrap_or_default(), v.via.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
@@ -744,6 +744,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
         }
         "volver_a_version" => {
             let id = n(x, "version").unwrap_or(0);
+            versiones::al_dia(&st.db, blog.id).await;
             let Some(fecha) = versiones::volver(&st.db, blog.id, id).await? else { return fallo(format!("No existe la versión {id} en este blog. Míralas con historial_aspecto.")) };
             rebuild(st, blog.id).await.map_err(|_| Fallo("No se pudo regenerar el blog.".into()))?;
             let resumen = format!("Vuelta a la versión {id} ({})", versiones::fecha(&fecha));
@@ -776,7 +777,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             if existe.is_none() {
                 return fallo(format!("No existe la plantilla {id} en este blog."));
             }
-            versiones::antes(&st.db, blog.id).await;
+            versiones::al_dia(&st.db, blog.id).await;
             if restaurar {
                 sqlx::query("UPDATE mt_templates SET text = original, updated_at = ? WHERE id = ?").bind(db::now()).bind(id).execute(&st.db).await?;
             } else {

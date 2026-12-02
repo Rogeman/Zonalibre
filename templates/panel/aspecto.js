@@ -1,6 +1,23 @@
 // Editor visual del aspecto: vista previa en vivo del blog mientras se cambian los ajustes.
 // Cada cambio pide al panel una vista previa (sin guardar nada) y la carga en uno de los dos iframes;
 // cuando termina de cargar se cambia por el otro, así no parpadea y se conserva el desplazamiento.
+// Historial al día sin recargar a mano: cuando se publica un aspecto (o se vuelve a una versión) en
+// una pestaña, las demás pestañas con el historial de ese blog se recargan solas; y si el navegador
+// enseña el historial de su caché al ir «atrás», se pide de nuevo.
+(function () {
+  "use strict";
+  var m = /^\/b\/([^/]+)\//.exec(location.pathname);
+  if (!m) return;
+  var clave = "zl-aspecto-cambiado-" + m[1];
+  var ok = new URLSearchParams(location.search).get("ok");
+  if (ok === "guardado" || ok === "vuelta") {
+    try { localStorage.setItem(clave, String(Date.now())); } catch (e) {}
+  }
+  if (!document.querySelector(".historial")) return;
+  window.addEventListener("storage", function (e) { if (e.key === clave) location.reload(); });
+  window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
+})();
+
 (function () {
   "use strict";
   var form = document.getElementById("aspecto");

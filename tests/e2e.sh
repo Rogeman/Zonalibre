@@ -203,6 +203,17 @@ ok "volver a la versión inicial" 'curl -s $R http://prueba.localhost:8080/estil
 code -b $J1 -X POST $P/b/prueba/historial/$V1/volver -d csrf=$T >/dev/null
 ok "y deshacerlo volviendo a la de después" 'curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--acento:#ff0066" && curl -s $R http://prueba.localhost:8080/ | grep -q "<em>yo</em>"'
 ok "volver sin CSRF no vale" '[ "$(code -b $J1 -X POST $P/b/prueba/historial/$V0/volver -d csrf=x)" != 303 ] && curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--acento:#ff0066"'
+# la versión «actual» del historial es siempre el aspecto publicado
+actual(){ curl -s $R -b $J1 $P/b/prueba/historial | grep -o 'versión [0-9]*</span> <span class="etiqueta pub">actual' | grep -o '[0-9]\+'; }
+VA=$(actual)
+code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=nocturno -d acento=%2300aa55 -d fuente=mono -d tamano=19 -d ancho=900 -d lateral=on --data-urlencode "sobre=Soy *yo*" >/dev/null
+h=$(curl -s $R -b $J1 $P/b/prueba/historial); VN=$(actual)
+ok "publicar: el historial marca el aspecto nuevo como actual" '[ -n "$VA" ] && [ "$VN" -gt "$VA" ] && [ "$(echo "$h" | grep -c "etiqueta pub\">actual")" = 1 ] && [ "$(echo "$h" | grep -o "?ver=[0-9]*" | head -1 | grep -o "[0-9]*")" = "$VN" ] && curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--acento:#00aa55"'
+ok "publicar: la vista previa del historial es la del aspecto actual" 'echo "$h" | grep -q "historial/$VN/vista/" && echo "$h" | grep -q "del aspecto actual"'
+code -b $J1 -X POST $P/b/prueba/historial/$VA/volver -d csrf=$T >/dev/null
+VB=$(actual)
+ok "volver a una versión: esa pasa a ser la actual" '[ "$VB" -gt "$VN" ] && curl -s $R -b $J1 $P/b/prueba/historial | grep -A1 "versión $VB</span> <span class=\"etiqueta pub\">actual" | grep -q "Vuelta a la versión $VA (" && curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--acento:#ff0066"'
+ok "volver a la misma no crea versiones" 'code -b $J1 -X POST $P/b/prueba/historial/$VA/volver -d csrf=$T >/dev/null; [ "$(actual)" = "$VB" ]'
 # 7c. editor visual: vista previa en vivo sin guardar, y los ajustes nuevos de disposición
 vj=$(curl -s $R -b $J1 -X POST $P/b/prueba/aspecto/vista -d csrf=$T -d tema=minimal -d lateral=izquierda -d listado=titulos -d fuente_titulos=georgia -d cabecera_centrada=on)
 VU=$(echo "$vj" | grep -o '/b/prueba/borrador/[a-f0-9]*/vista/')

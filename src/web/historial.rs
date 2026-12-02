@@ -27,8 +27,8 @@ pub struct HistQ {
 /// GET /b/{blog}/historial[?ver=N]
 pub async fn lista(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(q): Query<HistQ>) -> R {
     let blog = owner_access(&st, &s, &name).await?;
-    // si aún no hay historial, el aspecto de ahora es la primera versión
-    versiones::antes(&st.db, blog.id).await;
+    // el aspecto de ahora tiene que estar en el historial (y ser la versión más nueva, la «actual»)
+    versiones::al_dia(&st.db, blog.id).await;
     let vs = versiones::lista(&st.db, blog.id, versiones::MAXIMO + 1).await?;
     let actual = vs.first().map(|v| v.id).unwrap_or(0);
     let ver = if vs.iter().any(|v| v.id == q.ver) { q.ver } else { actual };
@@ -160,6 +160,8 @@ pub struct VolverForm {
 pub async fn volver(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, headers: HeaderMap, Form(f): Form<VolverForm>) -> R {
     check_csrf(&st, &s, &headers, &f.csrf)?;
     let blog = owner_access(&st, &s, &name).await?;
+    // si el aspecto de ahora no estaba en el historial, que se guarde antes de cambiarlo
+    versiones::al_dia(&st.db, blog.id).await;
     let fecha = versiones::volver(&st.db, blog.id, id).await?.ok_or(AppError::NotFound)?;
     rebuild(&st, blog.id).await?;
     let resumen = format!("Vuelta a la versión {id} ({})", versiones::fecha(&fecha));

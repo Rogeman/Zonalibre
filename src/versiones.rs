@@ -31,6 +31,23 @@ impl Foto {
         }
         sha(&s)
     }
+
+    /// Como [`Foto::huella`] pero con los ajustes leídos y normalizados: dos fotos que solo se
+    /// diferencian en el orden de las claves o en un ajuste nuevo con su valor por defecto son iguales.
+    fn huella_normalizada(&self) -> String {
+        let mut s = format!("{}\n{}\n{}\n", self.design, self.theme, ajustes_normalizados(&self.settings));
+        for (id, _, t) in &self.plantillas {
+            s.push_str(&format!("{id}:{}\n", sha(t)));
+        }
+        sha(&s)
+    }
+}
+
+/// Ajustes leídos y normalizados (los que no existían antes cuentan con su valor por defecto)
+fn ajustes_normalizados(j: &str) -> serde_json::Value {
+    let mut s = crate::themes::Settings::parse(j);
+    s.normalizar();
+    serde_json::to_value(s).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -126,6 +143,10 @@ pub async fn despues(db: &Db, blog_id: i64, user_id: Option<i64>, via: &str, res
             Some((id, _)) => foto_version(db, blog_id, id).await?,
             None => None,
         };
+        // lo mismo escrito de otra forma (orden de las claves, ajustes nuevos por defecto) no es un cambio
+        if previa.as_ref().is_some_and(|p| p.huella_normalizada() == nueva.huella_normalizada()) {
+            return Ok(None);
+        }
         let resumen = resumen.unwrap_or_else(|| match &previa {
             Some(p) => resumir(p, &nueva),
             None => "Aspecto inicial".into(),
@@ -141,6 +162,14 @@ pub async fn despues(db: &Db, blog_id: i64, user_id: Option<i64>, via: &str, res
             None
         }
     }
+}
+
+/// Para enseñar el historial: la versión que es el aspecto de ahora (la «actual») es siempre la más
+/// nueva. Si el aspecto cambió sin pasar por el historial (una migración, un arreglo a mano en la
+/// base de datos...), se guarda ahora como versión nueva para que el historial no mienta.
+pub async fn al_dia(db: &Db, blog_id: i64) {
+    antes(db, blog_id).await;
+    despues(db, blog_id, None, "cambio fuera del panel", None).await;
 }
 
 /// Borra las versiones que pasan de [`MAXIMO`] (salvo la primera) y los textos que ya no usa ninguna.
@@ -240,12 +269,7 @@ pub fn resumir(a: &Foto, b: &Foto) -> String {
         partes.push(format!("tema: {} → {}", crate::themes::theme(&a.theme).name, crate::themes::theme(&b.theme).name));
     }
     // se comparan ya leídos y normalizados: los ajustes que no existían antes cuentan con su valor por defecto
-    let leer = |j: &str| {
-        let mut s = crate::themes::Settings::parse(j);
-        s.normalizar();
-        serde_json::to_value(s).unwrap_or_default()
-    };
-    let (va, vb) = (leer(&a.settings), leer(&b.settings));
+    let (va, vb) = (ajustes_normalizados(&a.settings), ajustes_normalizados(&b.settings));
     let vacio = serde_json::Map::new();
     let (ma, mb) = (va.as_object().unwrap_or(&vacio), vb.as_object().unwrap_or(&vacio));
     let mut claves: Vec<&String> = ma.keys().chain(mb.keys()).collect();
@@ -325,6 +349,13 @@ mod tests {
         let b = foto("nocturno", r##"{"acento":"#ff0066","custom_css":"","lateral":"derecha","fuente_titulos":""}"##, &[(1, "Main Index", "a"), (2, "Stylesheet", "c")]);
         assert_eq!(resumir(&a, &b), "Tema: Clásico → Nocturno; color de los enlaces; plantilla «Stylesheet»");
         assert_eq!(resumir(&a, &a), "Sin cambios");
+        // lo mismo escrito de otra forma (orden de las claves, un ajuste nuevo con su valor por defecto) no es otra versión
+        let x = foto("clasico", r##"{"acento":"#ff0066","tamano":17}"##, &[(1, "Main Index", "a")]);
+        let y = foto("clasico", r##"{"tamano":17,"acento":"#ff0066","fuente_titulos":""}"##, &[(1, "Main Index", "a")]);
+        assert_ne!(x.huella(), y.huella());
+        assert_eq!(x.huella_normalizada(), y.huella_normalizada());
+        let z = foto("clasico", r##"{"acento":"#00aa55","tamano":17}"##, &[(1, "Main Index", "a")]);
+        assert_ne!(x.huella_normalizada(), z.huella_normalizada());
         let mut c = a.clone();
         c.design = "mt".into();
         assert_eq!(resumir(&a, &c), "Diseño: plantilla propia");

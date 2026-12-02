@@ -1140,7 +1140,7 @@ pub async fn appearance(State(st): State<AppState>, Auth(s): Auth, Path(name): P
     check_csrf(&st, &s, &headers, &f.csrf)?;
     let blog = owner_access(&st, &s, &name).await?;
     let (tema, settings) = ajustes_del_form(&st, &blog, &f).await?;
-    crate::versiones::antes(&st.db, blog.id).await;
+    crate::versiones::al_dia(&st.db, blog.id).await;
     sqlx::query("UPDATE blogs SET theme = ?, settings = ? WHERE id = ?")
         .bind(tema)
         .bind(serde_json::to_string(&settings)?)

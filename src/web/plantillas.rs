@@ -93,7 +93,7 @@ pub async fn guardar(State(st): State<AppState>, Auth(s): Auth, Path((name, id))
     if f.texto.len() > 2_000_000 {
         return Err(AppError::BadRequest("La plantilla no puede pasar de 2 MB.".into()));
     }
-    crate::versiones::antes(&st.db, blog.id).await;
+    crate::versiones::al_dia(&st.db, blog.id).await;
     let q = if f.restaurar.is_some() {
         sqlx::query("UPDATE mt_templates SET text = original, updated_at = ? WHERE id = ? AND blog_id = ?").bind(db::now()).bind(id).bind(blog.id)
     } else {
@@ -135,7 +135,7 @@ pub async fn diseno(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
     // el scroll continuo también vale con la plantilla propia (en las entradas)
     let mut ajustes = crate::themes::Settings::parse(&blog.settings);
     ajustes.scroll_continuo = f.scroll_continuo.is_some();
-    crate::versiones::antes(&st.db, blog.id).await;
+    crate::versiones::al_dia(&st.db, blog.id).await;
     sqlx::query("UPDATE blogs SET design = ?, settings = ? WHERE id = ?")
         .bind(d)
         .bind(serde_json::to_string(&ajustes)?)
