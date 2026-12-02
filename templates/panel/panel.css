@@ -164,7 +164,10 @@ span.mini b{width:14px;background:var(--acento);opacity:.7;border-radius:1px}
 .imagen-op>span{display:flex;align-items:center;justify-content:center;text-align:center;background:var(--carta)}
 .imagen-op:has(input:checked){border-color:var(--acento);box-shadow:0 0 0 2px var(--acento)}
 .imagen-op:has(input:checked)::after{content:"✓";position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;background:var(--acento);color:#fff;font:700 14px/22px system-ui,sans-serif;text-align:center}
-.estilo-op>span{align-items:flex-end!important;justify-content:flex-start!important;text-align:left!important;padding:6px 7px;font:600 12px/1.15 system-ui,sans-serif;box-sizing:border-box}
+.estilo-op>span{flex-direction:column;align-items:stretch!important;font:600 12px/1.15 system-ui,sans-serif}
+.estilo-op i{font-style:normal;display:flex;box-sizing:border-box;padding:5px 7px}
+.estilo-op .eo-cab{flex:1;align-items:flex-end}
+.estilo-op .eo-pag{height:40%;align-items:center;gap:.35em;font-weight:400}
 .estilos-cabecera{margin-bottom:12px}
 .imagen-op:focus-within{outline:2px solid var(--acento);outline-offset:2px}
 .subir{font-weight:400!important;font-size:14px}

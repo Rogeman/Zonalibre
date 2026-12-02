@@ -135,11 +135,6 @@
     if (op.offsetTop > rejilla.clientHeight) rejilla.scrollTop = op.offsetTop - 8;
   }
 
-  // la cabecera lleva una imagen o un degradado, no las dos cosas
-  form.addEventListener("change", function (e) {
-    var otro = e.target.name === "cabecera_imagen" ? "cabecera_estilo" : e.target.name === "cabecera_estilo" ? "cabecera_imagen" : null;
-    if (otro && e.target.value) marcar(otro, "");
-  });
   var estilos = document.getElementById("estilos-cabecera");
   var estiloElegido = estilos && estilos.querySelector("input:checked");
   if (estiloElegido && estiloElegido.value) {
@@ -172,7 +167,6 @@
         l.className = "imagen-op";
         var i = document.createElement("input");
         i.type = "radio"; i.name = "cabecera_imagen"; i.value = ruta; i.checked = true;
-        marcar("cabecera_estilo", "");
         var img = document.createElement("img");
         img.src = j.url; img.alt = "";
         l.appendChild(i); l.appendChild(img);

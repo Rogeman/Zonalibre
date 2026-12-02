@@ -900,7 +900,11 @@ pub async fn appearance_form(State(st): State<AppState>, Auth(s): Auth, Path(nam
     let paletas: Vec<Value> = themes::PALETAS.iter().map(|p| context! { nombre => p.0, fondo => p.1, texto => p.2, titulo => p.3, acento => p.4 }).collect();
     let estilos: Vec<Value> = crate::texturas::ESTILOS
         .iter()
-        .map(|e| context! { id => e.id, nombre => e.nombre, textura => e.textura.nombre(), fondo => e.fondo(), texto => e.lectura().texto })
+        .map(|e| {
+            let p = e.paleta(e.es_oscuro());
+            context! { id => e.id, nombre => e.nombre, textura => e.textura.nombre(), fondo => e.fondo(), texto => e.lectura().texto, oscuro => e.es_oscuro(),
+                pagina => format!("{},{}", p.pagina, p.fondo), p_texto => p.texto, p_acento => p.acento }
+        })
         .collect();
     let laterales: Vec<Value> = themes::LATERALES.iter().map(|l| context! { id => l.0, nombre => l.1 }).collect();
     let listados: Vec<Value> = themes::LISTADOS.iter().map(|l| context! { id => l.0, nombre => l.1, ayuda => l.2 }).collect();

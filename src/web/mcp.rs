@@ -297,7 +297,7 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "lateral": { "description": "Columna lateral: \"derecha\", \"izquierda\" o \"ninguna\" (true = derecha, false = ninguna)" },
             "fuente_titulos": { "type": "string", "description": "Tipografía de los títulos (vacío = la que propone el tema)" },
             "cabecera_imagen": { "type": "string", "description": "Imagen de fondo de la cabecera: ruta de una imagen del blog (imagenes/AAAA/MM/x.jpg, ver listar_imagenes); vacío = sin imagen" },
-            "cabecera_estilo": { "type": "string", "enum": estilos_cabecera, "description": "Degradado con textura para la cabecera (si no hay imagen); vacío = ninguno" },
+            "cabecera_estilo": { "type": "string", "enum": estilos_cabecera, "description": "Tema de degradado con textura: colorea todo el blog (fondo, texto, enlaces, cajas) y la cabecera si no tiene imagen; manda sobre los colores; vacío = ninguno" },
             "cabecera_alto": { "type": "integer", "minimum": 120, "maximum": 600, "description": "Alto de la cabecera con imagen, en px" },
             "cabecera_centrada": { "type": "boolean", "description": "Título del blog centrado" },
             "scroll_continuo": { "type": "boolean", "description": "Scroll continuo: al llegar al final de la portada (o de una categoría) se cargan solas las entradas siguientes" },
@@ -698,7 +698,6 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                     return fallo(format!("No existe el degradado «{v}». Los hay: {}.", crate::texturas::ESTILOS.iter().map(|e| e.id).collect::<Vec<_>>().join(", ")));
                 }
                 set.cabecera_estilo = v.to_string();
-                if !v.is_empty() && s(x, "cabecera_imagen").is_none() { set.cabecera_imagen.clear(); }
             }
             if let Some(v) = n(x, "cabecera_alto") { set.cabecera_alto = v.clamp(120, 600) as u32; }
             if let Some(v) = b(x, "cabecera_centrada") { set.cabecera_centrada = v; }

@@ -1,4 +1,8 @@
-//! Degradados con textura para la cabecera del blog.
+//! Degradados con textura: un tema de colores para todo el blog.
+//!
+//! El degradado entero va en la cabecera (si no tiene imagen); la página lleva una versión muy suave
+//! (el degradado mezclado con el fondo y la textura casi transparente) y los colores del texto,
+//! los enlaces, las fechas, las cajas y los botones salen de las cuatro paradas, comprobados a AA.
 //!
 //! Cada estilo es un degradado de cuatro paradas con una textura encima, todo hecho con CSS
 //! (gradientes y SVG pequeños en data:), sin imágenes ni animaciones: pesa poco y no gasta CPU.
@@ -113,6 +117,7 @@ pub struct Lectura {
     pub texto: &'static str,
     pub velo: &'static str,
     pub alfa: f64,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub minimo: f64,
 }
 
@@ -234,6 +239,176 @@ pub fn css_cabecera(id: &str) -> String {
     )
 }
 
+
+fn hex(c: [f64; 3]) -> String {
+    let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+fn saturacion(c: [f64; 3]) -> f64 {
+    c.iter().cloned().fold(0.0, f64::max) - c.iter().cloned().fold(1.0, f64::min)
+}
+/// Contraste mínimo de `c` sobre todos los fondos `fs`
+fn peor(c: [f64; 3], fs: &[[f64; 3]]) -> f64 {
+    fs.iter().map(|f| contraste(c, *f)).fold(f64::MAX, f64::min)
+}
+/// Lleva `c` hacia `hacia` (negro o blanco) a pasos hasta llegar a `min` sobre todos los fondos
+fn hasta(mut c: [f64; 3], hacia: [f64; 3], fs: &[[f64; 3]], min: f64) -> [f64; 3] {
+    let mut n = 0;
+    while peor(c, fs) < min && n < 60 {
+        c = mezcla(c, hacia, 0.06);
+        n += 1;
+    }
+    c
+}
+
+/// Los colores de la página con un estilo, en claro o en oscuro
+pub struct Paleta {
+    pub oscura: bool,
+    pub fondo: String,
+    pub texto: String,
+    pub titulo: String,
+    pub acento: String,
+    /// fechas, autor, pie: texto secundario (también a AA)
+    pub suave: String,
+    /// fondo de tarjetas, cajas de la columna y campos del formulario
+    pub caja: String,
+    pub borde: String,
+    /// el background de la página: textura tenue, degradado suave y el fondo
+    pub pagina: String,
+    /// el peor contraste del texto, los enlaces y lo secundario sobre la página y las cajas
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub minimo: f64,
+}
+
+impl Estilo {
+    /// ¿Es un degradado oscuro (con texto claro encima)?
+    pub fn es_oscuro(&self) -> bool {
+        self.lectura().texto == CLARO
+    }
+    /// La paleta de la página: `oscura` = la variante para el modo oscuro
+    pub fn paleta(&self, oscura: bool) -> Paleta {
+        let p: Vec<[f64; 3]> = self.paradas.iter().map(|h| rgb(h)).collect();
+        let (blanco, negro) = ([1.0; 3], [0.0; 3]);
+        let propio = self.es_oscuro() == oscura;
+        // la parada más viva da el color de los enlaces
+        let viva = *p.iter().max_by(|a, b| saturacion(**a).total_cmp(&saturacion(**b))).unwrap();
+        let fondo = match (oscura, propio) {
+            (false, true) => mezcla(blanco, p[0], 0.5),
+            (false, false) => mezcla(blanco, p[3], 0.07),
+            (true, true) => mezcla(p[0], negro, 0.35),
+            (true, false) => mezcla(rgb("#121214"), p[3], 0.12),
+        };
+        // el degradado de la página: las paradas muy mezcladas con el fondo
+        let tinte = match (oscura, propio) {
+            (false, true) => 0.28,
+            (false, false) => 0.10,
+            (true, true) => 0.30,
+            (true, false) => 0.07,
+        };
+        let suaves: Vec<[f64; 3]> = p.iter().map(|c| mezcla(fondo, *c, tinte)).collect();
+        let caja = if oscura { mezcla(fondo, blanco, 0.06) } else { mezcla(fondo, blanco, 0.7) };
+        // en la página la textura casi no se ve (las cifras, que son letras, todavía menos: no deben competir con el texto)
+        let (extremo, o) = (if oscura { blanco } else { negro }, self.textura.opacidad() * if self.textura == Cifras { 0.12 } else { 0.3 });
+        // fondos donde puede caer el texto: la página (con la textura del color del texto) y las cajas
+        let fondos = |t: [f64; 3]| -> Vec<[f64; 3]> {
+            let mut v: Vec<[f64; 3]> = suaves.iter().map(|c| mezcla(*c, t, o)).collect();
+            v.push(fondo);
+            v.push(caja);
+            v
+        };
+        let mut texto = mezcla(extremo, viva, 0.25);
+        for _ in 0..3 {
+            texto = hasta(texto, extremo, &fondos(texto), 7.0);
+        }
+        let fs = fondos(texto);
+        let titulo = hasta(mezcla(texto, extremo, 0.4), extremo, &fs, 7.0);
+        // en los degradados pálidos el enlace saldría gris: se aviva el color antes de oscurecerlo o aclararlo
+        let viva = {
+            let m = (viva[0] + viva[1] + viva[2]) / 3.0;
+            let k = ((if oscura { 0.35 } else { 0.5 }) / saturacion(viva).max(0.01)).clamp(1.0, 4.0);
+            viva.map(|v| (m + (v - m) * k).clamp(0.0, 1.0))
+        };
+        let acento = hasta(viva, extremo, &fs, 4.6);
+        let suave = hasta(mezcla(texto, fondo, 0.35), extremo, &fs, 4.6);
+        let borde = mezcla(fondo, texto, 0.18);
+        let minimo = [texto, acento, suave].iter().map(|c| peor(*c, &fs)).fold(f64::MAX, f64::min);
+        let pagina = format!(
+            "{},linear-gradient(115deg,{} 0%,{} 33%,{} 66%,{} 100%)",
+            self.capa(&hex(texto), o),
+            hex(suaves[0]),
+            hex(suaves[1]),
+            hex(suaves[2]),
+            hex(suaves[3])
+        );
+        Paleta {
+            oscura,
+            fondo: hex(fondo),
+            texto: hex(texto),
+            titulo: hex(titulo),
+            acento: hex(acento),
+            suave: hex(suave),
+            caja: hex(caja),
+            borde: hex(borde),
+            pagina,
+            minimo,
+        }
+    }
+}
+
+impl Paleta {
+    fn variables(&self) -> String {
+        format!(
+            ":root{{--fondo:{};--texto:{};--titulo:{};--acento:{};--suave:{};--caja:{};--borde:{};--fondo-pagina:{};color-scheme:{}}}",
+            self.fondo,
+            self.texto,
+            self.titulo,
+            self.acento,
+            self.suave,
+            self.caja,
+            self.borde,
+            self.pagina,
+            if self.oscura { "dark" } else { "light" }
+        )
+    }
+}
+
+/// CSS del tema con el estilo `id`: los colores de toda la página y la cabecera.
+/// `oscuro_auto`: el blog tiene el modo oscuro automático (los degradados claros tienen variante
+/// oscura; los oscuros son siempre oscuros). `vista_oscura` como en themes::blog_css_con.
+/// `con_cabecera`: la cabecera lleva el degradado (no, si tiene imagen).
+pub fn css_tema(id: &str, oscuro_auto: bool, vista_oscura: Option<bool>, con_cabecera: bool) -> String {
+    let Some(e) = estilo(id) else { return String::new() };
+    let principal = e.paleta(e.es_oscuro());
+    let mut css = format!("/* tema: {} ({}) */\n{}\n", e.nombre, e.textura.nombre(), principal.variables());
+    if !e.es_oscuro() && oscuro_auto && vista_oscura != Some(false) {
+        let v = e.paleta(true).variables();
+        if vista_oscura == Some(true) {
+            css.push_str(&v);
+        } else {
+            css.push_str(&format!("@media (prefers-color-scheme:dark){{{v}}}"));
+        }
+        css.push('\n');
+    }
+    // sin background-attachment:fixed: en el móvil obliga a repintar al hacer scroll
+    css.push_str(
+        "body{background:var(--fondo-pagina,none),var(--fondo)}\
+.fecha,.pie-entrada,.pie,.aviso,.vacio,.archivo-meta,.scroll-estado,.lateral h3{opacity:1;color:var(--suave)}\
+.lema{opacity:1;color:var(--suave)}\
+.tarjeta{background:var(--caja);border-color:var(--borde)}\
+.lateral .caja{background:var(--caja);border:1px solid var(--borde);border-radius:12px;padding:16px 18px}\
+.entrada,.lista-titulos li,.comentarios,.pie{border-color:var(--borde)}\
+.cuerpo pre{background:var(--caja);border:1px solid var(--borde)}\
+.cuerpo td,.cuerpo th{border-color:var(--borde)}\
+.form-comentario input,.form-comentario textarea{background:var(--caja);color:var(--texto);border-color:var(--suave)}\
+.form-comentario button,.boton-comentar{background:var(--acento);color:var(--fondo)}\
+.tarjeta-imagen{background:var(--borde)}\n",
+    );
+    if con_cabecera {
+        css.push_str(&css_cabecera(id));
+    }
+    css
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +421,23 @@ mod tests {
             assert!(l.minimo >= 4.5, "{}: contraste {:.2}", e.id, l.minimo);
             // que el velo no se coma el degradado
             assert!(l.alfa <= 0.36, "{}: velo {:.2}", e.id, l.alfa);
+        }
+    }
+
+    #[test]
+    fn paletas_de_pagina_a_aa() {
+        for e in ESTILOS {
+            for oscura in [false, true] {
+                let p = e.paleta(oscura);
+                // texto, enlaces y fechas sobre la página (degradado suave y textura) y sobre las cajas
+                assert!(p.minimo >= 4.5, "{} oscura={oscura}: {:.2}", e.id, p.minimo);
+                let (f, t) = (rgb(&p.fondo), rgb(&p.texto));
+                assert!(contraste(t, f) >= 7.0, "{} oscura={oscura}: texto {:.2}", e.id, contraste(t, f));
+                // el botón: letra del color del fondo sobre el acento
+                assert!(contraste(rgb(&p.acento), f) >= 4.5, "{}", e.id);
+                assert_eq!(luminancia(f) < 0.2, oscura, "{} oscura={oscura}: fondo {}", e.id, p.fondo);
+                assert!(!p.pagina.contains('<') && !p.pagina.contains("fixed"));
+            }
         }
     }
 

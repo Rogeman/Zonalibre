@@ -42,6 +42,18 @@
   </details>
 
   <details class="carta" open>
+    <summary id="titulo-estilos">Tema: degradado con textura</summary>
+    <p class="ayuda">Colorea todo el blog: fondo, texto, enlaces, cajas y la cabecera (si tiene imagen, la imagen se queda). Manda sobre los colores de abajo; «Ninguno» deja el tema como está.</p>
+    <div class="imagenes-cabecera estilos-cabecera" id="estilos-cabecera" role="radiogroup" aria-labelledby="titulo-estilos">
+      <label class="imagen-op sin"><input type="radio" name="cabecera_estilo" value="" {% if not settings.cabecera_estilo %}checked{% endif %}><span>Ninguno</span></label>
+      {% for e in estilos %}
+      <label class="imagen-op estilo-op" title="{{ e.nombre }} · {{ e.textura }}{% if not e.oscuro %} · con modo oscuro{% endif %}"><input type="radio" name="cabecera_estilo" value="{{ e.id }}" {% if e.id == settings.cabecera_estilo %}checked{% endif %}><span><i class="eo-cab" style="background:{{ e.fondo }};color:{{ e.texto }}">{{ e.nombre }}</i><i class="eo-pag" style="background:{{ e.pagina }};color:{{ e.p_texto }}">Texto <b style="color:{{ e.p_acento }}">enlace</b></i></span></label>
+      {% endfor %}
+    </div>
+    <p class="ayuda">Los claros tienen variante oscura si marcas «Modo oscuro automático»; los oscuros son siempre oscuros.</p>
+  </details>
+
+  <details class="carta" open>
     <summary>Colores</summary>
     <p class="ayuda">Elige una paleta o cada color a tu gusto.</p>
     <div class="paletas">
@@ -104,14 +116,6 @@
   <details class="carta" open>
     <summary>Cabecera</summary>
     <label class="check"><input type="checkbox" name="cabecera_centrada" {% if settings.cabecera_centrada %}checked{% endif %}> Título centrado</label>
-    <label id="titulo-estilos">Degradado con textura</label>
-    <p class="ayuda">Un fondo de color para la cabecera, sin imagen. El texto se pone claro u oscuro para que se lea bien.</p>
-    <div class="imagenes-cabecera estilos-cabecera" id="estilos-cabecera" role="radiogroup" aria-labelledby="titulo-estilos">
-      <label class="imagen-op sin"><input type="radio" name="cabecera_estilo" value="" {% if not settings.cabecera_estilo %}checked{% endif %}><span>Ninguno</span></label>
-      {% for e in estilos %}
-      <label class="imagen-op estilo-op" title="{{ e.nombre }} · {{ e.textura }}"><input type="radio" name="cabecera_estilo" value="{{ e.id }}" {% if e.id == settings.cabecera_estilo %}checked{% endif %}><span style="background:{{ e.fondo }};color:{{ e.texto }}">{{ e.nombre }}</span></label>
-      {% endfor %}
-    </div>
     <label>Imagen de fondo</label>
     <div class="imagenes-cabecera" id="imagenes-cabecera">
       <label class="imagen-op sin"><input type="radio" name="cabecera_imagen" value="" {% if not settings.cabecera_imagen %}checked{% endif %}><span>Sin imagen</span></label>

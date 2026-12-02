@@ -276,7 +276,8 @@ pub struct Settings {
     /// Alto de la cabecera con imagen, en px (120-600; 0 = 260)
     pub cabecera_alto: u32,
     pub cabecera_centrada: bool,
-    /// Degradado con textura de la cabecera (id de texturas::ESTILOS), o vacío; con imagen no se usa
+    /// Degradado con textura (id de texturas::ESTILOS), o vacío: colorea todo el blog y va en la
+    /// cabecera si no tiene imagen (el nombre es de cuando solo era para la cabecera)
     pub cabecera_estilo: String,
     /// Cómo se ven las entradas en la portada: "completo" (vacío), "resumen" (tarjetas) o "titulos"
     pub listado: String,
@@ -344,7 +345,7 @@ impl Settings {
         if !ruta_imagen_valida(&self.cabecera_imagen) {
             self.cabecera_imagen.clear();
         }
-        if !self.cabecera_imagen.is_empty() || crate::texturas::estilo(&self.cabecera_estilo).is_none() {
+        if crate::texturas::estilo(&self.cabecera_estilo).is_none() {
             self.cabecera_estilo.clear();
         }
         if self.cabecera_alto != 0 {
@@ -401,17 +402,21 @@ pub fn blog_css_con(theme_id: &str, s: &Settings, raiz_fuentes: &str, vista_oscu
     } else {
         String::new()
     };
-    // degradado con textura de la cabecera (si no hay imagen)
-    let estilo_cabecera = if ruta_imagen_valida(&s.cabecera_imagen) { String::new() } else { crate::texturas::css_cabecera(&s.cabecera_estilo) };
+    // degradado con textura: colorea todo el blog (y la cabecera, si no tiene imagen)
+    let estilo = crate::texturas::estilo(&s.cabecera_estilo);
+    let estilo_css = crate::texturas::css_tema(&s.cabecera_estilo, s.oscuro, vista_oscura, !ruta_imagen_valida(&s.cabecera_imagen));
     // modo oscuro: los colores oscuros del tema cuando el lector tiene el sistema en oscuro
     let oscuro = match (s.oscuro, t.oscuro, vista_oscura) {
+        _ if estilo.is_some() => String::new(),
         (true, Some([f, x, ti, a]), v) if v != Some(false) => {
             let vars = format!(":root{{--fondo:{f};--texto:{x};--titulo:{ti};--acento:{a};color-scheme:dark}}");
             if v == Some(true) { format!("{vars}\n") } else { format!("@media (prefers-color-scheme:dark){{{vars}}}\n") }
         }
         _ => String::new(),
     };
-    let esquema = if t.oscuro.is_none() { "dark" } else if s.oscuro { "light dark" } else { "light" };
+    let esquema = if let Some(e) = estilo {
+        if e.es_oscuro() { "dark" } else if s.oscuro { "light dark" } else { "light" }
+    } else if t.oscuro.is_none() { "dark" } else if s.oscuro { "light dark" } else { "light" };
     format!(
         "{}:root{{--fondo:{};--texto:{};--titulo:{};--acento:{};--fuente:{};--fuente-titulos:{};--tamano:{}px;--ancho:{}px{};color-scheme:{}}}\n{}{}\n{}\n{}/* CSS del autor */\n{}\n",
         css_fuentes(&fuentes_usadas(theme_id, s), raiz_fuentes),
@@ -428,7 +433,7 @@ pub fn blog_css_con(theme_id: &str, s: &Settings, raiz_fuentes: &str, vista_oscu
         oscuro,
         include_str!("../templates/themes/base.css"),
         t.css,
-        estilo_cabecera,
+        estilo_css,
         sanitize_css(&s.custom_css),
     )
 }
@@ -502,12 +507,35 @@ mod tests {
         s.normalizar();
         let css = blog_css("moderno", &s);
         assert!(css.contains(".cabecera.con-estilo{background:") && css.contains("--cabecera-alto:300px"));
-        // con imagen manda la imagen; un estilo que no existe no se guarda
+        // colorea todo el blog: variables y fondo de la página, sin los colores oscuros del tema
+        assert!(css.contains("/* tema: Hora índigo (rayado) */") && css.contains("--fondo-pagina:") && css.contains("body{background:var(--fondo-pagina"));
+        assert!(!css.contains("#0f172a") && !css.contains("background-attachment"));
+        // con imagen, la imagen se queda en la cabecera y el degradado colorea el resto
         let mut s = Settings::parse(r#"{"cabecera_estilo":"hora-indigo","cabecera_imagen":"imagenes/2026/11/mar.jpg"}"#);
         s.normalizar();
-        assert!(s.cabecera_estilo.is_empty());
+        assert_eq!(s.cabecera_estilo, "hora-indigo");
+        let css = blog_css("moderno", &s);
+        assert!(css.contains("--cabecera-img:") && css.contains("/* tema: Hora índigo") && !css.contains(".cabecera.con-estilo{"));
         let mut s = Settings::parse(r#"{"cabecera_estilo":"x\"}body{"}"#);
         s.normalizar();
         assert!(s.cabecera_estilo.is_empty() && !blog_css("moderno", &s).contains("con-estilo"));
+    }
+
+    #[test]
+    fn degradado_claro_con_modo_oscuro() {
+        // un degradado claro con modo oscuro automático: variante oscura según el lector, o a la fuerza en la vista previa
+        let mut s = Settings::parse(r#"{"cabecera_estilo":"menta","oscuro":true}"#);
+        s.normalizar();
+        let auto = blog_css("moderno", &s);
+        assert!(auto.contains("@media (prefers-color-scheme:dark){:root{--fondo:") && auto.contains("color-scheme:light dark"));
+        let forzado = blog_css_con("moderno", &s, "/x/", Some(true));
+        assert!(!forzado.contains("@media (prefers-color-scheme:dark){:root{--fondo:") && forzado.matches("--fondo-pagina:").count() == 2);
+        assert_eq!(blog_css_con("moderno", &s, "/x/", Some(false)).matches("--fondo-pagina:").count(), 1);
+        // sin modo oscuro, solo la clara; un degradado oscuro es siempre oscuro
+        s.oscuro = false;
+        assert_eq!(blog_css_con("moderno", &s, "/x/", Some(true)).matches("--fondo-pagina:").count(), 1);
+        let s = Settings::parse(r#"{"cabecera_estilo":"tormenta","oscuro":true}"#);
+        let css = blog_css_con("revista", &s, "/x/", Some(true));
+        assert!(css.contains("color-scheme:dark}") && css.matches("--fondo-pagina:").count() == 1);
     }
 }
