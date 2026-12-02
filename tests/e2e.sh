@@ -118,6 +118,7 @@ ok "formulario viejo de MT -> 410" '[ "$(code -X POST "$P/mt-comments.cgi" -d en
 recalc
 ok "el monitor cuenta los rechazos" 'curl -s $R -b $J1 $P/admin/monitor | grep -A1 "frenados por el antispam" | grep -q "<b>[1-9]"'
 ok "pendiente no se ve en el blog" '! curl -s $R http://prueba.localhost:8080$url | grep -q "Gran"'
+ok "el pendiente no cuenta junto a la fecha" '! curl -s $R http://prueba.localhost:8080$url | grep -q "comentarios-n"'
 ok "archivo: fecha completa y el pendiente no cuenta" 'a=$(curl -s $R http://prueba.localhost:8080/archivo/); echo "$a" | grep -q "<time>[0-9]\{1,2\} [a-z]\{3\} [0-9]\{4\}</time></span>"'
 CID=$(curl -s $R -b $J1 $P/b/prueba/comentarios | grep -o 'comentarios/[0-9]*/aprobar' | head -1 | cut -d/ -f2)
 ok "solo 1 pendiente (el bot no entró)" '[ "$(curl -s $R -b $J1 $P/b/prueba/comentarios | grep -c "comentarios/[0-9]*/aprobar")" = 1 ]'
@@ -125,6 +126,8 @@ code -b $J1 -X POST $P/b/prueba/comentarios/$CID/aprobar -d csrf=$T >/dev/null
 page=$(curl -s $R http://prueba.localhost:8080$url)
 ok "comentario aprobado aparece, escapado" 'echo "$page" | grep -q "&lt;b&gt;Gran&lt;/b&gt; post"'
 ok "contador de comentarios en portada" 'curl -s $R http://prueba.localhost:8080/ | grep -q "1 comentario<"'
+ok "comentarios junto a la fecha en la entrada, con enlace a #comentarios" 'echo "$page" | grep -q "<p class=\"fecha\">[^<]*<span class=\"comentarios-n\"> · <a href=\"#comentarios\">1 comentario</a></span>"'
+ok "comentarios en las tarjetas de la portada, con enlace a la entrada" 'u=$(curl -s $R -b $J1 -X POST $P/b/prueba/aspecto/vista -d csrf=$T -d tema=clasico -d listado=resumen | grep -o "/b/prueba/borrador/[a-f0-9]*/vista/") && curl -s $R -b $J1 "$P$u" | grep -q "<p class=\"fecha\">[^<]*<span class=\"comentarios-n\"> · <a href=\"$url#comentarios\">1 comentario</a></span></p>"'
 ok "archivo: fecha y número de comentarios" 'curl -s $R http://prueba.localhost:8080/archivo/ | grep -q "<time>[0-9]\{1,2\} [a-z]\{3\} [0-9]\{4\}</time> · 1 comentario</span>"'
 # 6. desactivar comentarios en el post
 code -b $J1 -X POST $P/b/prueba/post/$PID -d csrf=$T --data-urlencode "titulo=¡Primera entrada, señores!" -d formato=markdown --data-urlencode "texto=$body" -d accion=publicar >/dev/null
