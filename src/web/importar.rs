@@ -442,6 +442,10 @@ pub async fn listo(State(st): State<AppState>, Auth(s): Auth, Path((name, red)):
     let _g = ESCRIBIENDO.lock().await;
     let todos = recibidos(&dir);
     if todos.is_empty() {
+        // un reintento de «listo» cuando el primero ya lo dejó hecho
+        if !partes(&dir).is_empty() {
+            return Ok(json(serde_json::json!({ "ir": format!("/b/{}/importar/{}", blog.name, red.id()) })));
+        }
         return Err(bad("No ha llegado nada."));
     }
     let faltan = todos.iter().filter(|(_, r, hay)| *hay != r.tam).count();
