@@ -166,6 +166,10 @@ struct PostView {
     date: String,
     /// fecha compacta («28 ene 2003»), para el archivo
     fecha_corta: String,
+    /// fecha en números («29/11/2026»), en la línea de fecha, autor, lectores y comentarios
+    fecha_num: String,
+    /// fecha ISO («2026-11-29») para <time datetime>
+    fecha_iso: String,
     author: String,
     html: String,
     /// continuación («Seguir leyendo»): solo en la página de la entrada
@@ -300,6 +304,8 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
                 url: post_path(p),
                 date: p.published_at.as_ref().map(fecha_larga).unwrap_or_default(),
                 fecha_corta: pd.as_ref().map(fecha_corta).unwrap_or_default(),
+                fecha_num: pd.map(|d| d.format("%d/%m/%Y").to_string()).unwrap_or_default(),
+                fecha_iso: pd.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
                 author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
                 html: p.body_html.clone(),
                 more_html: p.body_more_html.clone().filter(|m| !m.trim().is_empty()),
