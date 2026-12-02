@@ -2,6 +2,12 @@
 //! Subir el zip (o sus partes, o el .xml de WordPress) → vista previa con casillas → importar las
 //! elegidas como borradores, publicadas o (WordPress) como estaban. El trabajo va en segundo plano
 //! y la página enseña cómo va. Cada red es solo un lector: src/importar/.
+//!
+//! Subida reanudable (la que usa el navegador con JS): cada fichero (el zip, o los que se escogen de
+//! una carpeta ya descomprimida) va a trozos de pocos MB, cada uno en su petición, a
+//! importaciones/<clave>/recibiendo/. Si se corta, el navegador pregunta qué tiene ya el servidor y
+//! sigue por ahí. Al acabar («listo»), un zip o .xml suelto pasa a ser una parte; una carpeta se
+//! empaqueta aquí en un zip. Sin JS queda la subida de siempre, de una vez (`subir`).
 
 use super::panel::{access, base, CsrfOnly};
 use super::{check_csrf, page, AppError, AppState, Auth};
@@ -104,11 +110,13 @@ fn tamano(ps: &[PathBuf]) -> u64 {
     ps.iter().filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum()
 }
 
-/// Borra las importaciones abandonadas (más de 3 días sin tocar).
+/// Borra las importaciones abandonadas (más de 3 días sin tocar, contando la subida a medias).
 fn limpiar_abandonadas(st: &AppState) {
     let raiz = st.cfg.data_dir.join("importaciones");
+    let hace = |p: &std::path::Path| p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
     for e in std::fs::read_dir(&raiz).into_iter().flatten().flatten() {
-        let viejo = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d > Duration::from_secs(3 * 86400));
+        let quieto = [hace(&e.path()), hace(&e.path().join(RECIBIENDO))].into_iter().flatten().min();
+        let viejo = quieto.is_some_and(|d| d > Duration::from_secs(3 * 86400));
         let activo = TRABAJOS.lock().unwrap().get(&e.file_name().to_string_lossy().to_string()).is_some_and(|p| p.activo);
         if viejo && !activo {
             let _ = std::fs::remove_dir_all(e.path());
@@ -195,7 +203,8 @@ pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Path((name, red))
     page("importar.html", context! {
         blog => Serde(&blog), role => role, red => red.id(), red_nombre => red.nombre(), admite_xml => red.admite_xml(),
         filas => Serde(&filas), propuestas => propuestas, faltan => faltan,
-        partes => ps.len(), mb => tamano(&ps) / (1024 * 1024), avisos => avisos, progreso => Serde(&prog),
+        partes => ps.len(), mb => tamano(&ps) / (1024 * 1024),
+        a_medias => recibidos(&dir).iter().map(|x| x.2).sum::<u64>() / (1024 * 1024), avisos => avisos, progreso => Serde(&prog),
         max_gb => MAX_PARTE / (1024 * 1024 * 1024), puede_mas => ps.len() < MAX_PARTES,
         ..base(&st, &s).await?
     })
@@ -276,6 +285,217 @@ pub async fn subir(State(st): State<AppState>, Auth(s): Auth, Path((name, red)):
     // si quedó un resultado de una importación anterior, ya no vale
     TRABAJOS.lock().unwrap().remove(&clave_trabajo(&blog, s.user.id, red));
     Ok(Redirect::to(&format!("/b/{}/importar/{}", blog.name, red.id())).into_response())
+}
+
+// ------------------------------------------------------------ subida reanudable
+
+const RECIBIENDO: &str = "recibiendo";
+/// Mayor trozo por petición (Apache deja 16 MB en el panel)
+pub const MAX_TROZO: usize = 12 * 1024 * 1024;
+const MAX_FICHEROS: usize = 100_000;
+/// Lo que se deja libre en el disco, como poco
+const RESERVA_DISCO: u64 = 2 * 1024 * 1024 * 1024;
+/// Un trozo cada vez (son pocos MB y así dos pestañas no se pisan)
+static ESCRIBIENDO: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// Espacio libre en el disco de `p`
+fn libre(p: &std::path::Path) -> u64 {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return 0 };
+    let mut v: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut v) } != 0 {
+        return 0;
+    }
+    v.f_bavail as u64 * v.f_frsize as u64
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Recibido {
+    nombre: String,
+    tam: u64,
+}
+
+/// Ficheros a medio subir o ya subidos: (datos, lo que dicen ser, bytes que hay)
+fn recibidos(dir: &std::path::Path) -> Vec<(PathBuf, Recibido, u64)> {
+    let mut v = Vec::new();
+    for e in std::fs::read_dir(dir.join(RECIBIENDO)).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(r) = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<Recibido>(&b).ok()) else { continue };
+        let datos = p.with_extension("dat");
+        let hay = datos.metadata().map(|m| m.len()).unwrap_or(0);
+        v.push((datos, r, hay));
+    }
+    v
+}
+
+fn json(v: serde_json::Value) -> Response {
+    axum::Json(v).into_response()
+}
+
+fn csrf_de_cabecera(headers: &HeaderMap) -> String {
+    headers.get("x-csrf").and_then(|h| h.to_str().ok()).unwrap_or("").to_string()
+}
+
+/// GET /b/{blog}/importar/{red}/ficheros: qué tiene ya el servidor ({nombre: bytes})
+pub async fn ficheros(State(st): State<AppState>, Auth(s): Auth, Path((name, red)): Path<(String, String)>) -> R {
+    let red = red_de(&red)?;
+    let (blog, _role) = access(&st, &s, &name).await?;
+    let dir = carpeta(&st, &blog, s.user.id, red);
+    let m: serde_json::Map<String, serde_json::Value> = recibidos(&dir).into_iter().map(|(_, r, hay)| (r.nombre, serde_json::json!({ "tam": r.tam, "hay": hay }))).collect();
+    Ok(json(serde_json::json!({ "ficheros": m, "max_trozo": MAX_TROZO })))
+}
+
+#[derive(Deserialize)]
+pub struct TrozoQuery {
+    nombre: String,
+    tam: u64,
+    desde: u64,
+}
+
+/// POST /b/{blog}/importar/{red}/trozo?nombre=…&tam=…&desde=… (cabecera X-CSRF; cuerpo: los bytes).
+/// Responde {"hay": bytes que tiene ya de ese fichero}; si `desde` no cuadra, 409 con lo que hay.
+pub async fn trozo(
+    State(st): State<AppState>,
+    Auth(s): Auth,
+    Path((name, red)): Path<(String, String)>,
+    axum::extract::Query(q): axum::extract::Query<TrozoQuery>,
+    headers: HeaderMap,
+    cuerpo: axum::body::Bytes,
+) -> R {
+    check_csrf(&st, &s, &headers, &csrf_de_cabecera(&headers))?;
+    let red = red_de(&red)?;
+    let (blog, _role) = access(&st, &s, &name).await?;
+    if progreso(&clave_trabajo(&blog, s.user.id, red)).is_some_and(|p| p.activo) {
+        return Err(bad("Hay una importación en marcha. Espera a que termine."));
+    }
+    let nombre = q.nombre.trim_start_matches("./").to_string();
+    if nombre.len() > 400 || !imp::nombre_seguro(&nombre) {
+        return Err(bad("Nombre de fichero no válido."));
+    }
+    if q.tam > MAX_PARTE {
+        return Err(bad(format!("{nombre} es demasiado grande (máximo {} GB por fichero).", MAX_PARTE >> 30)));
+    }
+    if cuerpo.len() > MAX_TROZO || q.desde + cuerpo.len() as u64 > q.tam {
+        return Err(bad("Trozo no válido."));
+    }
+    let dir = carpeta(&st, &blog, s.user.id, red);
+    let rec = dir.join(RECIBIENDO);
+    let h = {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(nombre.as_bytes()))[..32].to_string()
+    };
+    let (meta, datos) = (rec.join(format!("{h}.json")), rec.join(format!("{h}.dat")));
+    let _g = ESCRIBIENDO.lock().await;
+    let ya: Option<Recibido> = std::fs::read(&meta).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let mut hay = datos.metadata().map(|m| m.len()).unwrap_or(0);
+    // otro fichero con el mismo nombre (otro tamaño): se empieza de cero
+    if ya.as_ref().is_some_and(|r| r.tam != q.tam) {
+        let _ = std::fs::remove_file(&datos);
+        hay = 0;
+    }
+    if ya.is_none() || hay == 0 && q.desde == 0 {
+        // fichero nuevo: límites del lote y sitio en el disco
+        if ya.is_none() {
+            limpiar_abandonadas(&st);
+            std::fs::create_dir_all(&rec)?;
+            let todos = recibidos(&dir);
+            if todos.len() >= MAX_FICHEROS {
+                return Err(bad("Son demasiados ficheros."));
+            }
+            let ocupado: u64 = todos.iter().map(|(_, r, _)| r.tam).sum::<u64>() + tamano(&partes(&dir));
+            if ocupado + q.tam > MAX_LOTE {
+                return Err(bad(format!("Entre todo pasa de {} GB.", MAX_LOTE >> 30)));
+            }
+        }
+        // sitio para él y para empaquetarlo luego
+        if libre(&rec) < 2 * q.tam + RESERVA_DISCO {
+            tracing::warn!("importar: no queda sitio en el disco para {} MB", q.tam >> 20);
+            return Err(bad("Ahora mismo no queda sitio en el servidor para esto. Avisa a quien lo administra."));
+        }
+        std::fs::write(&meta, serde_json::to_vec(&Recibido { nombre: nombre.clone(), tam: q.tam })?)?;
+    }
+    if q.desde != hay {
+        return Ok((axum::http::StatusCode::CONFLICT, axum::Json(serde_json::json!({ "hay": hay }))).into_response());
+    }
+    if !cuerpo.is_empty() || !datos.exists() {
+        let mut f = tokio::fs::OpenOptions::new().create(true).append(true).open(&datos).await?;
+        f.write_all(&cuerpo).await?;
+        f.flush().await?;
+        hay += cuerpo.len() as u64;
+    }
+    Ok(json(serde_json::json!({ "hay": hay })))
+}
+
+/// POST /b/{blog}/importar/{red}/listo (cabecera X-CSRF): lo recibido pasa a ser una parte
+pub async fn listo(State(st): State<AppState>, Auth(s): Auth, Path((name, red)): Path<(String, String)>, headers: HeaderMap) -> R {
+    check_csrf(&st, &s, &headers, &csrf_de_cabecera(&headers))?;
+    let red = red_de(&red)?;
+    let (blog, _role) = access(&st, &s, &name).await?;
+    let k = clave_trabajo(&blog, s.user.id, red);
+    if progreso(&k).is_some_and(|p| p.activo) {
+        return Err(bad("Hay una importación en marcha. Espera a que termine."));
+    }
+    let dir = carpeta(&st, &blog, s.user.id, red);
+    let _g = ESCRIBIENDO.lock().await;
+    let todos = recibidos(&dir);
+    if todos.is_empty() {
+        return Err(bad("No ha llegado nada."));
+    }
+    let faltan = todos.iter().filter(|(_, r, hay)| *hay != r.tam).count();
+    if faltan > 0 {
+        return Err(bad(format!("Faltan {faltan} ficheros por terminar de subir.")));
+    }
+    let ps = partes(&dir);
+    if ps.len() >= MAX_PARTES {
+        return Err(bad("Ya has subido demasiadas partes."));
+    }
+    let total: u64 = todos.iter().map(|(_, r, _)| r.tam).sum();
+    let n = ps.iter().map(|p| numero(p)).max().unwrap_or(0) + 1;
+    let d2 = dir.clone();
+    let ext = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<&'static str>> {
+        // un zip o un .xml suelto: tal cual
+        if let [(datos, r, _)] = todos.as_slice() {
+            if !r.nombre.contains('/') {
+                let ext = if imp::es_zip(datos) {
+                    Some("zip")
+                } else if red.admite_xml() && imp::es_wxr(datos) {
+                    Some("xml")
+                } else {
+                    None
+                };
+                if let Some(ext) = ext {
+                    std::fs::rename(datos, d2.join(format!("parte-{n}.{ext}")))?;
+                    return Ok(Some(ext));
+                }
+            }
+        }
+        // una carpeta (o un fichero suelto que no es zip): se empaqueta
+        if libre(&d2) < total + RESERVA_DISCO {
+            anyhow::bail!("sin sitio en el disco");
+        }
+        let tmp = d2.join("empaquetando.tmp");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
+        for (datos, r, _) in &todos {
+            let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(r.tam >= 0xffff_0000);
+            z.start_file(r.nombre.as_str(), o)?;
+            std::io::copy(&mut std::fs::File::open(datos)?, &mut z)?;
+        }
+        z.finish()?;
+        std::fs::rename(&tmp, d2.join(format!("parte-{n}.zip")))?;
+        Ok(Some("zip"))
+    })
+    .await?;
+    if ext.is_err() {
+        tracing::warn!("importar de {} ({}): al empaquetar: {:#}", red.nombre(), blog.name, ext.as_ref().err().unwrap());
+        return Err(bad("No se ha podido preparar lo subido. Vuelve a intentarlo dentro de un rato."));
+    }
+    let _ = std::fs::remove_dir_all(dir.join(RECIBIENDO));
+    TRABAJOS.lock().unwrap().remove(&k);
+    crate::actividad::registrar(&st.db, "importacion_subida", Some(s.user.id), Some(blog.id), &format!("{}: {} MB", red.id(), total >> 20)).await;
+    Ok(json(serde_json::json!({ "ir": format!("/b/{}/importar/{}", blog.name, red.id()) })))
 }
 
 /// POST /b/{blog}/importar/{red}/cancelar: borra lo subido

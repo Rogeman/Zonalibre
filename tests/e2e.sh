@@ -658,6 +658,78 @@ ok "X carpeta: 5 entradas y 1 foto" 'twfin && v=$(curl -s $R -b $J1 $P/b/prueba/
 ok "X carpeta: el tuit largo con su enlace de verdad" 'f=$(grep -rl "NOTA-COMPLETA" data/sites/prueba/2023/06 | head -1); [ -n "$f" ] && grep -q "href=\"https://ejemplo.org/nota-larga\"" $f && ! grep -q "t\.co" $f'
 ok "X carpeta: el artículo, con su título, fecha y secciones" 'f=$(find data/sites/prueba/2023/06 -name "mi-articulo-en-x*.html" | head -1); [ -n "$f" ] && grep -q "8 de junio de 2023" $f && grep -q "<h2>Primera sección</h2>" $f && grep -q "ARTICULO-DE-X" $f'
 ok "X carpeta: nada privado en el blog" '! grep -rq "MENSAJE-PRIVADO\|CHARLA-PRIVADA\|CORREO-PRIVADO\|TUIT-BORRADO\|VERSION-CON-ERRATA" data/sites/prueba data/importaciones 2>/dev/null'
+# 20c. subida REANUDABLE (la que usa el navegador): fichero a fichero, a trozos de 8 MB, cada uno en
+# su petición. Se corta a medias, se pregunta qué tiene el servidor y se sigue; luego «listo».
+mkdir -p $S/reanudar && cat > $S/reanudar/cliente.py <<'EOF'
+# Cliente de prueba de la subida a trozos: hace lo mismo que importar.js
+#   cliente.py URL_BASE COOKIE CSRF [--corte BYTES] fichero=nombre ...   (stdout: JSON de la última respuesta)
+import json, os, sys, urllib.request, urllib.parse, urllib.error
+base, cookie, csrf = sys.argv[1], sys.argv[2], sys.argv[3]
+args = sys.argv[4:]
+corte = None
+if args and args[0] == "--corte":
+    corte, args = int(args[1]), args[2:]
+H = {"Host": "panel.localhost:8080", "Cookie": cookie}
+def pide(url, datos=None, csrf_=True):
+    h = dict(H)
+    if csrf_: h["X-CSRF"] = csrf
+    req = urllib.request.Request(url, data=datos, headers=h, method="POST" if datos is not None else "GET")
+    try:
+        with urllib.request.urlopen(req) as r: return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        cuerpo = e.read()
+        try: return e.code, json.loads(cuerpo)
+        except Exception: return e.code, {"html": cuerpo.decode("utf-8", "replace")[:3000]}
+_, srv = pide(base + "/ficheros")
+enviados = 0
+for a in args:
+    local, nombre = a.split("=", 1)
+    tam = os.path.getsize(local)
+    y = srv["ficheros"].get(nombre)
+    hay = y["hay"] if y and y["tam"] == tam else 0
+    with open(local, "rb") as f:
+        while hay < tam or (tam == 0 and not y):
+            if corte is not None and enviados >= corte:
+                print(json.dumps({"cortado": True})); sys.exit(0)
+            f.seek(hay); trozo = f.read(8 * 1048576)
+            url = base + "/trozo?" + urllib.parse.urlencode({"nombre": nombre, "tam": tam, "desde": hay})
+            st, j = pide(url, trozo)
+            if st == 409: hay = j["hay"]; continue
+            if st != 200: print(json.dumps({"error": st, **j})); sys.exit(1)
+            enviados += j["hay"] - hay; hay = j["hay"]
+            if tam == 0: break
+st, j = pide(base + "/listo", b"")
+print(json.dumps({"status": st, **j}))
+EOF
+python3 -I - "$S/reanudar" <<'EOF'
+import json, os, sys
+d = sys.argv[1]
+t = lambda **k: {"tweet": {"entities": {"urls": []}, **k}}
+tw = [t(id_str="6001", created_at="Mon Jan 01 10:00:00 +0000 2024", full_text="Tuit con vídeo grande, SUBIDA-REANUDADA https://t.co/v",
+        extended_entities={"media": [{"url": "https://t.co/v", "type": "video", "media_url_https": "https://pbs.twimg.com/v.jpg"}]})]
+open(d + "/tweets.js", "w").write("window.YTD.tweets.part0 = " + json.dumps(tw, ensure_ascii=False))
+open(d + "/account.js", "w").write('window.YTD.account.part0 = [{"account":{"accountId":"111"}}]')
+with open(d + "/video.mp4", "wb") as f:  # 20 MB: tres trozos
+    f.write(b"\0\0\0\x18ftypmp42" + b"\0" * 12)
+    f.write(os.urandom(20 * 1048576))
+EOF
+CK="$(awk 'NF>=7 && ($1 ~ /^#HttpOnly_/ || $1 !~ /^#/) {printf "%s=%s;", $6, $7}' $J1)"
+XB=http://127.0.0.1:8080/b/prueba/importar/twitter
+SUBE="python3 -I $S/reanudar/cliente.py $XB $CK $T"
+FICH="$S/reanudar/tweets.js=twitter-falso/data/tweets.js $S/reanudar/account.js=twitter-falso/data/account.js $S/reanudar/video.mp4=twitter-falso/data/tweets_media/6001-grande.mp4"
+ok "reanudable: sin CSRF no entra" '! curl -s -o /dev/null -w "%{http_code}" -H "Host: panel.localhost:8080" -H "Cookie: $CK" --data-binary x "$XB/trozo?nombre=a.js&tam=1&desde=0" | grep -q "^200$"'
+ok "reanudable: nombres que salen de la carpeta, no" 'curl -s -H "Host: panel.localhost:8080" -H "Cookie: $CK" -H "X-CSRF: $T" --data-binary x "$XB/trozo?nombre=../../fuera.js&tam=1&desde=0" | grep -q "Nombre de fichero no válido"'
+ok "reanudable: se corta a mitad del vídeo" '$SUBE --corte 9000000 $FICH | grep -q cortado'
+ok "reanudable: el servidor sabe lo que tiene (los textos enteros y un trozo del vídeo)" 'curl -s -H "Host: panel.localhost:8080" -H "Cookie: $CK" $XB/ficheros | python3 -I -c "import json,sys; f=json.load(sys.stdin)[\"ficheros\"]; v=f[\"twitter-falso/data/tweets_media/6001-grande.mp4\"]; sys.exit(0 if 0<v[\"hay\"]<20971544 and v[\"hay\"]%8388608==0 and f[\"twitter-falso/data/tweets.js\"][\"hay\"]>0 else 1)"'
+ok "reanudable: la página avisa de la subida a medias" 'curl -s $R -b $J1 $P/b/prueba/importar/twitter | grep -q "se quedó a medias"'
+ok "reanudable: un trozo que no cuadra devuelve lo que hay (409)" '[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Host: panel.localhost:8080" -H "Cookie: $CK" -H "X-CSRF: $T" --data-binary x "$XB/trozo?nombre=twitter-falso/data/tweets_media/6001-grande.mp4&tam=20971544&desde=5")" = 409 ]'
+ok "reanudable: «listo» antes de tiempo dice lo que falta" 'curl -s -H "Host: panel.localhost:8080" -H "Cookie: $CK" -H "X-CSRF: $T" -X POST $XB/listo | grep -q "Faltan 1 ficheros"'
+ok "reanudable: sigue donde se quedó y termina" 'r=$($SUBE $FICH); echo "$r" | grep -q "\"status\": 200" && echo "$r" | grep -q "/b/prueba/importar/twitter"'
+XR=$(curl -s $R -b $J1 $P/b/prueba/importar/twitter)
+ok "reanudable: vista previa con el tuit y su vídeo (empaquetado en el servidor)" 'echo "$XR" | grep -q "SUBIDA-REANUDADA" && ! echo "$XR" | grep -q "faltan 1 en el zip\|se quedó a medias"'
+XRK=$(echo "$XR" | grep -o "value=\"tw-6001\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/')
+code -b $J1 -X POST $P/b/prueba/importar/twitter/importar -d csrf=$T -d estado=publicar $XRK >/dev/null
+ok "reanudable: el vídeo de 20 MB llega entero a la entrada" 'twfin && f=$(grep -rl "SUBIDA-REANUDADA" data/sites/prueba/2024/01 | head -1); [ -n "$f" ] && v=$(grep -o "imagenes/2024/01/[^\"]*\.mp4" $f | head -1) && [ -n "$v" ] && cmp -s <(tail -c 20971520 data/sites/prueba/$v) <(tail -c 20971520 $S/reanudar/video.mp4)'
 
 # 21. importar de WordPress: WXR FALSO; las imágenes se bajan de un servidor de pruebas en 127.0.0.1
 # (en desarrollo se permite; en producción nunca) y una de una IP privada no se baja
@@ -810,6 +882,8 @@ code -b $J1 -F csrf=$T -F archivo=@$S/linkedin.zip $P/b/prueba/importar/linkedin
 ok "LinkedIn: el mismo zip otra vez sale como ya importado" '[ "$(curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -c "ya importada")" = 4 ]'
 code -b $J1 -X POST $P/b/prueba/importar/linkedin/importar -d csrf=$T -d estado=publicar $LIK >/dev/null
 ok "LinkedIn: importar dos veces no duplica" 'lifin && curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -q "0 entradas nuevas publicadas, 4 ya estaban importadas"'
+ok "reanudable: un zip a trozos pasa tal cual" 'r=$(python3 -I $S/reanudar/cliente.py http://127.0.0.1:8080/b/prueba/importar/linkedin "$CK" $T $S/linkedin.zip=linkedin.zip); echo "$r" | grep -q "\"status\": 200" && curl -s $R -b $J1 $P/b/prueba/importar/linkedin | grep -q "ya importada"'
+code -b $J1 -X POST $P/b/prueba/importar/linkedin/cancelar -d csrf=$T >/dev/null
 kill $WPPID 2>/dev/null
 # con el binario (ZL_BIN, mismo entorno que el servidor) se leen unas líneas de log: un Googlebot y una persona
 if [ -n "$ZL_BIN" ]; then

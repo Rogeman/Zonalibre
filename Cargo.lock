@@ -2985,6 +2985,7 @@ dependencies = [
  "hmac",
  "image",
  "lettre",
+ "libc",
  "maxminddb",
  "minijinja",
  "pulldown-cmark",

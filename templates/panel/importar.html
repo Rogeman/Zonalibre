@@ -55,6 +55,7 @@
     <p class="ayuda">Solo se suben tus {% if red == "twitter" %}tuits{% else %}publicaciones{% endif %} y sus fotos, no tus mensajes privados ni nada más de la carpeta.</p>
   </div>
   {% endif %}
+  {% if a_medias %}<p class="ayuda"><b>Hay {{ a_medias }} MB de una subida que se quedó a medias.</b> Vuelve a elegir el mismo archivo o carpeta y seguirá donde se quedó.</p>{% endif %}
   <progress id="subida-progreso" class="barra-progreso" max="100" value="0" hidden></progress>
   <p id="subida-estado" class="ayuda"></p>
   <button>Subir</button>
