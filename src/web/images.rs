@@ -88,7 +88,7 @@ pub async fn guardar_en(st: &AppState, blog: &crate::db::Blog, user_id: i64, dat
 }
 
 /// Enlaza un fichero recién guardado en el blog publicado, para poder verlo antes de regenerar.
-pub(super) fn enlazar_en_el_sitio(st: &AppState, blog: &crate::db::Blog, rel: &str, file: &std::path::Path) -> anyhow::Result<()> {
+pub(crate) fn enlazar_en_el_sitio(st: &AppState, blog: &crate::db::Blog, rel: &str, file: &std::path::Path) -> anyhow::Result<()> {
     let live = st.cfg.sites_dir.join(&blog.name).join(media::safe_rel(rel)?);
     if st.cfg.sites_dir.join(&blog.name).exists() {
         std::fs::create_dir_all(live.parent().unwrap())?;
@@ -174,7 +174,7 @@ pub async fn delete(State(st): State<AppState>, Auth(s): Auth, Path((name, id)):
 }
 
 /// carpeta/nombre.ext, o carpeta/nombre-2.ext... si ya existe (en la base o en disco).
-pub(super) async fn ruta_libre(st: &AppState, blog: &crate::db::Blog, carpeta: &str, nombre: &str, ext: &str) -> anyhow::Result<String> {
+pub(crate) async fn ruta_libre(st: &AppState, blog: &crate::db::Blog, carpeta: &str, nombre: &str, ext: &str) -> anyhow::Result<String> {
     for i in 1..1000 {
         let rel = if i == 1 { format!("{carpeta}/{nombre}.{ext}") } else { format!("{carpeta}/{nombre}-{i}.{ext}") };
         let en_base: Option<i64> = sqlx::query_scalar("SELECT id FROM media WHERE blog_id = ? AND path = ?").bind(blog.id).bind(&rel).fetch_optional(&st.db).await?;

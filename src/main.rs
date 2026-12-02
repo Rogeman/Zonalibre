@@ -23,6 +23,7 @@ mod portada;
 mod render;
 mod texturas;
 mod themes;
+mod traer_home;
 mod versiones;
 mod visitas;
 mod web;
@@ -145,6 +146,23 @@ enum Cmd {
         #[arg(long)]
         build: bool,
     },
+    /// Trae a la carpeta de cada blog los ficheros que sus entradas y su aspecto cargan de los
+    /// directorios personales antiguos (https://www.zonalibre.org/~usuario/…) y reescribe las URLs.
+    /// Copia, no borra nada. Después, `build` de los blogs que diga.
+    TraerHome {
+        /// Carpeta de los directorios personales
+        #[arg(long, default_value = "/opt/zonalibre/home")]
+        home: std::path::PathBuf,
+        /// Solo este blog
+        #[arg(long)]
+        blog: Option<String>,
+        /// Rutas que no se traen, usuario/carpeta/ (separadas por comas)
+        #[arg(long, value_delimiter = ',')]
+        excluir: Vec<String>,
+        /// Solo contar, sin escribir nada
+        #[arg(long)]
+        prueba: bool,
+    },
     /// Importa los blogs de Movable Type (base antigua).
     ImportMt {
         /// URL de la base antigua: mysql://usuario:clave@127.0.0.1/ZL_MT_37
@@ -265,6 +283,25 @@ async fn main() -> Result<()> {
                 }
                 println!("Generados {} blogs en {:?}", ids.len(), t.elapsed());
             }
+        }
+        Cmd::TraerHome { home, blog, excluir, prueba } => {
+            let inf = traer_home::run(&cfg, &db, &traer_home::Opts { home, blog, excluir, prueba }).await?;
+            for p in &inf.pendientes {
+                println!("PENDIENTE\t{}\t{}\t{}\t{}", p.blog, p.donde, p.motivo, p.url);
+            }
+            for (b, n) in &inf.copiados {
+                println!("COPIADOS\t{b}\t{n}");
+            }
+            println!(
+                "{}{} ficheros copiados, {} entradas, {} plantillas y {} ajustes cambiados, {} pendientes. Blogs: {}",
+                if prueba { "(prueba) " } else { "" },
+                inf.copiados.values().sum::<usize>(),
+                inf.entradas,
+                inf.plantillas,
+                inf.ajustes,
+                inf.pendientes.len(),
+                inf.blogs.join(" ")
+            );
         }
         Cmd::ImportarHtmlMt { dir, blog, titulo, dueno, prueba, build } => {
             let o = import_html::Opts { dir, blog: blog.clone(), titulo, dueno, prueba };
