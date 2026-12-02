@@ -139,8 +139,10 @@ pub async fn list(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<St
         .map(|m| {
             context! {
                 url => format!("{blog_url}/{}", m.path),
-                // los vídeos (importados o subidos con las entradas) se enseñan como vídeo, no como imagen rota
+                // los vídeos (importados o subidos con las entradas) se enseñan con su póster (si ya
+                // está publicado) o como vídeo, no como imagen rota
                 video => es_video(&m.path),
+                poster => es_video(&m.path).then(|| crate::poster::ruta(&format!("/{}", m.path))).filter(|r| st.cfg.sites_dir.join(&blog.name).join(r.trim_start_matches('/')).is_file()).map(|r| format!("{blog_url}{r}")),
                 can_delete => role == "owner" || m.user_id == Some(s.user.id),
                 kb => m.bytes / 1024,
                 ..minijinja::Value::from(Serde(m))

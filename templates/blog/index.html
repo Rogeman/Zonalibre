@@ -6,7 +6,7 @@
 <div class="tarjetas">
 {% for p in posts %}
 <article class="tarjeta">
-  {% if p.imagen %}<a class="tarjeta-imagen" href="{{ p.url }}" tabindex="-1">{% if p.imagen_video %}<video src="{{ p.imagen }}" muted playsinline preload="metadata" aria-hidden="true"></video>{% else %}<img src="{{ p.imagen }}" alt="" loading="lazy">{% endif %}</a>{% endif %}
+  {% if p.imagen %}<a class="tarjeta-imagen" href="{{ p.url }}" tabindex="-1">{% if p.video_crudo %}<video src="{{ p.imagen }}" muted playsinline preload="metadata" aria-hidden="true"></video>{% else %}<img src="{{ p.imagen }}" alt="" loading="lazy">{% endif %}{% if p.imagen_video %}<span class="tarjeta-play" aria-hidden="true">▶</span>{% endif %}</a>{% endif %}
   <div class="tarjeta-dentro">
     <h2 class="entrada-titulo"><a href="{{ p.url }}">{{ p.title|titulo }}</a></h2>
     <p class="fecha">{{ p.date }}{% if p.author %} · {{ p.author }}{% endif %}</p>

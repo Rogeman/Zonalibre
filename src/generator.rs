@@ -170,8 +170,10 @@ struct PostView {
     excerpt: String,
     /// primera imagen de la entrada (para la portada en tarjetas)
     imagen: String,
-    /// la «imagen» es un vídeo subido: la tarjeta enseña su primer fotograma
+    /// la «imagen» es el póster de un vídeo (la tarjeta lleva «▶»)
     imagen_video: bool,
+    /// la «imagen» es el propio vídeo (no hay ffmpeg para hacer su póster): como antes, <video>
+    video_crudo: bool,
     comments_enabled: bool,
     comment_count: i64,
     categorias: Vec<CatLink>,
@@ -299,6 +301,7 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
                 excerpt: excerpt(&p.body_html),
                 imagen: primera_imagen(&p.body_html),
                 imagen_video: es_video(&primera_imagen(&p.body_html)),
+                video_crudo: es_video(&primera_imagen(&p.body_html)),
                 comments_enabled: db::comentarios_abiertos(&blog, p.comments_enabled, p.published_at),
                 comment_count: *counts.get(&p.id).unwrap_or(&0),
                 categorias: cats_de.get(&p.id).map(|v| v.iter().filter_map(|&c| enlace(c)).collect()).unwrap_or_default(),
@@ -361,8 +364,16 @@ pub async fn vista_previa(cfg: &Config, db: &db::Db, blog: &Blog, plantillas: Op
             })
             .collect());
     }
-    let (posts, views, cats) = preparar(db, blog).await?;
+    let (posts, mut views, cats) = preparar(db, blog).await?;
     let settings = Settings::parse(&blog.settings);
+    // las tarjetas de la primera página, como en el blog (fotos reducidas, pósteres de los vídeos)
+    let n = settings.per_page().min(views.len());
+    let paginas: Vec<(String, String)> = posts.iter().take(n).map(|p| (post_path(p), p.body_html.clone())).filter(|(_, h)| h.contains("<video")).collect();
+    let (c, nombre) = (cfg.clone(), blog.name.clone());
+    let posteres = tokio::task::spawn_blocking(move || crate::og::posteres(&c, &nombre, &paginas)).await.unwrap_or_default();
+    let resto = views.split_off(n);
+    let mut views = con_tarjetas(cfg, &blog.name, &posteres, views).await;
+    views.extend(resto);
     // las fuentes, del panel (las del blog no se pueden pedir desde otra dirección)
     let css = themes::blog_css_con(&blog.theme, &settings, &format!("{}/static/fuentes/", cfg.panel_url), Some(oscuro));
     let ctx = contexto_base(cfg, blog, &settings, &views, &cats, "vista");
@@ -404,11 +415,32 @@ fn con_base(html: &str, tag: &str) -> String {
 /// sirva, en copia reducida), y la imagen del resto de páginas (la cabecera o la de zonalibre).
 async fn og_del_blog(cfg: &Config, blog: &Blog, settings: &Settings, posts: &[Post]) -> crate::og::Blog {
     use crate::og;
+    // los pósteres de los vídeos (ffmpeg, la primera vez): para las tarjetas, el <video> y compartir
+    let paginas: Vec<(String, String)> = posts
+        .iter()
+        .flat_map(|p| {
+            let ruta = post_path(p);
+            [(ruta.clone(), p.body_html.clone()), (ruta, p.body_more_html.clone().unwrap_or_default())]
+        })
+        .filter(|(_, h)| h.contains("<video") || h.contains("<VIDEO"))
+        .collect();
+    let (c, nombre) = (cfg.clone(), blog.name.clone());
+    let posteres = tokio::task::spawn_blocking(move || og::posteres(&c, &nombre, &paginas)).await.unwrap_or_default();
     let mut pedidos: Vec<og::Pedido> = posts
         .iter()
         .map(|p| {
             let ruta = post_path(p);
-            let candidatas = og::imagenes(&p.body_html).into_iter().filter_map(|(src, alt)| og::origen(cfg, &blog.name, &ruta, &src).map(|o| (o, alt))).collect();
+            let candidatas = og::imagenes(&p.body_html)
+                .into_iter()
+                .filter_map(|(src, alt)| {
+                    let o = if es_video(&src) {
+                        og::origen_video(cfg, &blog.name, &ruta, &src).and_then(|r| posteres.get(&r)).map(|i| og::Origen::Hecha(i.clone()))
+                    } else {
+                        og::origen(cfg, &blog.name, &ruta, &src)
+                    };
+                    o.map(|o| (o, alt))
+                })
+                .collect();
             og::Pedido { clave: ruta, candidatas }
         })
         .collect();
@@ -443,6 +475,9 @@ async fn og_del_blog(cfg: &Config, blog: &Blog, settings: &Settings, posts: &[Po
                 (ruta, og::Entrada { titulo: p.title.clone(), resumen: excerpt(&p.body_html), publicada: p.published_at.as_ref().map(rfc3339), imagen })
             })
             .collect(),
+        posteres,
+        cfg: cfg.clone(),
+        nombre: blog.name.clone(),
     }
 }
 
@@ -455,17 +490,22 @@ fn scroll_js_ruta() -> String {
 }
 
 /// La imagen de cada tarjeta, la que se puede enseñar (ver `og::tarjeta`); sin ella, ninguna
-async fn con_tarjetas(cfg: &Config, nombre: &str, mut views: Vec<PostView>) -> Vec<PostView> {
-    let (c, n) = (cfg.clone(), nombre.to_string());
+async fn con_tarjetas(cfg: &Config, nombre: &str, posteres: &crate::og::Posteres, mut views: Vec<PostView>) -> Vec<PostView> {
+    let (c, n, pos) = (cfg.clone(), nombre.to_string(), posteres.clone());
     let pares: Vec<(String, String)> = views.iter().map(|v| (v.url.clone(), v.imagen.clone())).collect();
     let nuevas = tokio::task::spawn_blocking(move || {
-        pares.iter().map(|(url, src)| if src.is_empty() { None } else { crate::og::tarjeta(&c, &n, url, src) }).collect::<Vec<_>>()
+        pares.iter().map(|(url, src)| if src.is_empty() { None } else { crate::og::tarjeta(&c, &n, url, src, &pos) }).collect::<Vec<_>>()
     })
     .await;
     if let Ok(nuevas) = nuevas {
         for (v, n) in views.iter_mut().zip(nuevas) {
-            v.imagen_video = n.as_deref().is_some_and(es_video);
-            v.imagen = n.unwrap_or_default();
+            // sin ffmpeg en el servidor no hay pósteres: el vídeo se queda como estaba
+            if n.is_none() && v.video_crudo && !crate::poster::hay_ffmpeg() {
+                continue;
+            }
+            v.video_crudo = false;
+            v.imagen_video = n.as_ref().is_some_and(|x| x.1);
+            v.imagen = n.map(|x| x.0).unwrap_or_default();
         }
     }
     views
@@ -480,8 +520,8 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let (posts, views, cats) = preparar(db, &blog).await?;
     let settings = Settings::parse(&blog.settings);
     let og = og_del_blog(cfg, &blog, &settings, &posts).await;
+    let views = con_tarjetas(cfg, &blog.name, &og.posteres, views).await;
     let og = Some(&og);
-    let views = con_tarjetas(cfg, &blog.name, views).await;
 
     let root = cfg.sites_dir.join(&blog.name);
     let tmp = cfg.sites_dir.join(format!(".tmp-{}", blog.name));

@@ -830,6 +830,13 @@ async fn guardar_medio(
                 let _ = std::fs::remove_file(&tmp);
             }
             super::images::enlazar_en_el_sitio(st, blog, &rel, &file)?;
+            // su póster (para la tarjeta, la entrada y la galería); sin ffmpeg o si falla, sin él
+            let rp = crate::poster::ruta(&format!("/{rel}"));
+            let pfile = st.cfg.uploads_dir.join(&blog.name).join(rp.trim_start_matches('/'));
+            let (f2, p2) = (file.clone(), pfile.clone());
+            if let Ok(Ok(_)) = tokio::task::spawn_blocking(move || crate::poster::generar(&f2, &p2)).await {
+                let _ = super::images::enlazar_en_el_sitio(st, blog, rp.trim_start_matches('/'), &pfile);
+            }
             let id: i64 = sqlx::query_scalar("INSERT INTO media (blog_id, user_id, path, width, height, bytes) VALUES (?, ?, ?, 0, 0, ?) RETURNING id")
                 .bind(blog.id)
                 .bind(uid)

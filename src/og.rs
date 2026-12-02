@@ -64,12 +64,92 @@ pub struct Blog {
     pub imagen: Imagen,
     /// por ruta de la entrada (post_path)
     pub entradas: HashMap<String, Entrada>,
+    /// pósteres de los vídeos del blog (para el `poster` de los <video> de las páginas)
+    pub posteres: Posteres,
+    /// para saber de dónde es cada vídeo de una página
+    pub cfg: Config,
+    pub nombre: String,
+}
+
+/// Pósteres de los vídeos de un blog, por la ruta del vídeo en el blog (/imagenes/.../v.mp4)
+pub type Posteres = HashMap<String, Imagen>;
+
+/// Una ruta de fichero en URL (lo justo: espacios, %, # y ?)
+fn en_url(ruta: &str) -> String {
+    ruta.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F")
+}
+
+/// La ruta (en el blog) de un vídeo de una página, si es del propio blog
+pub fn origen_video(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<String> {
+    ruta_de_video(cfg, nombre, pagina, src)
+}
+
+fn ruta_de_video(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<String> {
+    if !crate::generator::es_video(src) {
+        return None;
+    }
+    match origen_de(cfg, nombre, pagina, src)? {
+        Origen::Local { ruta, www: false } => Some(ruta),
+        _ => None,
+    }
+}
+
+/// Hace (o encuentra ya hechos) los pósteres de los vídeos del blog que salen en estas páginas
+/// ((ruta de la página, html)). Trabajo de disco y CPU (ffmpeg): llamarlo con spawn_blocking.
+pub fn posteres(cfg: &Config, nombre: &str, paginas: &[(String, String)]) -> Posteres {
+    let blog_url = cfg.blog_url(nombre);
+    let cache = cfg.uploads_dir.join(nombre);
+    let mut vistos = std::collections::HashSet::new();
+    let mut out = Posteres::new();
+    for (pagina, html) in paginas {
+        for (src, alt) in imagenes(html) {
+            let Some(ruta) = ruta_de_video(cfg, nombre, pagina, &src) else { continue };
+            if !vistos.insert(ruta.clone()) {
+                continue;
+            }
+            let Some(f) = fichero_local(cfg, nombre, &ruta, false) else { continue };
+            let rp = crate::poster::ruta(&ruta);
+            match crate::poster::generar(&f, &cache.join(rp.trim_start_matches('/'))) {
+                Ok(t) => {
+                    out.insert(ruta, Imagen { url: format!("{blog_url}{}", en_url(&rp)), tam: Some(t), alt });
+                }
+                Err(e) => tracing::debug!("blog {nombre}: sin póster de {ruta}: {e:#}"),
+            }
+        }
+    }
+    out
+}
+
+/// Los <video> de una página con su póster (si no lo traen ya y lo hay)
+pub fn con_posteres(cfg: &Config, nombre: &str, pagina: &str, html: &str, posteres: &Posteres) -> String {
+    static RE: OnceLock<(regex::Regex, regex::Regex)> = OnceLock::new();
+    let (re, src) = RE.get_or_init(|| {
+        (regex::Regex::new(r#"(?i)<video\b[^>]*>"#).unwrap(), regex::Regex::new(r#"(?i)\ssrc\s*=\s*["']([^"']+)["']"#).unwrap())
+    });
+    if posteres.is_empty() || !html.contains("<video") && !html.contains("<VIDEO") {
+        return html.to_string();
+    }
+    re.replace_all(html, |c: &regex::Captures| {
+        let t = &c[0];
+        let bajo = t.to_ascii_lowercase();
+        let p = (!bajo.contains(" poster="))
+            .then(|| src.captures(t))
+            .flatten()
+            .and_then(|m| ruta_de_video(cfg, nombre, pagina, &m[1].replace("&amp;", "&")))
+            .and_then(|r| posteres.get(&r));
+        match p {
+            Some(i) => format!("<video poster=\"{}\"{}", crate::render::escape(&i.url), &t[6..]),
+            None => t.to_string(),
+        }
+    })
+    .into_owned()
 }
 
 impl Blog {
     /// La página con sus etiquetas (si no está vacía y no las tiene ya). Hay plantillas de MT sin
     /// <html> ni <head>: en ellas van al principio, que el navegador también toma como cabecera.
     pub fn en_pagina(&self, ruta: &str, html: &str) -> String {
+        let html = &con_posteres(&self.cfg, &self.nombre, ruta, html, &self.posteres);
         let bajo = html.to_ascii_lowercase();
         if bajo.contains("property=\"og:") || bajo.contains("property='og:") || html.trim().is_empty() {
             return html.to_string();
@@ -209,6 +289,8 @@ pub enum Origen {
     Local { ruta: String, www: bool },
     /// imagen de otra web (https), se enlaza tal cual
     Fuera(String),
+    /// imagen ya preparada (el póster de un vídeo)
+    Hecha(Imagen),
 }
 
 /// Dónde está la imagen `src` de una página de `pagina` (ruta en el blog) del blog `nombre`.
@@ -407,8 +489,17 @@ pub fn reducir(datos: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
 /// Las fotos del blog van en la copia reducida de /compartir (la misma que para compartir): las
 /// originales de un móvil tienen 12 megapíxeles y Safari en iOS se queda sin memoria al
 /// pintar varias en la misma página y las enseña rotas, con un «?».
-/// Los GIF (animados) y los vídeos se dejan como están. Trabajo de disco y CPU: spawn_blocking.
-pub fn tarjeta(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<String> {
+/// Los GIF (animados) se dejan como están; los vídeos del blog van con su póster (si no lo
+/// tienen, sin imagen: Safari en iOS los pinta negros). Devuelve la URL y si es de un vídeo.
+/// Trabajo de disco y CPU: spawn_blocking.
+pub fn tarjeta(cfg: &Config, nombre: &str, pagina: &str, src: &str, posteres: &Posteres) -> Option<(String, bool)> {
+    if crate::generator::es_video(src) {
+        return ruta_de_video(cfg, nombre, pagina, src).and_then(|r| posteres.get(&r)).map(|i| (i.url.clone(), true));
+    }
+    tarjeta_imagen(cfg, nombre, pagina, src).map(|u| (u, false))
+}
+
+fn tarjeta_imagen(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<String> {
     match origen_de(cfg, nombre, pagina, src) {
         // de otra web por http: casi todas muertas (y el blog pide https); solo las de sitios
         // que se sabe que también van por https
@@ -416,8 +507,9 @@ pub fn tarjeta(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<St
             let resto = src.trim().strip_prefix("http://")?;
             let host = resto.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
             let vale = [".ggpht.com", ".googleusercontent.com", ".flickr.com", ".staticflickr.com"].iter().any(|d| host.ends_with(d)) || host == "imgs.xkcd.com";
-            (vale && !crate::generator::es_video(src)).then(|| format!("https://{resto}"))
+            vale.then(|| format!("https://{resto}"))
         }
+        Some(Origen::Hecha(i)) => Some(i.url),
         Some(Origen::Fuera(url)) => {
             // de otro blog de zonalibre: se mira si está
             let dominio = format!(".{}", cfg.base_domain.to_ascii_lowercase());
@@ -433,12 +525,12 @@ pub fn tarjeta(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<St
         Some(Origen::Local { ruta, www }) => {
             let f = fichero_local(cfg, nombre, &ruta, www)?;
             let ext = ruta.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-            if crate::generator::es_video(&ruta) || ext == "gif" || ext == "svg" {
+            if ext == "gif" || ext == "svg" {
                 return Some(src.trim().to_string());
             }
             let copia = ruta_copia(&ruta, www);
             match copia_reducida(&f, &cfg.uploads_dir.join(nombre).join(copia.trim_start_matches('/'))) {
-                Ok(_) => Some(format!("{}{}", cfg.blog_url(nombre), copia.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F"))),
+                Ok(_) => Some(format!("{}{}", cfg.blog_url(nombre), en_url(&copia))),
                 Err(e) => {
                     tracing::debug!("blog {nombre}: tarjeta sin imagen ({ruta}): {e:#}");
                     None
@@ -467,6 +559,10 @@ pub fn resolver(cfg: &Config, nombre: &str, pedidos: Vec<Pedido>) -> HashMap<Str
     for p in pedidos {
         for (o, alt) in p.candidatas.into_iter().take(MAX_CANDIDATAS) {
             let img = match o {
+                Origen::Hecha(mut i) => {
+                    i.alt = alt;
+                    i.tam.filter(|&(w, h)| w >= MIN_LADO && h >= MIN_LADO).map(|_| i)
+                }
                 Origen::Fuera(url) => {
                     let tam = url.starts_with("https://i.ytimg.com/").then_some((480, 360));
                     Some(Imagen { url, tam, alt })
@@ -598,14 +694,31 @@ mod tests {
         DynamicImage::new_rgb8(64, 64).save(img.join("baila.gif")).unwrap();
         std::fs::write(img.join("v.mp4"), b"no es un video").unwrap();
         std::fs::write(img.join("rota.jpg"), b"no es una imagen").unwrap();
-        let t = |src: &str| tarjeta(&c, "b", "/2021/10/x.html", src);
+        let sin = Posteres::new();
+        let t = |src: &str| tarjeta(&c, "b", "/2021/10/x.html", src, &sin).map(|(u, v)| {
+            assert!(!v);
+            u
+        });
         // la foto del móvil, en copia reducida
         assert_eq!(t("https://b.zonalibre.org/imagenes/2021/10/x/foto.jpg").as_deref(), Some("https://b.zonalibre.org/compartir/imagenes/2021/10/x/foto.jpg"));
         let (w, h) = image::image_dimensions(c.uploads_dir.join("b/compartir/imagenes/2021/10/x/foto.jpg")).unwrap();
         assert!(w <= 1200 && h <= 1200);
         // GIF y vídeo, tal cual
         assert_eq!(t("/imagenes/2021/10/x/baila.gif").as_deref(), Some("/imagenes/2021/10/x/baila.gif"));
-        assert_eq!(t("/imagenes/2021/10/x/v.mp4#t=0.001").as_deref(), Some("/imagenes/2021/10/x/v.mp4#t=0.001"));
+        // vídeo sin póster: sin imagen (nunca negro)
+        assert_eq!(t("/imagenes/2021/10/x/v.mp4#t=0.001"), None);
+        // con póster: el póster, y se sabe que es un vídeo
+        let mut con = Posteres::new();
+        con.insert("/imagenes/2021/10/x/v.mp4".into(), Imagen { url: "https://b.zonalibre.org/compartir/imagenes/2021/10/x/v-mp4.jpg".into(), tam: Some((320, 240)), alt: String::new() });
+        assert_eq!(
+            tarjeta(&c, "b", "/2021/10/x.html", "https://b.zonalibre.org/imagenes/2021/10/x/v.mp4#t=0.001", &con),
+            Some(("https://b.zonalibre.org/compartir/imagenes/2021/10/x/v-mp4.jpg".into(), true))
+        );
+        // y la página lleva el póster en su <video> (el de otra web no)
+        let h = r#"<p><video style="max-width:100%" preload="metadata" controls src="/imagenes/2021/10/x/v.mp4#t=0.001"></video><video src="https://otra.com/v.mp4"></video><video poster="/ya.jpg" src="/imagenes/2021/10/x/v.mp4"></video></p>"#;
+        let h2 = con_posteres(&c, "b", "/2021/10/x.html", h, &con);
+        assert!(h2.starts_with(r#"<p><video poster="https://b.zonalibre.org/compartir/imagenes/2021/10/x/v-mp4.jpg" style="max-width:100%" preload="metadata" controls src="#), "{h2}");
+        assert!(h2.contains(r#"<video src="https://otra.com/v.mp4">"#) && h2.contains(r#"<video poster="/ya.jpg" src"#) && h2.matches("poster=").count() == 2, "{h2}");
         // sin imagen que enseñar: ninguna (nunca un icono roto)
         assert_eq!(t("/imagenes/2021/10/x/no-esta.jpg"), None);
         assert_eq!(t("/imagenes/2021/10/x/no-esta.mp4"), None);
@@ -638,7 +751,7 @@ mod tests {
             "/2026/11/a.html".to_string(),
             Entrada { titulo: "Hola <b>&amp;</b> \"adiós\"".into(), resumen: "Resumen".into(), publicada: Some("2026-11-30T10:00:00Z".into()), imagen: None },
         );
-        let b = Blog { url: "https://roge.zonalibre.org".into(), titulo: "Roge".into(), descripcion: "El blog".into(), imagen: imagen_zl(&c), entradas };
+        let b = Blog { url: "https://roge.zonalibre.org".into(), titulo: "Roge".into(), descripcion: "El blog".into(), imagen: imagen_zl(&c), entradas, posteres: Posteres::new(), cfg: c.clone(), nombre: "roge".into() };
         let html = b.en_pagina("/2026/11/a.html", "<html><head><title>x</title><meta name=\"description\" content=\"Lo de la página\"></head><body></body></html>");
         assert!(html.contains("<meta property=\"og:title\" content=\"Hola &amp; &quot;adiós&quot;\">"), "{html}");
         assert!(html.contains("og:description\" content=\"Lo de la página\""));

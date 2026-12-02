@@ -18,6 +18,7 @@ mod mailer;
 mod media;
 mod mt;
 mod og;
+mod poster;
 mod portada;
 mod render;
 mod texturas;
@@ -43,6 +44,12 @@ enum Cmd {
     Serve,
     /// Regenera los ficheros estáticos de un blog, o de todos.
     Build {
+        /// Nombre del blog; si se omite, todos.
+        blog: Option<String>,
+    },
+    /// Hace los pósteres que falten de los vídeos subidos o importados (con ffmpeg), de un blog o de todos.
+    /// No regenera: después, `build`.
+    Posteres {
         /// Nombre del blog; si se omite, todos.
         blog: Option<String>,
     },
@@ -181,6 +188,31 @@ async fn main() -> Result<()> {
         Cmd::ImportarCategorias { source } => {
             let (c, a) = import_mt::categorias(&db, &source).await?;
             println!("{c} categorías nuevas, {a} asignaciones a entradas");
+        }
+        Cmd::Posteres { blog } => {
+            if !poster::hay_ffmpeg() {
+                anyhow::bail!("no está ffmpeg (apt install ffmpeg)");
+            }
+            let nombres: Vec<String> = match blog {
+                Some(name) => vec![db::blog_by_name(&db, &name).await?.context("ese blog no existe")?.name],
+                None => sqlx::query_scalar("SELECT name FROM blogs ORDER BY id").fetch_all(&db).await?,
+            };
+            let t = std::time::Instant::now();
+            let cfg2 = cfg.clone();
+            let (bien, mal) = tokio::task::spawn_blocking(move || {
+                let (mut b, mut m) = (0, 0);
+                for n in nombres {
+                    let (x, y) = poster::rellenar_blog(&cfg2, &n);
+                    if x + y > 0 {
+                        println!("{n}: {x} pósteres, {y} vídeos sin póster");
+                    }
+                    b += x;
+                    m += y;
+                }
+                (b, m)
+            })
+            .await?;
+            println!("{bien} pósteres listos y {mal} vídeos sin póster en {:.1}s", t.elapsed().as_secs_f64());
         }
         Cmd::Build { blog } => {
             let ids: Vec<i64> = match blog {
