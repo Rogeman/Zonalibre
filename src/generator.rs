@@ -619,7 +619,10 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
 
     // Una página por entrada
     let post_tpl = env().get_template("post.html")?;
-    for (p, v) in posts.iter().zip(views.iter()) {
+    for (i, (p, v)) in posts.iter().zip(views.iter()).enumerate() {
+        // con scroll continuo, enlaces a la entrada anterior (más antigua) y la siguiente: sin JS se
+        // navega con ellos y el JS va cargando debajo la anterior
+        let vecina = |j: Option<usize>| j.and_then(|j| views.get(j)).filter(|_| settings.scroll_continuo).map(|w| context! { url => &w.url, title => &w.title });
         let comments: Vec<CommentView> = db::approved_comments(db, p.id)
             .await?
             .into_iter()
@@ -638,6 +641,8 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
                 comments => Serde(comments),
                 moderated => blog.moderate_comments == 1,
                 comment_action => format!("{}/comentar/{}", cfg.panel_url, p.id),
+                entrada_anterior => vecina(Some(i + 1)),
+                entrada_siguiente => vecina(i.checked_sub(1)),
             }
         })?;
         write_og(&tmp, &v.url, &html, og)?;

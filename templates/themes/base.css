@@ -22,6 +22,11 @@ img{max-width:100%;height:auto}
 .pie-entrada{font-size:.85em;opacity:.8}
 .paginas{display:flex;justify-content:space-between;gap:16px;margin:24px 0}
 .paginas a[hidden]{display:none}
+.entre-entradas{display:flex;justify-content:space-between;gap:16px;margin:32px 0;font-size:.92em}
+.entre-entradas .entrada-siguiente{margin-left:auto;text-align:right}
+.entre-entradas[hidden],.entre-entradas a[hidden]{display:none}
+.entrada-cargada{margin-top:40px}
+.entrada-comentar{font-size:.9em;margin:1.5em 0 0}
 .scroll-centinela{height:1px}
 .scroll-estado{text-align:center;font-size:.85em;opacity:.7;margin:20px 0 32px;min-height:1.5em}
 .scroll-estado:empty{margin:0;min-height:0}

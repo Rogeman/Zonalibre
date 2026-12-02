@@ -36,7 +36,7 @@
   {% endif %}
 </div>
 {% if lectores_js %}<script src="{{ lectores_js }}" defer></script>
-{% endif %}{% if scroll_js and next_url %}<script src="{{ scroll_js }}" defer></script>
+{% endif %}{% if scroll_js and (next_url or entrada_anterior) %}<script src="{{ scroll_js }}" defer></script>
 {% endif %}<footer class="pie"><div class="ancho">{{ blog.title }} · un blog de <a href="{{ home_url }}">zonalibre</a></div></footer>
 </body>
 </html>

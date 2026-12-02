@@ -300,7 +300,7 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "cabecera_estilo": { "type": "string", "enum": estilos_cabecera, "description": "Tema de degradado con textura: colorea todo el blog (fondo, texto, enlaces, cajas) y la cabecera si no tiene imagen; manda sobre los colores; vacío = ninguno" },
             "cabecera_alto": { "type": "integer", "minimum": 120, "maximum": 600, "description": "Alto de la cabecera con imagen, en px" },
             "cabecera_centrada": { "type": "boolean", "description": "Título del blog centrado" },
-            "scroll_continuo": { "type": "boolean", "description": "Scroll continuo: al llegar al final de la portada (o de una categoría) se cargan solas las entradas siguientes" },
+            "scroll_continuo": { "type": "boolean", "description": "Scroll continuo: al llegar al final de la portada (o de una categoría) se cargan solas las entradas siguientes, y al final de una entrada aparece debajo la anterior" },
             "lectores": { "type": "boolean", "description": "Mostrar cuántos lectores (personas distintas) ha tenido cada entrada, junto a la fecha" },
             "oscuro": { "type": "boolean", "description": "Modo oscuro automático: si el lector tiene el sistema en oscuro, se usan los colores oscuros del tema (no en los temas que ya son oscuros)" },
             "listado": { "type": "string", "enum": ["completo", "resumen", "titulos"], "description": "Portada: entradas completas, tarjetas con imagen y resumen, o solo títulos" },

@@ -26,4 +26,10 @@
   {% endif %}
 </section>
 {% endif %}
+{% if entrada_anterior or entrada_siguiente %}
+<nav class="entre-entradas">
+  {% if entrada_anterior %}<a class="entrada-anterior" rel="prev" href="{{ entrada_anterior.url }}">← {{ entrada_anterior.title|titulo }}</a>{% endif %}
+  {% if entrada_siguiente %}<a class="entrada-siguiente" rel="next" href="{{ entrada_siguiente.url }}">{{ entrada_siguiente.title|titulo }} →</a>{% endif %}
+</nav>
+{% endif %}
 {% endblock %}

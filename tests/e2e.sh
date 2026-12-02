@@ -322,11 +322,13 @@ sp=$(curl -s $R $F/)
 ok "scroll continuo: la portada carga el JS del panel" 'echo "$sp" | grep -q "<script src=\"$P/static/scroll-continuo.js?v=[0-9a-f]\{10\}\" defer></script>"'
 ok "scroll continuo: el enlace a la página siguiente sigue en el HTML" 'echo "$sp" | grep -q "<a href=\"/pagina/2/\">"'
 ok "scroll continuo: la página 2 existe y tiene tarjetas" 'curl -s $R $F/pagina/2/ | grep -q "class=\"tarjeta\""'
-ok "scroll continuo: las entradas no llevan el JS" 'u=$(echo "$sp" | grep -o "href=\"/[0-9]\{4\}/[0-9]\{2\}/[^\"]*\.html\"" | head -1 | sed "s/href=\"//;s/\"//"); ! curl -s $R "$F$u" | grep -q "<script"'
+ok "scroll continuo en las entradas: enlace a la anterior (sin JS) y el JS" 'u=$(echo "$sp" | grep -o "href=\"/[0-9]\{4\}/[0-9]\{2\}/[^\"]*\.html\"" | head -1 | sed "s/href=\"//;s/\"//"); e=$(curl -s $R "$F$u"); echo "$e" | grep -q "<nav class=\"entre-entradas\">" && echo "$e" | grep -q "class=\"entrada-anterior\" rel=\"prev\" href=\"/[0-9]" && echo "$e" | grep -q "<script src=\"$P/static/scroll-continuo.js?v="'
+ok "scroll continuo en las entradas: la más antigua no tiene anterior ni JS" 'v=$(curl -s $R $F/archivo/ | grep -o "href=\"/[0-9]\{4\}/[0-9]\{2\}/[^\"]*\.html\"" | tail -1 | sed "s/href=\"//;s/\"//"); e=$(curl -s $R "$F$v"); echo "$e" | grep -q "class=\"entrada-siguiente\"" && ! echo "$e" | grep -q "entrada-anterior" && ! echo "$e" | grep -q "scroll-continuo.js"'
 ok "scroll continuo: el panel sirve el JS" '[ "$(curl -s $R -o /dev/null -w "%{http_code} %{content_type}" "$P/static/scroll-continuo.js")" = "200 application/javascript" ] && curl -s $R $P/static/scroll-continuo.js | grep -q IntersectionObserver'
 ok "scroll continuo: casilla marcada en Aspecto" 'curl -s $R -b $J1 $P/b/prueba/aspecto | grep -q "name=\"scroll_continuo\" checked"'
 code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=clasico -d lateral=on -d listado=resumen -d por_pagina=2 >/dev/null
-ok "scroll continuo: sin la opción, sin JS" '! curl -s $R $F/ | grep -q "<script"'
+ok "scroll continuo: sin la opción, sin JS" '! curl -s $R $F/ | grep -q "scroll-continuo.js"'
+ok "scroll continuo: sin la opción, las entradas sin enlaces entre ellas" 'u=$(curl -s $R $F/ | grep -o "href=\"/[0-9]\{4\}/[0-9]\{2\}/[^\"]*\.html\"" | head -1 | sed "s/href=\"//;s/\"//"); ! curl -s $R "$F$u" | grep -q "entre-entradas"'
 # y el aspecto de antes (el de dos cambios atrás), con el historial
 VT=$(curl -s $R -b $J1 $P/b/prueba/historial | grep -o '/historial/[0-9]*/volver' | sed -n 2p | grep -o '[0-9]*')
 code -b $J1 -X POST $P/b/prueba/historial/$VT/volver -d csrf=$T >/dev/null
