@@ -218,14 +218,25 @@ fn fichero(o: &Opts, r: &Ref) -> Option<PathBuf> {
             if c.split('/').any(|p| p == "..") {
                 continue;
             }
-            if let Ok(p) = raiz.join(&c).canonicalize() {
-                if p.starts_with(&raiz) && p.is_file() {
-                    return Some(p);
+            for nombre in [Some(PathBuf::from(&c)), latin1(&c)].into_iter().flatten() {
+                if let Ok(p) = raiz.join(&nombre).canonicalize() {
+                    if p.starts_with(&raiz) && p.is_file() {
+                        return Some(p);
+                    }
                 }
             }
         }
     }
     None
+}
+
+/// El mismo nombre con los bytes en Latin-1 (los ficheros viejos se guardaban así: «caligraf\xEDeme.jpg»)
+fn latin1(nombre: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    if nombre.is_ascii() || nombre.chars().any(|c| c as u32 > 0xFF) {
+        return None;
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_vec(nombre.chars().map(|c| c as u8).collect())))
 }
 
 /// Cambia en el texto cada URL vieja por la nueva.
@@ -565,6 +576,11 @@ mod pruebas {
         assert!(fichero(&o, &u("sp", "abuelo.avi")).is_some());
         assert!(fichero(&o, &u("dl", "fotos/l.mid")).is_some());
         assert!(fichero(&o, &u("dl", "l.mid")).is_none());
+        // nombre en Latin-1 en disco
+        use std::os::unix::ffi::OsStrExt;
+        std::fs::write(d.join("otra/wayas").join(std::ffi::OsStr::from_bytes(b"caligraf\xEDeme.jpg")), "x").unwrap();
+        assert!(fichero(&o, &u("sp", "caligraf%C3%ADeme.jpg")).is_some());
+        assert!(fichero(&o, &u("sp", "caligrafíeme.jpg")).is_some());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
