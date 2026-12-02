@@ -224,9 +224,9 @@ async fn host_router(State(st): State<AppState>, req: Request, next: axum::middl
         }
         h.insert("x-content-type-options", "nosniff".parse().unwrap());
         h.insert("referrer-policy", "same-origin".parse().unwrap());
-        // las imágenes de los blogs se ven en el editor del panel
+        // las imágenes y los vídeos de los blogs se ven en el editor del panel
         let csp = format!(
-            "default-src 'self'; img-src 'self' https: data: {}://*.{}; media-src 'self' https:; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+            "default-src 'self'; img-src 'self' https: data: {0}://*.{1}; media-src 'self' https: {0}://*.{1}; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
             st.cfg.scheme, st.cfg.base_domain
         );
         // la pantalla de autorización OAuth pone la suya (form-action con el destino del cliente)

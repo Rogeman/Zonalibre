@@ -369,7 +369,12 @@
           .then(comprobar)
           .then(function (j) { hay = j.hay; barra.pct(hay / f.size * 100); return siguiente(); });
       }
-      return siguiente().then(function () {
+      // primero se pregunta (sin mandar nada) cuánto tiene ya el servidor: si se cortó antes,
+      // se sigue por ahí sin volver a mandar el primer trozo
+      return peticion(base + "/medios/trozo?" + q + "&desde=0", { method: "POST", body: new Blob([]), headers: cab, credentials: "same-origin" })
+        .then(comprobar)
+        .then(function (j) { hay = j.hay || 0; if (hay) barra.pct(hay / f.size * 100); return siguiente(); })
+        .then(function () {
         barra.texto("Preparando el vídeo…");
         return peticion(base + "/medios/listo?clave=" + encodeURIComponent(clave), { method: "POST", headers: cab, credentials: "same-origin" }).then(comprobar);
       }).then(function (j) {
