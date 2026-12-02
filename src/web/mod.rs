@@ -254,7 +254,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         // en formularios vacíos `form.x` no debe romper la página
         e.set_undefined_behavior(minijinja::UndefinedBehavior::Chainable);
         // versión de los ficheros estáticos: cambia cuando cambia su contenido (evita cachés viejas)
-        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js")));
+        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js"), include_str!("../../templates/panel/importar.js")));
         e.add_global("asset_v", v[..10].to_string());
         e.add_global("www_url", WWW_URL.get().cloned().unwrap_or_else(|| "https://www.zonalibre.org/".into()));
         // dirección pública de un blog (la usa la barra de pestañas, pestanas.html)
