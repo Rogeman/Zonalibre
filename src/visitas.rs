@@ -149,12 +149,25 @@ fn re_bot() -> &'static regex::Regex {
 pub const DISFRAZ_BLOGS: i64 = 8;
 pub const DISFRAZ_PAGINAS: i64 = 300;
 
-/// Condición SQL (sobre visit_visitors, con columnas day y vhash) que deja fuera a los robots
-/// disfrazados desde el día que se pase como parámetro (?).
+/// Condición SQL (sobre una tabla con columnas day y vhash) que deja fuera a los robots
+/// disfrazados desde el día que se pase como parámetro (?). Salen de visit_disguised, que se
+/// rellena al leer el log (ver `apuntar_disfrazados`): calcularlo aquí costaba ~3 s por consulta.
 pub fn sql_sin_disfrazados() -> String {
-    format!(
-        "(day, vhash) NOT IN (SELECT day, vhash FROM visit_visitors WHERE day >= ? GROUP BY day, vhash HAVING COUNT(*) >= {DISFRAZ_BLOGS} OR SUM(views) >= {DISFRAZ_PAGINAS})"
-    )
+    "(day, vhash) NOT IN (SELECT day, vhash FROM visit_disguised WHERE day >= ?)".into()
+}
+
+/// Apunta en visit_disguised los robots disfrazados desde `desde`: huellas que en un día han
+/// visto al menos DISFRAZ_BLOGS blogs o DISFRAZ_PAGINAS páginas. Las cifras de visit_visitors
+/// solo crecen, así que basta con añadir.
+async fn apuntar_disfrazados(db: &Db, desde: NaiveDate) -> Result<()> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT IGNORE INTO visit_disguised (day, vhash) SELECT day, vhash FROM visit_visitors WHERE day >= ?
+         GROUP BY day, vhash HAVING COUNT(*) >= {DISFRAZ_BLOGS} OR SUM(views) >= {DISFRAZ_PAGINAS}"
+    )))
+    .bind(desde)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 pub fn es_bot(ua: &str) -> bool {
@@ -641,7 +654,11 @@ pub async fn ingest(db: &Db, log: &Path) -> Result<usize> {
             }
         }
     }
+    let primer_dia = tot.ips.keys().map(|k| k.0).min();
     tot.guardar(db).await?;
+    if let Some(d) = primer_dia {
+        apuntar_disfrazados(db, d).await?;
+    }
     sqlx::query("UPDATE ingest_state SET inode = ?, pos = ?, updated_at = ? WHERE id = 1")
         .bind(inodo)
         .bind(nueva_pos as i64)

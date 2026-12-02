@@ -50,12 +50,8 @@ async fn disfrazados(db: &crate::db::Db) -> anyhow::Result<Arc<HashSet<String>>>
     }
     let desde: Option<chrono::NaiveDate> = sqlx::query_scalar("SELECT MIN(day) FROM visit_readers").fetch_one(db).await?;
     let Some(desde) = desde else { return Ok(Arc::default()) };
-    let q = format!(
-        "SELECT DISTINCT vhash FROM (SELECT vhash FROM visit_visitors WHERE day >= ? GROUP BY day, vhash HAVING COUNT(*) >= {} OR SUM(views) >= {}) d",
-        crate::visitas::DISFRAZ_BLOGS,
-        crate::visitas::DISFRAZ_PAGINAS
-    );
-    let v: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(q)).bind(desde).fetch_all(db).await?;
+    // ya calculados al leer el log (ver visitas::sql_sin_disfrazados)
+    let v: Vec<String> = sqlx::query_scalar("SELECT DISTINCT vhash FROM visit_disguised WHERE day >= ?").bind(desde).fetch_all(db).await?;
     let s = Arc::new(v.into_iter().collect::<HashSet<_>>());
     *c.lock().unwrap() = Some((Instant::now(), s.clone()));
     Ok(s)

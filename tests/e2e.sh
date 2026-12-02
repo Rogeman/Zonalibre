@@ -993,6 +993,9 @@ if [ -n "$ZL_BIN" ]; then
   ok "estadísticas del autor: ?robots=0 también los oculta" 'e=$(curl -s $R -b $J1 "$P/b/prueba/estadisticas?dias=30&robots=0"); echo "$e" | grep -q "Páginas vistas</span><b>1<" && echo "$e" | grep -q "value=\"0\" checked"'
   ok "estadísticas del autor: desmarcar la casilla cuenta los disfrazados (2 páginas)" 'e=$(curl -s $R -b $J1 "$P/b/prueba/estadisticas?dias=30&filtro=1"); echo "$e" | grep -q "Páginas vistas</span><b>2<" && ! echo "$e" | grep -q "value=\"0\" checked" && echo "$e" | grep -q "dias=7&\(amp;\)\{0,1\}robots=1"'
   ok "estadísticas del autor: ?robots=1 cuenta los disfrazados" 'curl -s $R -b $J1 "$P/b/prueba/estadisticas?robots=1" | grep -q "Páginas vistas</span><b>2<"'
+  # robots disfrazados ya apuntados al leer el log (tabla visit_disguised): cada rango y casilla
+  # se calcula la primera vez sin caché y tiene que salir enseguida
+  ok "estadísticas: todos los rangos, con y sin robots, cargan bien y en menos de 1 s" '(for d in 7 30 90 365; do for rb in 0 1; do t=$(curl -s $R -b $J1 -o $S/est.html -w "%{http_code} %{time_total}" "$P/b/prueba/estadisticas?dias=$d&robots=$rb"); [ "${t% *}" = 200 ] && awk "BEGIN{exit !(${t#* } < 1)}" && grep -q "Visitas por día" $S/est.html && grep -q "Lo más leído" $S/est.html || exit 1; done; done)'
   # lectores de cada entrada (opción de Aspecto): personas distintas, sin robots ni disfrazados
   code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=clasico -d lateral=on -d listado=resumen -d por_pagina=2 -d lectores=on >/dev/null
   LP=$(curl -s $R $F/)
