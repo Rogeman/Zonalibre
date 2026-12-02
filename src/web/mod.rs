@@ -129,6 +129,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/static/panel.css", get(|| async { static_file("text/css", include_str!("../../templates/panel/panel.css")) }))
         .route("/static/comentar.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/comentar.js")) }))
         .route("/static/editor.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/editor.js")) }))
+        .route("/static/fecha.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/fecha.js")) }))
         .route("/static/fuentes.css", get(|| async { static_file("text/css", fuentes_css()) }))
         .route("/static/marca-claro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-claro.png")) }))
         .route("/static/marca-oscuro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-oscuro.png")) }))
@@ -152,6 +153,8 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
     monitor::arrancar(state.clone());
     // blogs en cuarentena que ya cumplen: fuera de ella solos (ver cuarentena.rs)
     crate::cuarentena::arrancar(state.cfg.clone(), state.db.clone());
+    // entradas programadas a las que ya les llegó la hora: se publican solas (ver programadas.rs)
+    crate::programadas::arrancar(state.cfg.clone(), state.db.clone());
     // vídeos del editor que se quedaron a medio preparar (ver medios.rs)
     medios::arrancar(state.clone());
 
@@ -202,7 +205,7 @@ async fn host_router(State(st): State<AppState>, req: Request, next: axum::middl
     if host == st.cfg.panel_host() || !st.cfg.dev {
         // estáticos con versión (?v=asset_v, que sale de su contenido, ver panel_env): cambian de URL al
         // cambiar, se pueden guardar para siempre
-        const CON_VERSION: [&str; 5] = ["/static/panel.css", "/static/editor.js", "/static/comentar.js", "/static/aspecto.js", "/static/importar.js"];
+        const CON_VERSION: [&str; 6] = ["/static/panel.css", "/static/editor.js", "/static/fecha.js", "/static/comentar.js", "/static/aspecto.js", "/static/importar.js"];
         let versionado = CON_VERSION.contains(&req.uri().path()) && req.uri().query().is_some_and(|q| q.split('&').any(|p| p.starts_with("v=")));
         let mut res = next.run(req).await;
         let ok = res.status().is_success();
@@ -300,7 +303,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         // en formularios vacíos `form.x` no debe romper la página
         e.set_undefined_behavior(minijinja::UndefinedBehavior::Chainable);
         // versión de los ficheros estáticos: cambia cuando cambia su contenido (evita cachés viejas)
-        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js"), include_str!("../../templates/panel/importar.js")));
+        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/fecha.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js"), include_str!("../../templates/panel/importar.js")));
         e.add_global("asset_v", v[..10].to_string());
         e.add_global("www_url", WWW_URL.get().cloned().unwrap_or_else(|| "https://www.zonalibre.org/".into()));
         // dirección pública de un blog (la usa la barra de pestañas, pestanas.html)

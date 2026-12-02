@@ -739,8 +739,13 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     );
     // Direcciones antiguas de entradas que cambiaron de dirección: una página que lleva a la actual
     // (si la entrada ya no se publica, la dirección vieja da 410 como las borradas)
-    let mudadas: Vec<(String, i64)> =
-        sqlx::query_as("SELECT path, post_id FROM post_redirects WHERE blog_id = ?").bind(blog.id).fetch_all(db).await?;
+    // (las de entradas programadas, aún no: 404 hasta su hora, nunca 410)
+    let mudadas: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT r.path, r.post_id FROM post_redirects r JOIN posts p ON p.id = r.post_id WHERE r.blog_id = ? AND p.status != 'scheduled'",
+    )
+    .bind(blog.id)
+    .fetch_all(db)
+    .await?;
     for (vieja, post_id) in mudadas {
         match posts.iter().find(|p| p.id == post_id) {
             Some(p) => {

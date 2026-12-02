@@ -10,7 +10,7 @@
   {% for p in posts %}
   <tr>
     <td>{% if p.can_edit %}<a href="/b/{{ blog.name }}/post/{{ p.id }}">{{ p.title }}</a>{% else %}{{ p.title }}{% endif %}</td>
-    <td>{% if p.status == "published" %}<span class="etiqueta pub">publicada</span>{% else %}<span class="etiqueta">borrador</span>{% endif %}
+    <td>{% if p.status == "published" %}<span class="etiqueta pub">publicada</span>{% elif p.status == "scheduled" %}<span class="etiqueta programada">Programada · {{ p.programada }}</span>{% else %}<span class="etiqueta">borrador</span>{% endif %}
         {% if not p.comments_enabled %}<span class="etiqueta">sin comentarios</span>{% endif %}
         {% if p.compartir_x %}<a class="compartir-x" href="{{ p.compartir_x }}" target="_blank" rel="noopener" title="Compartir en X">Compartir en X ↗</a>{% endif %}</td>
     <td>{{ p.author or "—" }}</td>

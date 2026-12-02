@@ -654,7 +654,7 @@ pub async fn blog_home(State(st): State<AppState>, Auth(s): Auth, Path(name): Pa
         "SELECT p.id, p.title, p.status, p.published_at, p.updated_at, u.display_name AS author, p.author_id, p.comments_enabled,
                 p.slug, p.legacy_path
          FROM posts p LEFT JOIN users u ON u.id = p.author_id
-         WHERE p.blog_id = ? ORDER BY (p.status = 'draft') DESC, p.published_at DESC, p.id DESC LIMIT 500",
+         WHERE p.blog_id = ? ORDER BY (p.status != 'published') DESC, p.published_at DESC, p.id DESC LIMIT 500",
     )
     .bind(blog.id)
     .fetch_all(&st.db)
@@ -669,13 +669,14 @@ pub async fn blog_home(State(st): State<AppState>, Auth(s): Auth, Path(name): Pa
         .into_iter()
         .map(|p| {
             let date = p.published_at.as_ref().map(generator::fecha_larga).unwrap_or_default();
+            let programada = (p.status == "scheduled").then(|| p.published_at.map(crate::programadas::corta).unwrap_or_default());
             let can_edit = role == "owner" || p.author_id == Some(s.user.id);
             // solo las publicadas: el enlace de un borrador aún no lleva a ninguna parte
             let compartir_x = (p.status == "published").then(|| {
                 let url = format!("{}{}", st.cfg.blog_url(&blog.name), generator::ruta_entrada(&p.slug, p.published_at, p.legacy_path.as_deref()));
                 generator::enlace_compartir_x(&p.title, &url)
             });
-            context! { can_edit, date, compartir_x, ..Value::from(Serde(&p)) }
+            context! { can_edit, date, compartir_x, programada, ..Value::from(Serde(&p)) }
         })
         .collect();
     let cuarentena = crate::cuarentena::en_cuarentena(&st.db, blog.id).await?;
@@ -702,6 +703,9 @@ pub struct PostForm {
     comentarios: Option<String>,
     #[serde(default)]
     categorias: Option<String>,
+    /// fecha de publicación en hora de Madrid (datetime-local); vacía = ahora (o la que ya tenía)
+    #[serde(default)]
+    fecha: Option<String>,
     accion: String, // "borrador" | "publicar"
 }
 
@@ -732,6 +736,8 @@ async fn post_form_page(st: &AppState, s: &Session, blog: &Blog, role: &str, pos
         categorias_entrada => categorias_entrada, categorias_blog => Serde(categorias_blog),
         contenido_visual => contenido_visual, contenido_html => contenido_html,
         comments_default => blog.comments_default,
+        fecha => post.and_then(|p| p.published_at).map(crate::programadas::para_campo).unwrap_or_default(),
+        programada => post.filter(|p| p.status == "scheduled").and_then(|p| p.published_at).map(crate::programadas::corta),
         ..base(st, s).await?
     })
 }
@@ -769,7 +775,12 @@ pub async fn save_post(State(st): State<AppState>, Auth(s): Auth, Path((name, id
 }
 
 async fn store_post(st: &AppState, s: &Session, blog: &Blog, role: &str, existing: Option<Post>, f: PostForm) -> R {
+    let fecha = match crate::programadas::leer(f.fecha.as_deref().unwrap_or("")) {
+        Ok(d) => d,
+        Err(msg) => return post_form_page(st, s, blog, role, existing.as_ref(), Some(msg), "").await,
+    };
     let datos = DatosEntrada {
+        fecha,
         titulo: f.titulo,
         slug: f.slug,
         formato: f.formato,
@@ -795,6 +806,15 @@ pub(super) struct DatosEntrada {
     /// None = no se tocan
     pub categorias: Option<Vec<String>>,
     pub publicar: bool,
+    /// Fecha de publicación (UTC). En el pasado, la entrada sale en su sitio; en el futuro queda
+    /// programada (ver programadas.rs). None = ahora, o la que ya tenía.
+    pub fecha: Option<chrono::NaiveDateTime>,
+}
+
+/// Si la entrada tiene ya una dirección pública fijada (publicada, o publicada antes y ahora en
+/// borrador). Las programadas aún no: hasta su hora pueden cambiar de dirección sin dejar rastro.
+fn tiene_direccion(p: &Post) -> bool {
+    p.published_at.is_some() && p.status != "scheduled"
 }
 
 /// Guarda (y si toca, publica y regenera) una entrada. Devuelve (id, "publicado"|"despublicado"|"guardado")
@@ -833,27 +853,47 @@ pub(super) async fn guardar_entrada(
     }
     // Una entrada publicada solo cambia de dirección si quien la edita escribe otra distinta
     // (la vieja se queda redirigiendo a la nueva y los enlaces de zonalibre se actualizan)
-    let muda = existing.is_some_and(|p| p.published_at.is_some() && !f.slug.trim().is_empty() && f.slug.trim() != p.slug && slug != p.slug);
+    let muda_slug = existing.is_some_and(|p| tiene_direccion(p) && !f.slug.trim().is_empty() && f.slug.trim() != p.slug && slug != p.slug);
     // las imágenes sueltas que usa pasan a su carpeta
     let slug_final = match existing {
-        Some(p) if p.published_at.is_some() && !muda => p.slug.clone(),
+        Some(p) if tiene_direccion(p) && !muda_slug => p.slug.clone(),
         _ => slug.clone(),
     };
     let (texto, movidas) = super::images::ordenar_en_entrada(st, blog, existing.map(|p| p.id), &slug_final, &f.texto).await?;
     let f = DatosEntrada { texto, ..f };
     let (html, mas) = render::post_html_partido(formato, &f.texto);
     let publish = f.publicar;
-    let status = if publish { "published" } else { "draft" };
+    let now = db::now();
+    // La fecha de publicación (y con ella la URL) se fija la primera vez que se publica, salvo que
+    // se escriba otra. Una fecha futura deja la entrada programada; al guardar como borrador se
+    // recuerda la que se escribió.
+    let published_at = match (f.fecha, existing) {
+        // un borrador que nunca se publicó no se queda con fecha (fijaría su dirección)
+        (Some(_), None) if !publish => None,
+        (Some(_), Some(p)) if !publish && p.published_at.is_none() => None,
+        (Some(d), _) => Some(d),
+        (None, Some(p)) if publish => p.published_at.or(Some(now)),
+        (None, Some(p)) => p.published_at,
+        (None, None) => publish.then_some(now),
+    };
+    let programada = publish && published_at.is_some_and(|d| d > now);
+    let status = if programada { "scheduled" } else if publish { "published" } else { "draft" };
+    // Una entrada publicada a la que se le cambia la fecha cambia de dirección (/AAAA/MM/) si no tiene
+    // la de Movable Type: la vieja se queda llevando a la nueva, como al cambiarle el slug.
+    let muda = muda_slug
+        || existing.is_some_and(|p| {
+            p.status == "published"
+                && published_at != p.published_at
+                && generator::ruta_entrada(&p.slug, p.published_at, p.legacy_path.as_deref())
+                    != generator::ruta_entrada(&p.slug, published_at, p.legacy_path.as_deref())
+        });
     // Solo el dueño decide si hay comentarios; los autores heredan el valor por defecto del blog.
     let anterior = existing.map(|p| p.comments_enabled).unwrap_or(blog.comments_default);
     let comments = if role == "owner" { f.comentarios.unwrap_or(anterior) } else { anterior };
-    let now = db::now();
     let id = match existing {
         Some(p) => {
-            // la fecha de publicación (y con ella la URL) se fija la primera vez que se publica
-            let published_at = if publish { p.published_at.or(Some(now)) } else { p.published_at };
-            // si ya estaba publicado, la URL solo cambia si se pidió otra dirección
-            let slug = if p.published_at.is_some() && !muda { p.slug.clone() } else { slug };
+            // si ya estaba publicado, el slug solo cambia si se pidió otra dirección
+            let slug = if tiene_direccion(p) && !muda_slug { p.slug.clone() } else { slug };
             sqlx::query(
                 "UPDATE posts SET title = ?, slug = ?, format = ?, body_source = ?, body_html = ?, body_more_html = ?, status = ?,
                  comments_enabled = ?, published_at = ?, updated_at = ? WHERE id = ?",
@@ -869,7 +909,7 @@ pub(super) async fn guardar_entrada(
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
         .bind(blog.id).bind(user_id).bind(&titulo).bind(&slug).bind(formato).bind(&f.texto).bind(&html).bind(&mas)
-        .bind(status).bind(comments).bind(if publish { Some(now) } else { None })
+        .bind(status).bind(comments).bind(published_at)
         .fetch_one(&st.db)
         .await?,
     };
@@ -884,7 +924,7 @@ pub(super) async fn guardar_entrada(
         otros_blogs = mudar_direccion(st, blog, p).await?;
     }
     let was_published = existing.is_some_and(|p| p.status == "published");
-    if publish || was_published || muda {
+    if status == "published" || was_published || muda {
         rebuild(st, blog.id).await?;
     }
     if !otros_blogs.is_empty() {
@@ -897,8 +937,8 @@ pub(super) async fn guardar_entrada(
             }
         });
     }
-    let ok = if publish { "publicado" } else if was_published { "despublicado" } else { "guardado" };
-    let kind = match ok { "publicado" if existing.is_some() => "entrada_actualizada", "publicado" => "entrada_publicada", "despublicado" => "entrada_despublicada", _ => "borrador_guardado" };
+    let ok = if programada { "programado" } else if publish { "publicado" } else if was_published { "despublicado" } else { "guardado" };
+    let kind = match ok { "publicado" if existing.is_some() => "entrada_actualizada", "publicado" => "entrada_publicada", "programado" => "entrada_programada", "despublicado" => "entrada_despublicada", _ => "borrador_guardado" };
     crate::actividad::registrar(&st.db, kind, Some(user_id), Some(blog.id), &format!("{titulo}{via}")).await;
     Ok(Ok((id, ok)))
 }

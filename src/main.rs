@@ -22,6 +22,7 @@ mod mt;
 mod og;
 mod poster;
 mod portada;
+mod programadas;
 mod render;
 mod texturas;
 mod themes;
@@ -58,6 +59,12 @@ enum Cmd {
     },
     /// Regenera la portada de www (últimos posts)
     Portada,
+    /// Publica ya las entradas programadas cuya hora ha pasado (el servicio lo hace solo cada minuto).
+    PublicarProgramadas {
+        /// Hacer como si fuera esta hora de Madrid (AAAA-MM-DD HH:MM), para pruebas
+        #[arg(long)]
+        reloj: Option<String>,
+    },
     /// Separa otra vez el texto y la continuación («Continúa leyendo») de las entradas importadas de MT
     SepararContinuaciones {
         /// URL de la base antigua: mysql://usuario:clave@127.0.0.1/ZL_MT_37
@@ -228,6 +235,11 @@ async fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Serve => web::serve(cfg, db).await?,
         Cmd::Portada => portada::generar(&cfg, &db).await?,
+        Cmd::PublicarProgramadas { reloj } => {
+            let reloj = match reloj { Some(r) => programadas::leer(&r).map_err(anyhow::Error::msg)?, None => None };
+            let n = programadas::publicar_las_que_tocan(&cfg, &db, reloj).await?;
+            println!("{n} entradas programadas publicadas");
+        }
         Cmd::SepararContinuaciones { source } => {
             let (h, sal) = import_mt::separar_continuaciones(&db, &source).await?;
             println!("{h} entradas separadas en comienzo y continuación, {sal} saltadas (editadas después de importar)");

@@ -1177,4 +1177,44 @@ ok "spam: la sesión del spammer ya no vale y no puede entrar" '[ "$(code -b $J3
 ok "spam: su email no puede volver a registrarse (ni con +etiqueta)" 'registrar 127.0.0.33 qbits2 qbits%2B2@example.com $S/c7.txt | grep -q "No se puede crear una cuenta con ese email"'
 ok "spam: apuntado en la actividad y fuera de la lista" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?ok=spam&blog=qbitsenergy"); echo "$m" | grep -q "Borrado como spam: qbitsenergy" && echo "$m" | grep -q "cuenta desactivada: qbitsenergy" && ! echo "$m" | sed -n "/id=\"cuarentena\"/,/<\/div>/p" | grep -q "action=\"/admin/blogs/qbitsenergy"'
 ok "spam: el de lola sigue en pie" '[ -f data/sites/diariodelola/index.html ]'
+# 23. Fecha de publicación: pasada (en su sitio), futura (programada) y cambiarla (redirección)
+PB=http://prueba.localhost:8080
+ZLBIN=${ZL_BIN:-target/debug/zonalibre}
+nueva(){ curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T --data-urlencode "titulo=$1" -d formato=markdown --data-urlencode "texto=$2" --data-urlencode "fecha=$3" -d accion=publicar; }
+ok "editor: campo de fecha en Opciones" 'curl -s $R -b $J1 $P/b/prueba/post/nuevo | grep -q "<input id=\"fecha\" type=\"datetime-local\" name=\"fecha\" value=\"\""'
+loc=$(nueva "Entrada del pasado" "Escrita hace mucho." "2004-03-15T18:30")
+PASADA=$(echo "$loc" | grep -o 'post/[0-9]*' | cut -d/ -f2)
+ok "fecha pasada: se publica" 'echo "$loc" | grep -q "ok=publicado"'
+ok "fecha pasada: su URL lleva su mes (2004/03) y la fecha elegida" '[ "$(code $PB/2004/03/entrada-del-pasado.html)" = 200 ] && curl -s $R $PB/2004/03/entrada-del-pasado.html | grep -q "15 de marzo de 2004"'
+ARCH=$(curl -s $R $PB/archivo/)
+ok "fecha pasada: en el archivo, en «marzo de 2004»" 'echo "$ARCH" | grep -q "marzo de 2004" && echo "$ARCH" | grep -q "href=\"/2004/03/entrada-del-pasado.html\""'
+ok "fecha pasada: en orden, detrás de las de otros años" 'L=$(echo "$ARCH" | grep -o "href=\"/[0-9]\{4\}/[0-9]\{2\}/[^\"]*\"" | grep -v "^href=\"/$(date -u +%Y/%m)/" ); [ "$(echo "$L" | tail -1)" = "href=\"/2004/03/entrada-del-pasado.html\"" ] && [ "$(echo "$L" | wc -l)" -gt 3 ]'
+ok "fecha pasada: en el feed no sale la primera (va por su fecha)" 'f=$(curl -s $R $PB/feed.xml); [ -n "$f" ] && [ "$(echo "$f" | grep -o "<published>[^<]*" | head -1)" != "<published>2004-03-15T17:30:00Z" ]'
+ok "fecha pasada: no sale como novedad en la portada de www" '! grep -q "entrada-del-pasado" data/portada/index.html'
+ok "editor: muestra la fecha que tiene, en hora de España" 'curl -s $R -b $J1 $P/b/prueba/post/$PASADA | grep -q "name=\"fecha\" value=\"2004-03-15T18:30\""'
+ok "fecha que no se entiende: error y no se guarda" 'curl -s $R -b $J1 -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo=Malfecha -d formato=markdown -d texto=x -d fecha=mañana -d accion=publicar | grep -q "no se entiende"'
+# futura: programada
+FUT=$(date -u -d "+3 days" +%Y-%m-%dT10:00 2>/dev/null || date -u -v+3d +%Y-%m-%dT10:00)
+FY=${FUT:0:4}; FM=${FUT:5:2}
+loc=$(nueva "Entrada del futuro" "PROGRAMADA-SECRETA" "$FUT")
+FUTURA=$(echo "$loc" | grep -o 'post/[0-9]*' | cut -d/ -f2)
+ok "fecha futura: queda programada" 'echo "$loc" | grep -q "ok=programado"'
+ok "programada: no está en el blog, ni en el feed, ni en el archivo, ni en www" '! grep -rq "PROGRAMADA-SECRETA\|entrada-del-futuro" data/sites/prueba && ! grep -q "entrada-del-futuro" data/portada/index.html'
+ok "programada: su URL da 404, no 410" '[ "$(code $PB/$FY/$FM/entrada-del-futuro.html)" = 404 ]'
+ok "programada: en la lista del panel con su etiqueta y sin «Compartir en X»" 'l=$(curl -s $R -b $J1 $P/b/prueba); echo "$l" | grep -q "etiqueta programada\">Programada · [0-9]*/[0-9]*/$FY [0-9][0-9]:00<" && ! echo "$l" | grep -q "entrada-del-futuro.html"'
+ok "programada: el botón dice «Programar»" 'curl -s $R -b $J1 $P/b/prueba/post/$FUTURA | grep -q "id=\"boton-publicar\"[^>]*>Programar</button>"'
+ok "programada: no se puede comentar todavía" '[ "$(code $P/comentar/$FUTURA)" = 404 ]'
+$ZLBIN publicar-programadas >/dev/null 2>&1
+ok "programada: antes de su hora la tarea no la publica" '[ "$(code $PB/$FY/$FM/entrada-del-futuro.html)" = 404 ]'
+$ZLBIN publicar-programadas --reloj "$(date -u -d "+4 days" +%Y-%m-%d 2>/dev/null || date -u -v+4d +%Y-%m-%d)" >/dev/null 2>&1
+ok "programada: al llegar su hora se publica sola (blog y feed)" '[ "$(code $PB/$FY/$FM/entrada-del-futuro.html)" = 200 ] && curl -s $R $PB/feed.xml | grep -q "entrada-del-futuro"'
+ok "programada: en el panel ya figura como publicada" 'curl -s $R -b $J1 $P/b/prueba | grep -q "entrada-del-futuro.html" && ! curl -s $R -b $J1 $P/b/prueba | grep -q "etiqueta programada"'
+# cambiar la fecha de una publicada: cambia la URL y la vieja lleva a la nueva
+curl -s $R -b $J1 -o /dev/null -X POST $P/b/prueba/post/$PASADA -d csrf=$T --data-urlencode "titulo=Entrada del pasado" -d slug=entrada-del-pasado -d formato=markdown --data-urlencode "texto=Escrita hace mucho." -d fecha=2005-07-01T12:00 -d accion=publicar
+ok "cambiar la fecha: nueva URL (2005/07)" '[ "$(code $PB/2005/07/entrada-del-pasado.html)" = 200 ]'
+ok "cambiar la fecha: la URL vieja lleva a la nueva" 'curl -s $R $PB/2004/03/entrada-del-pasado.html | grep -q "/2005/07/entrada-del-pasado.html"'
+ok "cambiar la fecha: el archivo la pone en julio de 2005" 'curl -s $R $PB/archivo/ | grep -q "julio de 2005"'
+# pasar una publicada al futuro: desaparece (404) hasta su hora
+curl -s $R -b $J1 -o /dev/null -X POST $P/b/prueba/post/$PASADA -d csrf=$T --data-urlencode "titulo=Entrada del pasado" -d slug=entrada-del-pasado -d formato=markdown --data-urlencode "texto=Escrita hace mucho." --data-urlencode "fecha=$FUT" -d accion=publicar
+ok "publicada pasada al futuro: sus URLs dan 404 (no 410) hasta su hora" '[ "$(code $PB/2005/07/entrada-del-pasado.html)" = 404 ] && [ "$(code $PB/2004/03/entrada-del-pasado.html)" = 404 ]'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

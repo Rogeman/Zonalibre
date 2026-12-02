@@ -63,19 +63,24 @@
     <p class="ayuda">Separadas por comas; la primera es la principal. Las que no existan se crean.{% if categorias_blog %} Las del blog:
       {% for c in categorias_blog %}<button type="button" class="enlace chip-categoria" data-categoria="{{ c.name }}">{{ c.name }}</button>{% if not loop.last %} · {% endif %}{% endfor %}{% endif %}</p>
 
-    <details {% if post and post.slug %}{% else %}{% endif %}>
+    <details {% if programada %}open{% endif %}>
       <summary>Opciones</summary>
       <label for="slug">Dirección de la entrada</label>
       <input id="slug" type="text" name="slug" value="{{ post.slug }}" maxlength="80">
-      <p class="ayuda">{% if post and post.published_at %}Ya está publicada. Si la cambias, la dirección vieja llevará a la nueva y los enlaces desde entradas de zonalibre se actualizan solos.{% else %}Se genera a partir del título si lo dejas vacío.{% endif %}</p>
+      <p class="ayuda">{% if post and post.published_at and post.status != "scheduled" %}Ya está publicada. Si la cambias, la dirección vieja llevará a la nueva y los enlaces desde entradas de zonalibre se actualizan solos.{% else %}Se genera a partir del título si lo dejas vacío.{% endif %}</p>
+      <label for="fecha">Fecha de publicación</label>
+      <div class="campo-fecha">
+        <input id="fecha" type="datetime-local" name="fecha" value="{{ fecha }}" min="1990-01-01T00:00" max="2100-12-31T23:59" step="60">
+      </div>
+      <p class="ayuda">Hora de España. Vacía, la de ahora. Una fecha pasada pone la entrada en su sitio del archivo; una futura la deja programada: no se ve en el blog hasta ese momento y se publica sola.{% if programada %} <strong>Programada para el {{ programada }}.</strong>{% endif %}</p>
     </details>
     {% if role == "owner" %}
     <label class="check"><input type="checkbox" name="comentarios" {% if (post.comments_enabled if post else comments_default) %}checked{% endif %}> Permitir comentarios en esta entrada</label>
     {% endif %}
   </div>
   <div class="acciones">
-    <button name="accion" value="publicar">{% if post and post.status == "published" %}Guardar y actualizar{% else %}Publicar{% endif %}</button>
-    <button class="secundario" name="accion" value="borrador">{% if post and post.status == "published" %}Pasar a borrador{% else %}Guardar borrador{% endif %}</button>
+    <button name="accion" value="publicar" id="boton-publicar" data-normal="{% if post and post.status == "published" %}Guardar y actualizar{% else %}Publicar{% endif %}">{% if post and post.status == "scheduled" %}Programar{% elif post and post.status == "published" %}Guardar y actualizar{% else %}Publicar{% endif %}</button>
+    <button class="secundario" name="accion" value="borrador">{% if post and post.status in ["published", "scheduled"] %}Pasar a borrador{% else %}Guardar borrador{% endif %}</button>
   </div>
 </form>
 {% if post %}
@@ -85,4 +90,5 @@
 </form>
 {% endif %}
 <script src="/static/editor.js?v={{ asset_v }}"></script>
+<script src="/static/fecha.js?v={{ asset_v }}"></script>
 {% endblock %}

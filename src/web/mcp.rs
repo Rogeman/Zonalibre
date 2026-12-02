@@ -225,7 +225,7 @@ fn herramientas(a: &Agente) -> Vec<Value> {
     ];
     if a.puede("entradas") {
         v.push(h("listar_entradas", "Listar entradas", "Entradas del blog, de la más nueva a la más antigua.", json!({
-            "estado": { "type": "string", "enum": ["todas", "publicadas", "borradores"], "description": "Por defecto, todas" },
+            "estado": { "type": "string", "enum": ["todas", "publicadas", "programadas", "borradores"], "description": "Por defecto, todas" },
             "buscar": { "type": "string", "description": "Texto que debe aparecer en el título" },
             "categoria": { "type": "string", "description": "Solo las de esta categoría (por nombre)" },
             "limite": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Por defecto 20" },
@@ -240,6 +240,7 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "texto": { "type": "string", "description": "Cuerpo de la entrada. Para que la portada muestre solo el comienzo con un enlace «Seguir leyendo», pon <!--more--> donde acaba ese comienzo." },
             "formato": { "type": "string", "enum": ["markdown", "html"], "description": "Por defecto markdown" },
             "publicar": { "type": "boolean", "description": "Por defecto false (borrador)" },
+            "fecha": { "type": "string", "description": "Fecha de publicación en hora de España, «AAAA-MM-DD HH:MM». Si es pasada, la entrada sale en su sitio del archivo; si es futura (con publicar=true) queda programada y se publica sola a esa hora. Por defecto, ahora (o la que ya tenía)." },
             "comentarios": { "type": "boolean", "description": "Si admite comentarios (solo si eres dueño del blog)" },
             "slug": { "type": "string", "description": "Parte final de la URL; por defecto sale del título" },
             "categorias": { "type": "array", "items": { "type": "string" }, "maxItems": 10, "description": "Categorías (por nombre; la primera es la principal). Las que no existan se crean." }
@@ -252,6 +253,7 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "texto": { "type": "string" },
             "formato": { "type": "string", "enum": ["markdown", "html"] },
             "publicar": { "type": "boolean" },
+            "fecha": { "type": "string", "description": "Fecha de publicación en hora de España, «AAAA-MM-DD HH:MM». Si es pasada, la entrada sale en su sitio del archivo; si es futura (con publicar=true) queda programada y se publica sola a esa hora. Si cambia el mes de una publicada, cambia su URL y la vieja redirige a la nueva." },
             "comentarios": { "type": "boolean" },
             "categorias": { "type": "array", "items": { "type": "string" }, "maxItems": 10, "description": "Sustituye las categorías de la entrada ([] = ninguna)" }
         }), &["id"], false));
@@ -348,6 +350,10 @@ async fn entrada_editable(st: &AppState, a: &Agente, id: i64) -> Result<Post, Fa
     Ok(p)
 }
 
+fn estado_es(status: &str) -> &'static str {
+    match status { "published" => "publicada", "scheduled" => "programada", _ => "borrador" }
+}
+
 fn url_entrada(st: &AppState, a: &Agente, p: &Post) -> Value {
     if p.status == "published" { json!(format!("{}{}", st.cfg.blog_url(&a.blog.name), generator::post_path(p))) } else { Value::Null }
 }
@@ -405,7 +411,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
         "listar_entradas" => {
             let limite = n(x, "limite").unwrap_or(20).clamp(1, 100);
             let desde = n(x, "desde").unwrap_or(0).max(0);
-            let estado = match s(x, "estado") { Some("publicadas") => "AND p.status = 'published'", Some("borradores") => "AND p.status = 'draft'", _ => "" };
+            let estado = match s(x, "estado") { Some("publicadas") => "AND p.status = 'published'", Some("programadas") => "AND p.status = 'scheduled'", Some("borradores") => "AND p.status = 'draft'", _ => "" };
             let mio = if a.role == "owner" { String::new() } else { format!("AND (p.status = 'published' OR p.author_id = {})", a.user.id) };
             let cat = match s(x, "categoria").filter(|c| !c.trim().is_empty()) {
                 Some(c) => match crate::categorias::slug(c) {
@@ -423,7 +429,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 "SELECT p.id, p.title, p.status, p.published_at, p.updated_at, u.display_name, p.author_id, p.comments_enabled
                  FROM posts p LEFT JOIN users u ON u.id = p.author_id
                  WHERE p.blog_id = ? AND p.title LIKE ? {estado} {mio} {cat}
-                 ORDER BY (p.status = 'draft') DESC, p.published_at DESC, p.id DESC LIMIT {limite} OFFSET {desde}"
+                 ORDER BY (p.status != 'published') DESC, p.published_at DESC, p.id DESC LIMIT {limite} OFFSET {desde}"
             )))
             .bind(blog.id)
             .bind(&buscar)
@@ -433,7 +439,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             for f in filas {
                 let url = if f.2 == "published" { db::post_by_id(&st.db, f.0).await?.map(|p| url_entrada(st, a, &p)).unwrap_or(Value::Null) } else { Value::Null };
                 v.push(json!({
-                    "id": f.0, "titulo": f.1, "estado": if f.2 == "published" { "publicada" } else { "borrador" },
+                    "id": f.0, "titulo": f.1, "estado": estado_es(&f.2),
                     "publicada": fecha(f.3), "editada": fecha(Some(f.4)), "autor": f.5, "url": url, "admite_comentarios": f.7,
                     "puedes_editarla": a.role == "owner" || f.6 == Some(a.user.id),
                 }));
@@ -456,7 +462,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             }
             Ok(json!({
                 "id": p.id, "titulo": p.title, "slug": p.slug, "formato": p.format, "texto": p.body_source,
-                "estado": if p.status == "published" { "publicada" } else { "borrador" }, "publicada": fecha(p.published_at),
+                "estado": estado_es(&p.status), "publicada": fecha(p.published_at),
                 "url": url_entrada(st, a, &p), "admite_comentarios": p.comments_enabled,
                 "categorias": crate::categorias::de_entrada(&st.db, p.id).await?,
                 "nota": if p.body_source.is_empty() && !p.body_html.is_empty() { "Entrada importada de Movable Type: su texto está en html" } else { "" },
@@ -469,14 +475,16 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             // las importadas de MT no tienen texto original: se edita su HTML
             let texto_actual = e.map(|p| if p.body_source.is_empty() { format!("{}{}", p.body_html, p.body_more_html.as_deref().map(|m| format!("<!--more-->{m}")).unwrap_or_default()) } else { p.body_source.clone() });
             let formato_actual = e.map(|p| if p.body_source.is_empty() { "html".to_string() } else { p.format.clone() });
+            let fecha = match crate::programadas::leer(s(x, "fecha").unwrap_or("")) { Ok(d) => d, Err(m) => return fallo(m) };
             let datos = DatosEntrada {
+                fecha,
                 titulo: s(x, "titulo").map(String::from).or(e.map(|p| p.title.clone())).unwrap_or_default(),
                 slug: s(x, "slug").map(String::from).or(e.map(|p| p.slug.clone())).unwrap_or_default(),
                 formato: s(x, "formato").map(String::from).or(formato_actual).unwrap_or_else(|| "markdown".into()),
                 texto: s(x, "texto").map(String::from).or(texto_actual).unwrap_or_default(),
                 comentarios: b(x, "comentarios"),
                 categorias: x.get("categorias").and_then(Value::as_array).map(|a| crate::categorias::separar(&a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","))),
-                publicar: b(x, "publicar").unwrap_or(e.is_some_and(|p| p.status == "published")),
+                publicar: b(x, "publicar").unwrap_or(e.is_some_and(|p| p.status != "draft")),
             };
             let url_antes = e.filter(|p| p.published_at.is_some()).map(|p| url_entrada(st, a, p));
             match guardar_entrada(st, a.user.id, blog, &a.role, e, datos, &a.via()).await.map_err(|_| Fallo("Error interno del servidor.".into()))? {
@@ -488,6 +496,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                         "id": id, "resultado": estado,
                         "url": url,
                         "url_anterior": mudada.clone().unwrap_or(Value::Null),
+                        "programada_para": p.as_ref().filter(|p| p.status == "scheduled").and_then(|p| p.published_at).map(|d| json!(crate::programadas::corta(d))).unwrap_or(Value::Null),
                         "nota": if mudada.is_some() { "La dirección cambió: la anterior redirige a la nueva y los enlaces dentro de zonalibre ya apuntan a la nueva." } else { "" },
                         "editar_en_el_panel": format!("{}/b/{}/post/{id}", st.cfg.panel_url, blog.name),
                     }))
