@@ -65,17 +65,33 @@ pub struct Ref {
 
 fn rx() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r#"(?i)(?:https?:)?//(?:www\.)?zonalibre\.org/(?:~|%7e)([a-z0-9_.-]+)(/[^"'\s<>)\]\\]*)?"#).unwrap())
+    R.get_or_init(|| Regex::new(r#"(?i)(?:https?:)?//(?:www\.)?zonalibre\.org/(?:~|%7e)([a-z0-9_.-]+)(/[^"'\s<>\]\\]*)?"#).unwrap())
+}
+
+/// Dónde está cada referencia en el texto: (inicio, fin, usuario, inicio de la ruta).
+/// Los paréntesis de más del final no son de la URL (url(...) en CSS), los de dentro sí
+/// («Picture 15 (1).jpg»).
+fn spans(texto: &str) -> Vec<(usize, usize, String, usize)> {
+    rx().captures_iter(texto)
+        .map(|c| {
+            let m = c.get(0).unwrap();
+            let mut fin = m.end();
+            let abre = |t: &str| t.matches('(').count();
+            let cierra = |t: &str| t.matches(')').count();
+            while texto[m.start()..fin].ends_with(')') && cierra(&texto[m.start()..fin]) > abre(&texto[m.start()..fin]) {
+                fin -= 1;
+            }
+            let ini_ruta = c.get(2).map(|g| g.start()).unwrap_or(fin).min(fin);
+            (m.start(), fin, c[1].to_string(), ini_ruta)
+        })
+        .collect()
 }
 
 /// Las referencias a /~usuario/ de zonalibre que hay en un texto (HTML, CSS o JSON de ajustes).
 pub fn referencias(texto: &str) -> Vec<Ref> {
-    rx().captures_iter(texto)
-        .map(|c| Ref {
-            url: c[0].to_string(),
-            usuario: c[1].to_string(),
-            ruta: c.get(2).map(|m| m.as_str()).unwrap_or("/").trim_start_matches('/').to_string(),
-        })
+    spans(texto)
+        .into_iter()
+        .map(|(a, b, usuario, r)| Ref { url: texto[a..b].to_string(), usuario, ruta: texto[r..b].trim_start_matches('/').to_string() })
         .collect()
 }
 
@@ -152,7 +168,17 @@ fn fichero(home: &Path, r: &Ref) -> Option<PathBuf> {
 
 /// Cambia en el texto cada URL vieja por la nueva.
 pub fn reemplazar(texto: &str, cambios: &HashMap<String, String>) -> String {
-    rx().replace_all(texto, |c: &regex::Captures| cambios.get(&c[0]).cloned().unwrap_or_else(|| c[0].to_string())).into_owned()
+    let mut out = String::with_capacity(texto.len());
+    let mut ult = 0;
+    for (a, b, _, _) in spans(texto) {
+        if let Some(n) = cambios.get(&texto[a..b]) {
+            out.push_str(&texto[ult..a]);
+            out.push_str(n);
+            ult = b;
+        }
+    }
+    out.push_str(&texto[ult..]);
+    out
 }
 
 fn excluido(o: &Opts, r: &Ref) -> bool {
@@ -378,6 +404,10 @@ mod pruebas {
         // en el JSON de los ajustes, sin la barra del escape
         assert_eq!(r[2].url, "https://www.zonalibre.org/~rogeman/images/t.jpg");
         assert_eq!(r[3].ruta, "");
+        // paréntesis: los del nombre sí, el que cierra url( no
+        let r = referencias(r#"<img src="https://www.zonalibre.org/~r/f/Picture%2015%20(1).jpg"> url(https://www.zonalibre.org/~r/a.jpg)"#);
+        assert_eq!(r[0].ruta, "f/Picture%2015%20(1).jpg");
+        assert_eq!(r[1].url, "https://www.zonalibre.org/~r/a.jpg");
     }
 
     #[test]
