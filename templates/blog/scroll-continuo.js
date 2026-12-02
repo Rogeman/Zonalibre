@@ -4,6 +4,7 @@
 // página siguiente y se añaden sus entradas (en una entrada: la anterior, más antigua, entera).
 // Lo activa el ajuste «Scroll continuo en la portada» (Aspecto); lo sirve el panel y la CSP de
 // los blogs solo deja ejecutar este fichero (deploy/apache-zonalibre-blogs-nuevos.conf).
+// En una entrada, cada anterior trae también sus comentarios y su botón para comentar.
 // Visitas: las páginas de la portada traídas no cuentan (su baliza no se copia); cada entrada
 // traída cuenta como vista de esa entrada cuando aparece en pantalla (se pide su baliza).
 (function () {
@@ -123,9 +124,14 @@
       });
   }
 
-  // Una entrada traída: título enlazado (h2, no un segundo h1), enlaces «#...» a su página y, en
-  // vez del formulario y los comentarios, «N comentarios · comentar» hacia su permalink
+  // Una entrada traída: título enlazado (h2, no un segundo h1) y sus comentarios debajo, como en su
+  // página (con su propio botón «Escribe un comentario», que ya lleva el id de esa entrada). Los ids
+  // se cambian por unos propios de la entrada (dos #comentarios en la página llevarían siempre al
+  // de la primera) y los enlaces «#...» van a esos ids, o a su permalink si no hay.
+  var numCargada = 0;
   function preparaEntrada(n, doc, ruta) {
+    numCargada++;
+    var sufijo = "-e" + numCargada;
     n.classList.add("entrada-cargada");
     n.setAttribute("data-ruta", ruta);
     var h1 = n.querySelector("h1");
@@ -138,22 +144,21 @@
       h2.appendChild(a);
       h1.parentNode.replaceChild(h2, h1);
     }
-    var ids = n.querySelectorAll("[id]");
-    for (var i = 0; i < ids.length; i++) ids[i].removeAttribute("id");
+    var com = doc.querySelector("main section#comentarios");
+    if (com) n.appendChild(document.importNode(com, true));
+    var ids = {};
+    var conId = n.querySelectorAll("[id]");
+    for (var i = 0; i < conId.length; i++) {
+      var viejo = conId[i].id;
+      // los de cada comentario (c123) ya son únicos en todo zonalibre
+      if (/^c[0-9]+$/.test(viejo)) { ids[viejo] = viejo; continue; }
+      ids[viejo] = viejo + sufijo;
+      conId[i].id = viejo + sufijo;
+    }
     var locales = n.querySelectorAll('a[href^="#"]');
-    for (var j = 0; j < locales.length; j++) locales[j].setAttribute("href", ruta + locales[j].getAttribute("href"));
-    var num = doc.querySelectorAll("#comentarios .comentario").length;
-    var abiertos = !!doc.querySelector("#comentarios .boton-comentar");
-    if (num || abiertos) {
-      var p = document.createElement("p");
-      p.className = "entrada-comentar";
-      var c = document.createElement("a");
-      c.href = ruta + "#comentarios";
-      var t = num ? num + (num === 1 ? " comentario" : " comentarios") : "";
-      if (abiertos) t += (t ? " · comentar" : "Comentar");
-      c.textContent = t;
-      p.appendChild(c);
-      n.appendChild(p);
+    for (var j = 0; j < locales.length; j++) {
+      var h = locales[j].getAttribute("href").slice(1);
+      locales[j].setAttribute("href", ids[h] ? "#" + ids[h] : new URL(ruta + "#" + h, location.href).href);
     }
   }
 
