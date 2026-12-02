@@ -25,6 +25,11 @@
       <label><input type="radio" name="formato" value="markdown" {% if formato == "markdown" %}checked{% endif %}> Markdown</label>
     </div>
 
+    <div class="anadir-medios">
+      <button type="button" class="secundario" id="boton-medios">📷 Añadir foto o vídeo</button>
+      <span class="ayuda solo-escritorio">o arrástralos sobre el texto, o pega una captura</span>
+    </div>
+    <input type="file" id="archivo-medios" accept="image/*,video/*,.heic,.heif,.mov" multiple class="oculto">
     <div id="zona-visual" {% if formato != "html" %}class="oculto"{% endif %}>
       <div class="herramientas" role="toolbar">
         <button type="button" data-cmd="bold" title="Negrita"><b>N</b></button>
@@ -38,7 +43,6 @@
         <button type="button" data-cmd="insertUnorderedList" title="Lista">• Lista</button>
         <button type="button" data-cmd="insertOrderedList" title="Lista numerada">1. Lista</button>
         <button type="button" data-accion="enlace" title="Enlace">Enlace</button>
-        <button type="button" data-accion="subir" title="Subir una imagen desde tu ordenador">Subir imagen</button>
         <button type="button" data-accion="imagen" title="Imagen desde una URL">Imagen (URL)</button>
         <button type="button" data-cmd="removeFormat" title="Quitar formato">Limpiar</button>
         <button type="button" data-accion="mas" title="Lo de encima se ve en la portada; lo de debajo, al pulsar «Seguir leyendo»">✂ Seguir leyendo</button>
@@ -48,11 +52,10 @@
     </div>
     <div id="zona-md" {% if formato != "markdown" %}class="oculto"{% endif %}>
       <textarea id="texto-md" class="codigo">{% if post and post.format == "markdown" %}{{ post.body_source }}{% elif post %}{{ contenido_html }}{% endif %}</textarea>
-      <p><button type="button" class="secundario" data-accion="subir-md">Subir imagen</button> <button type="button" class="secundario" data-accion="mas-md" title="Lo de encima se ve en la portada; lo de debajo, al pulsar «Seguir leyendo»">✂ Seguir leyendo</button></p>
+      <p><button type="button" class="secundario" data-accion="mas-md" title="Lo de encima se ve en la portada; lo de debajo, al pulsar «Seguir leyendo»">✂ Seguir leyendo</button></p>
       <p class="ayuda">✂ Seguir leyendo pone la marca <code>&lt;!--more--&gt;</code>: en la portada solo se verá lo de encima, con un enlace al resto. **negrita**, *cursiva*, [enlace](https://…), ![imagen](https://…), # título, &gt; cita, - lista. Pega el enlace de un vídeo de YouTube o Vimeo en una línea aparte y se verá el vídeo.</p>
     </div>
-    <input type="file" id="archivo-editor" accept="image/jpeg,image/png,image/gif,image/webp" class="oculto">
-    <p id="estado-subida" class="ayuda"></p>
+    <ul id="subidas" class="subidas" aria-live="polite"></ul>
     <textarea name="texto" id="texto" class="oculto"></textarea>
 
     <label for="categorias">Categorías</label>

@@ -10,6 +10,7 @@ mod estadisticas;
 mod historial;
 pub(crate) mod images;
 mod importar;
+mod medios;
 pub mod lectores;
 mod mcp;
 mod oauth;
@@ -100,6 +101,9 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/comentarios/{id}/{accion}", post(panel::moderate_comment))
         .route("/b/{blog}/imagenes", get(images::list).post(images::upload).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD + 64 * 1024)))
         .route("/b/{blog}/imagenes/{id}/borrar", post(images::delete))
+        .route("/b/{blog}/medios/trozo", post(medios::trozo).layer(axum::extract::DefaultBodyLimit::max(medios::MAX_TROZO + 1024)))
+        .route("/b/{blog}/medios/listo", post(medios::listo))
+        .route("/b/{blog}/medios/{id}/estado", get(medios::estado))
         .route("/b/{blog}/importar", get(importar::inicio))
         .route("/b/{blog}/importar/{red}", get(importar::pagina))
         .route("/b/{blog}/importar/{red}/subir", post(importar::subir).layer(axum::extract::DefaultBodyLimit::disable()))
@@ -148,6 +152,8 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
     monitor::arrancar(state.clone());
     // blogs en cuarentena que ya cumplen: fuera de ella solos (ver cuarentena.rs)
     crate::cuarentena::arrancar(state.cfg.clone(), state.db.clone());
+    // vídeos del editor que se quedaron a medio preparar (ver medios.rs)
+    medios::arrancar(state.clone());
 
     let app = Router::new()
         .merge(panel)

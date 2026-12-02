@@ -251,3 +251,20 @@ a.compartir-x{font-size:.85em;white-space:nowrap}
 .mis-blogs .dir-movil{display:none;font-size:13px;color:var(--suave);margin-top:2px;overflow-wrap:anywhere}
 @media (max-width:640px){.mis-blogs .col-dir{display:none}.mis-blogs .dir-movil{display:block}.mis-blogs th,.mis-blogs td{padding:9px 8px}.mis-blogs th{font-size:11px}}
 .motivos{margin:4px 0 0;padding-left:18px;font-size:.85em}
+/* fotos y vídeos en el editor de entradas: botón, zona al arrastrar, marcadores y barras */
+.anadir-medios{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:4px 0 8px}
+.anadir-medios .ayuda{margin:0}
+@media (hover:none) and (pointer:coarse){.anadir-medios .solo-escritorio{display:none}.anadir-medios #boton-medios{flex:1;padding:12px;font-size:16px}}
+#zona-visual,#zona-md{position:relative;border-radius:8px;transition:box-shadow .15s}
+#zona-visual.arrastrando,#zona-md.arrastrando{box-shadow:0 0 0 3px var(--acento)}
+#zona-visual.arrastrando .visual,#zona-md.arrastrando textarea{background:color-mix(in srgb,var(--acento) 8%,var(--carta))}
+#zona-visual.arrastrando::after,#zona-md.arrastrando::after{content:"Suelta aquí las fotos o vídeos";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:8px 14px;border-radius:6px;background:var(--acento);color:#fff;font-size:15px;pointer-events:none}
+.visual .zl-subiendo{display:inline-block;padding:2px 8px;margin:2px 0;border:1px dashed var(--acento);border-radius:4px;color:var(--suave);font-family:system-ui,sans-serif;font-size:14px}
+.visual video{max-width:100%;height:auto;display:block;background:#000}
+.subidas{list-style:none;margin:6px 0 0;padding:0;font-size:14px}
+.subidas li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:3px 0;color:var(--suave)}
+.subidas li .nombre{max-width:40ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--texto)}
+.subidas li progress{flex:1;min-width:90px;max-width:260px;height:10px;accent-color:var(--acento)}
+.subidas li.hecho .cuanto{color:var(--ok)}
+.subidas li.error{color:#c0392b}
+.subidas li.error .nombre:empty{display:none}

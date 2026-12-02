@@ -232,6 +232,19 @@ pub async fn ordenar_en_entrada(st: &AppState, blog: &crate::db::Blog, post_id: 
             }
         }
         sqlx::query("UPDATE media SET path = ? WHERE id = ?").bind(&nuevo).bind(id).execute(&st.db).await?;
+        // el póster de un vídeo (compartir/…/v-mp4.jpg) va con él, también en el texto (poster="…")
+        if es_video(&rel) {
+            let (pv, pn) = (crate::poster::ruta(&viejo), crate::poster::ruta(&format!("/{nuevo}")));
+            let (po, pd) = (st.cfg.uploads_dir.join(&blog.name).join(pv.trim_start_matches('/')), st.cfg.uploads_dir.join(&blog.name).join(pn.trim_start_matches('/')));
+            if po.is_file() {
+                std::fs::create_dir_all(pd.parent().unwrap())?;
+                if std::fs::rename(&po, &pd).is_ok() {
+                    let _ = std::fs::remove_file(st.cfg.sites_dir.join(&blog.name).join(pv.trim_start_matches('/')));
+                    let _ = enlazar_en_el_sitio(st, blog, pn.trim_start_matches('/'), &pd);
+                }
+            }
+            texto = texto.replace(&pv, &pn);
+        }
         texto = texto.replace(&viejo, &format!("/{nuevo}"));
         movidas.push(id);
     }

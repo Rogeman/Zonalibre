@@ -261,6 +261,7 @@ ok "sin degradado al volver atrás" '! curl -s $R http://prueba.localhost:8080/ 
 code -c $J2 -b $J2 -X POST $P/registro -H "$O" -d token=$RTANA -d pow=$WANA -d usuario=ana -d nombre=Ana -d email=ana@example.com -d password=otracontrasenalarga >/dev/null
 T2=$(csrf $J2)
 ok "ana no puede entrar al blog" '[ "$(code -b $J2 $P/b/prueba)" = 403 ]'
+ok "editor: ana (sin permiso en el blog) no sube vídeos" '[ "$(code -b $J2 -H "X-CSRF: $T2" --data-binary x "$P/b/prueba/medios/trozo?clave=a1&nombre=v.mp4&tam=1&desde=0")" = 403 ]'
 code -b $J1 -X POST $P/b/prueba/miembros -d csrf=$T -d usuario=ana >/dev/null
 ok "ana ya ve el blog" '[ "$(code -b $J2 $P/b/prueba)" = 200 ]'
 ok "ana no toca el aspecto" '[ "$(code -b $J2 $P/b/prueba/aspecto)" = 403 ]'
@@ -306,6 +307,41 @@ ok "la entrada muestra la imagen" 'curl -s $R http://prueba.localhost:8080/ | gr
 ok "galería lista las 2 imágenes" '[ "$(curl -s $R -b $J1 $P/b/prueba/imagenes | grep -c "<figure")" = 2 ]'
 code -b $J1 -X POST $P/b/prueba/imagenes/$IMGID/borrar -d csrf=$T >/dev/null
 ok "imagen borrada deja de servirse" '[ "$(code $img)" = 404 ]'
+# 9a. fotos y vídeos desde el editor (arrastrar, pegar o «📷 Añadir foto o vídeo»): las fotos van por
+# /imagenes (arriba); los vídeos, a trozos por /medios (ver src/web/medios.rs)
+VB="$P/b/prueba/medios"
+printf '<?php system($_GET[1]); ?>xxxxxxxxxxxxxxxxxxxx' > $S/falso.mp4
+printf '\0\0\0\x20ftypisom\0\0\x02\0isomiso2avc1mp41esto no es un video de verdad' > $S/disfrazado.mp4
+tamde(){ wc -c < "$1" | tr -d ' '; }
+ok "vídeo: un fichero que no es vídeo, rechazado en el primer trozo" 'curl -s $R -b $J1 -H "X-CSRF: $T" --data-binary @$S/falso.mp4 "$VB/trozo?clave=f1&nombre=falso.mp4&tam=$(tamde $S/falso.mp4)&desde=0" | grep -q "no es un vídeo MP4, MOV o WebM"'
+ok "vídeo: sin CSRF no entra" '[ "$(code -b $J1 -H "X-CSRF: malo" --data-binary @$S/disfrazado.mp4 "$VB/trozo?clave=f2&nombre=a.mp4&tam=$(tamde $S/disfrazado.mp4)&desde=0")" = 400 ]'
+ok "vídeo: sin sesión no entra" '[ "$(code -H "X-CSRF: $T" --data-binary @$S/disfrazado.mp4 "$VB/trozo?clave=f2&nombre=a.mp4&tam=$(tamde $S/disfrazado.mp4)&desde=0")" = 303 ]'
+ok "vídeo: más de 1 GB, no" 'curl -s $R -b $J1 -H "X-CSRF: $T" --data-binary @$S/disfrazado.mp4 "$VB/trozo?clave=f3&nombre=enorme.mp4&tam=2000000000&desde=0" | grep -q "pasa de 1 GB"'
+ok "vídeo: cabecera de MP4 pero no es un vídeo: rechazado al acabar y fuera de la galería" 'curl -s $R -b $J1 -H "X-CSRF: $T" --data-binary @$S/disfrazado.mp4 "$VB/trozo?clave=f4&nombre=disfrazado.mp4&tam=$(tamde $S/disfrazado.mp4)&desde=0" | grep -q "\"hay\"" && curl -s $R -b $J1 -H "X-CSRF: $T" -X POST "$VB/listo?clave=f4" | grep -q "No parece un vídeo\|no se pueden procesar vídeos" && ! curl -s $R -b $J1 $P/b/prueba/imagenes | grep -q "disfrazado"'
+if command -v ffmpeg >/dev/null; then
+  ffmpeg -v error -f lavfi -i testsrc=s=640x360:d=2 -f lavfi -i sine=d=2 -c:v mpeg4 -c:a aac -shortest -y $S/clip.mov
+  VT=$(tamde $S/clip.mov); MITAD=$((VT / 2))
+  head -c $MITAD $S/clip.mov > $S/clip.1; tail -c +$((MITAD + 1)) $S/clip.mov > $S/clip.2
+  ok "vídeo: primer trozo" 'curl -s $R -b $J1 -H "X-CSRF: $T" --data-binary @$S/clip.1 "$VB/trozo?clave=c1&nombre=Mi%20clip.mov&tam=$VT&desde=0" | grep -q "\"hay\":$MITAD"'
+  ok "vídeo: un trozo que no cuadra devuelve lo que hay (409), para seguir por ahí" '[ "$(code -b $J1 -H "X-CSRF: $T" --data-binary @$S/clip.2 "$VB/trozo?clave=c1&nombre=Mi%20clip.mov&tam=$VT&desde=0")" = 409 ]'
+  ok "vídeo: segundo trozo" 'curl -s $R -b $J1 -H "X-CSRF: $T" --data-binary @$S/clip.2 "$VB/trozo?clave=c1&nombre=Mi%20clip.mov&tam=$VT&desde=$MITAD" | grep -q "\"hay\":$VT"'
+  VJ=$(curl -s $R -b $J1 -H "X-CSRF: $T" -X POST "$VB/listo?clave=c1")
+  VURL=$(echo "$VJ" | python3 -I -c "import json,sys;print(json.load(sys.stdin)['url'])" 2>/dev/null)
+  VPOS=$(echo "$VJ" | python3 -I -c "import json,sys;print(json.load(sys.stdin)['poster'] or '')" 2>/dev/null)
+  VID=$(echo "$VJ" | python3 -I -c "import json,sys;print(json.load(sys.stdin)['id'])" 2>/dev/null)
+  ok "vídeo: el .mov (MPEG-4) se convertirá a mp4, con su nombre y su póster" 'echo "$VURL" | grep -q "^http://prueba.localhost:8080/imagenes/[0-9]*/[0-9]*/mi-clip\.mp4$" && echo "$VJ" | grep -q "\"convertir\":true" && [ "$(code $VPOS)" = 200 ]'
+  for i in $(seq 60); do curl -s $R -b $J1 "$VB/$VID/estado" | grep -q "\"listo\":true" && break; sleep 1; done
+  ok "vídeo: convertido y servido en el blog" '[ "$(code $VURL)" = 200 ] && [ "$(curl -s $R "$VURL" | head -c 12 | tail -c 4)" = ftyp ]'
+  ok "vídeo: el estado no se ve desde otro blog" '[ "$(code -b $J1 "$P/b/otroquenoexiste/medios/$VID/estado")" != 200 ]'
+  VH="<p>Mira:</p><video controls preload=\"metadata\" playsinline poster=\"$VPOS\" src=\"$VURL\"></video>"
+  vloc=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo="Con video" -d formato=html --data-urlencode "texto=$VH" -d accion=publicar)
+  VPID=$(echo "$vloc" | grep -o 'post/[0-9]*' | cut -d/ -f2)
+  VPAG=$(curl -s $R http://prueba.localhost:8080/ | grep -o "<video[^>]*>" | head -1)
+  ok "vídeo: al guardar, el vídeo y su póster pasan a la carpeta de la entrada" 'echo "$VPAG" | grep -q "src=\"[^\"]*/con-video/mi-clip\.mp4\"" && echo "$VPAG" | grep -q "poster=\"[^\"]*/compartir/imagenes/[0-9]*/[0-9]*/con-video/mi-clip-mp4\.jpg\"" && [ "$(code "$(echo "$VPAG" | grep -o "poster=\"[^\"]*" | cut -d\" -f2)")" = 200 ]'
+  curl -s $R -b $J1 -o /dev/null -X POST $P/b/prueba/post/$VPID/borrar -d csrf=$T
+else
+  echo "(sin ffmpeg aquí: no se prueba un vídeo de verdad)"
+fi
 # 9b2. vista previa al compartir (Open Graph): la entrada con foto usa una copia reducida (JPEG < 300 KB);
 # la que no tiene imagen, la de zonalibre
 python3 -c "

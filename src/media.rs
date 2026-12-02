@@ -23,6 +23,11 @@ pub fn process(data: &[u8]) -> Result<Processed> {
     if data.len() > MAX_UPLOAD {
         bail!("La imagen pasa de 15 MB.");
     }
+    // las fotos HEIC del iPhone: a JPEG primero (si el servidor sabe leerlas)
+    if es_heic(data) {
+        let jpg = heic_a_jpeg(data)?;
+        return process(&jpg);
+    }
     let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
     let format = reader.format().context("No es una imagen JPG, PNG, GIF o WebP.")?;
     if !matches!(format, ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Gif | ImageFormat::WebP) {
@@ -34,11 +39,19 @@ pub fn process(data: &[u8]) -> Result<Processed> {
     limits.max_image_height = Some(12_000);
     limits.max_alloc = Some(512 * 1024 * 1024);
     reader.limits(limits);
-    let img = reader.decode().map_err(|_| anyhow::anyhow!("La imagen está dañada o no se puede leer."))?;
+    // la orientación de la cámara (EXIF): al recodificar se pierde, así que se aplica a los píxeles
+    // (si no, las fotos del móvil hechas en vertical salen tumbadas)
+    use image::ImageDecoder;
+    let danada = || anyhow::anyhow!("La imagen está dañada o no se puede leer.");
+    let mut decoder = reader.into_decoder().map_err(|_| danada())?;
+    let orientacion = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(decoder).map_err(|_| danada())?;
+    let girada = orientacion != image::metadata::Orientation::NoTransforms;
+    img.apply_orientation(orientacion);
     let (w, h) = (img.width(), img.height());
 
     // Los GIF pequeños se guardan tal cual para no perder la animación (ya sabemos que se decodifican).
-    if format == ImageFormat::Gif && w <= MAX_SIDE && h <= MAX_SIDE {
+    if format == ImageFormat::Gif && w <= MAX_SIDE && h <= MAX_SIDE && !girada {
         return Ok(Processed { ext: "gif", bytes: data.to_vec(), width: w, height: h });
     }
 
@@ -59,6 +72,49 @@ pub fn process(data: &[u8]) -> Result<Processed> {
         "jpg"
     };
     Ok(Processed { ext, bytes: out.into_inner(), width: img.width(), height: img.height() })
+}
+
+/// ¿Es una foto HEIC/HEIF (la de las cámaras del iPhone)? Por su cabecera, no por la extensión.
+pub fn es_heic(data: &[u8]) -> bool {
+    data.len() >= 12 && &data[4..8] == b"ftyp" && matches!(&data[8..12], b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" | b"mif1" | b"msf1")
+}
+
+/// Pasa una foto HEIC a JPEG con `heif-dec` (paquetes libheif-examples y libheif-plugin-libde265),
+/// que aplica ya la orientación. Sin él, un mensaje para el usuario. Bloqueante.
+fn heic_a_jpeg(data: &[u8]) -> Result<Vec<u8>> {
+    use std::process::{Command, Stdio};
+    let mut b = [0u8; 8];
+    getrandom::fill(&mut b).expect("aleatoriedad");
+    let base = std::env::temp_dir().join(format!("zl-heic-{}", hex::encode(b)));
+    let (ent, sal) = (base.with_extension("heic"), base.with_extension("jpg"));
+    std::fs::write(&ent, data)?;
+    let mut ok = false;
+    for prog in ["heif-dec", "heif-convert"] {
+        let Ok(mut hijo) = Command::new(prog).arg("-q").arg("90").arg(&ent).arg(&sal).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { continue };
+        let ini = std::time::Instant::now();
+        let fin = loop {
+            match hijo.try_wait() {
+                Ok(Some(s)) => break s.success(),
+                Ok(None) if ini.elapsed() > std::time::Duration::from_secs(60) => {
+                    let _ = hijo.kill();
+                    let _ = hijo.wait();
+                    break false;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(30)),
+                Err(_) => break false,
+            }
+        };
+        ok = fin;
+        break;
+    }
+    let jpg = if ok { std::fs::read(&sal).ok() } else { None };
+    let _ = std::fs::remove_file(&ent);
+    let _ = std::fs::remove_file(&sal);
+    // heif-dec deja «-1», «-2»… si la foto trae varias imágenes: fuera también
+    for i in 1..8 {
+        let _ = std::fs::remove_file(base.with_file_name(format!("{}-{i}.jpg", base.file_name().unwrap().to_string_lossy())));
+    }
+    jpg.filter(|j| !j.is_empty()).context("Esta foto está en HEIC y aquí no se puede leer. Pásala a JPG (en el iPhone: Ajustes › Cámara › Formatos › Más compatible) y vuelve a subirla.")
 }
 
 /// Carpeta de las imágenes sueltas de este mes: imagenes/AAAA/MM
