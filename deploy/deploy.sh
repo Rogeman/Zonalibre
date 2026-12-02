@@ -21,7 +21,8 @@ ssh $SERVER 'set -e
 sudo cp -a /usr/local/bin/zonalibre /usr/local/bin/zonalibre.anterior
 sudo install -m 755 -o root -g root /tmp/zonalibre.new /usr/local/bin/zonalibre && rm -f /tmp/zonalibre.new
 sudo systemctl restart zonalibre
-for i in $(seq 1 20); do
+# hasta 3 minutos: las migraciones (índices sobre tablas grandes) corren antes de que escuche
+for i in $(seq 1 360); do
   curl -s -o /dev/null -H "Host: panel.zonalibre.org" http://127.0.0.1:8080/entrar && break; sleep 0.5
 done
 if ! curl -sf -o /dev/null -H "Host: panel.zonalibre.org" http://127.0.0.1:8080/entrar; then
