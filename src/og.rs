@@ -138,7 +138,8 @@ pub fn con_posteres(cfg: &Config, nombre: &str, pagina: &str, html: &str, poster
             .and_then(|m| ruta_de_video(cfg, nombre, pagina, &m[1].replace("&amp;", "&")))
             .and_then(|r| posteres.get(&r));
         match p {
-            Some(i) => format!("<video poster=\"{}\"{}", crate::render::escape(&i.url), &t[6..]),
+            // playsinline: en el iPhone se reproduce en la página, no a pantalla completa
+            Some(i) => format!("<video poster=\"{}\"{}{}", crate::render::escape(&i.url), if bajo.contains("playsinline") { "" } else { " playsinline" }, &t[6..]),
             None => t.to_string(),
         }
     })
@@ -717,7 +718,7 @@ mod tests {
         // y la página lleva el póster en su <video> (el de otra web no)
         let h = r#"<p><video style="max-width:100%" preload="metadata" controls src="/imagenes/2021/10/x/v.mp4#t=0.001"></video><video src="https://otra.com/v.mp4"></video><video poster="/ya.jpg" src="/imagenes/2021/10/x/v.mp4"></video></p>"#;
         let h2 = con_posteres(&c, "b", "/2021/10/x.html", h, &con);
-        assert!(h2.starts_with(r#"<p><video poster="https://b.zonalibre.org/compartir/imagenes/2021/10/x/v-mp4.jpg" style="max-width:100%" preload="metadata" controls src="#), "{h2}");
+        assert!(h2.starts_with(r#"<p><video poster="https://b.zonalibre.org/compartir/imagenes/2021/10/x/v-mp4.jpg" playsinline style="max-width:100%" preload="metadata" controls src="#), "{h2}");
         assert!(h2.contains(r#"<video src="https://otra.com/v.mp4">"#) && h2.contains(r#"<video poster="/ya.jpg" src"#) && h2.matches("poster=").count() == 2, "{h2}");
         // sin imagen que enseñar: ninguna (nunca un icono roto)
         assert_eq!(t("/imagenes/2021/10/x/no-esta.jpg"), None);
