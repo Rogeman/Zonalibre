@@ -49,6 +49,10 @@ pub struct Config {
     pub cf_token: String,
     /// Id de la zona zonalibre.org en Cloudflare (ZL_CF_ZONE)
     pub cf_zone: String,
+    /// Cloudflare Turnstile en el registro y al crear un blog (ZL_TURNSTILE_SITE y
+    /// ZL_TURNSTILE_SECRET; sin las dos, desactivado). Ver deploy/cloudflare-guia.md.
+    pub turnstile_site: String,
+    pub turnstile_secret: String,
 }
 
 fn dotenv() -> HashMap<String, String> {
@@ -95,7 +99,14 @@ impl Config {
             websub_avisar: get("ZL_WEBSUB_AVISAR", if dev { "0" } else { "1" }) == "1",
             cf_token: get("ZL_CF_TOKEN", ""),
             cf_zone: get("ZL_CF_ZONE", ""),
+            turnstile_site: get("ZL_TURNSTILE_SITE", ""),
+            turnstile_secret: get("ZL_TURNSTILE_SECRET", ""),
         }
+    }
+
+    /// Turnstile activo: hacen falta las dos claves
+    pub fn turnstile(&self) -> bool {
+        !self.turnstile_site.is_empty() && !self.turnstile_secret.is_empty()
     }
 
     pub fn blog_url(&self, name: &str) -> String {

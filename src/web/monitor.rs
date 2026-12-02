@@ -23,6 +23,11 @@ pub struct MonitorQ {
     /// significa «ver los robots»
     #[serde(default)]
     filtro: String,
+    /// aviso tras «Aprobar» o «Borrar como spam» (con el nombre del blog)
+    #[serde(default)]
+    ok: String,
+    #[serde(default)]
+    blog: String,
 }
 
 #[derive(Serialize)]
@@ -340,8 +345,14 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     .fetch_all(dbp)
     .await?;
 
+    // blogs en cuarentena (pocos): al momento, con su puntuación de sospecha
+    let (sospechosos, en_cuarentena): (Vec<_>, Vec<_>) = crate::cuarentena::en_cuarentena_todos(&st.cfg, dbp).await?.into_iter().partition(|f| f.sospechoso);
+
     page("monitor.html", merge_maps([
         context! {
+            sospechosos => Serde(sospechosos), en_cuarentena => Serde(en_cuarentena), umbral => crate::cuarentena::UMBRAL,
+            cuarentena_dias => crate::cuarentena::DIAS, cuarentena_entradas => crate::cuarentena::ENTRADAS,
+            ok => &q.ok, ok_blog => &q.blog,
             eventos => Serde(eventos.iter().map(|e| context! { cuando => e.created_at.format("%d/%m %H:%M").to_string(), ..Value::from(Serde(e)) }).collect::<Vec<_>>()),
             tipo => &q.tipo, sin_robots => sin_robots, discos => Serde(super::espacio::para_monitor(st.cfg.clone()).await), copia => Serde(super::espacio::ultima_copia(&st.cfg)),
             disfraz_blogs => crate::visitas::DISFRAZ_BLOGS, disfraz_paginas => crate::visitas::DISFRAZ_PAGINAS, base_domain => &st.cfg.base_domain,

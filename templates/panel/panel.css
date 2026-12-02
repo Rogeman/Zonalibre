@@ -250,3 +250,4 @@ a.compartir-x{font-size:.85em;white-space:nowrap}
 .mis-blogs .col-pend{text-align:center;white-space:nowrap}
 .mis-blogs .dir-movil{display:none;font-size:13px;color:var(--suave);margin-top:2px;overflow-wrap:anywhere}
 @media (max-width:640px){.mis-blogs .col-dir{display:none}.mis-blogs .dir-movil{display:block}.mis-blogs th,.mis-blogs td{padding:9px 8px}.mis-blogs th{font-size:11px}}
+.motivos{margin:4px 0 0;padding-left:18px;font-size:.85em}

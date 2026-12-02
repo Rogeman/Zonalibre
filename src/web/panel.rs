@@ -188,6 +188,46 @@ fn pagina_antispam(tpl: &str, ctx: Value) -> R {
     Ok(res)
 }
 
+/// Página con Cloudflare Turnstile (si está configurado): la CSP deja cargar su script y su marco.
+fn con_turnstile(st: &AppState, mut res: Response) -> Response {
+    if st.cfg.turnstile() {
+        let csp = format!(
+            "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' https: data: {}://*.{}; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+            st.cfg.scheme, st.cfg.base_domain
+        );
+        if let Ok(v) = csp.parse() {
+            res.headers_mut().insert(axum::http::header::CONTENT_SECURITY_POLICY, v);
+        }
+    }
+    res
+}
+
+/// Clave pública de Turnstile para las plantillas (vacía: desactivado)
+fn turnstile_site(st: &AppState) -> String {
+    if st.cfg.turnstile() { st.cfg.turnstile_site.clone() } else { String::new() }
+}
+
+/// Altas desde una IP (su huella) en las últimas 24 horas: `kind` es «registro» o «blog_creado»
+async fn altas_hoy(st: &AppState, kind: &str, ip: std::net::IpAddr) -> Result<i64, AppError> {
+    let h = crate::geo::huella(&ip.to_string()).hash;
+    if h.is_empty() {
+        return Ok(0);
+    }
+    // lo que hacen los administradores no cuenta
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM events e WHERE e.kind = ? AND e.ip_hash = ? AND e.created_at > ?
+           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = e.user_id AND u.is_admin = 1)",
+    )
+        .bind(kind)
+        .bind(h)
+        .bind(db::now() - chrono::Duration::hours(24))
+        .fetch_one(&st.db)
+        .await?)
+}
+
+/// Cuentas nuevas desde una misma IP en 24 horas; también blogs nuevos (salvo administradores)
+pub const ALTAS_POR_IP_DIA: i64 = 3;
+
 /// Comprueba el antispam de un formulario del panel y gasta su token. Devuelve el mensaje
 /// para quien lo envía si se rechaza (y lo cuenta en el monitor como «{prefijo}_{motivo}»).
 async fn antispam_formulario(st: &AppState, ip: std::net::IpAddr, form: i64, prefijo: &str, token: &str, pow: &str) -> Result<Option<&'static str>, AppError> {
@@ -217,7 +257,7 @@ pub async fn register_form(State(st): State<AppState>, ConnectInfo(addr): Connec
         return Ok(Redirect::to("/").into_response());
     }
     let token = token_formulario(&st, &headers, addr, crate::antispam::FORM_REGISTRO);
-    pagina_antispam("register.html", context! { token => token, bits => crate::antispam::POW_BITS })
+    Ok(con_turnstile(&st, pagina_antispam("register.html", context! { token => token, bits => crate::antispam::POW_BITS, turnstile => turnstile_site(&st) })?))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -232,6 +272,8 @@ pub struct RegisterForm {
     token: String,
     #[serde(default, skip_serializing)]
     pow: String,
+    #[serde(default, rename = "cf-turnstile-response", skip_serializing)]
+    turnstile: String,
 }
 
 pub async fn register(
@@ -249,7 +291,7 @@ pub async fn register(
     }
     let err = |m: &str| {
         let token = token_formulario(&st, &headers, addr, crate::antispam::FORM_REGISTRO);
-        pagina_antispam("register.html", context! { error => m, form => Serde(&f), token => token, bits => crate::antispam::POW_BITS })
+        Ok(con_turnstile(&st, pagina_antispam("register.html", context! { error => m, form => Serde(&f), token => token, bits => crate::antispam::POW_BITS, turnstile => turnstile_site(&st) })?))
     };
     if let Some(m) = antispam_formulario(&st, ip, crate::antispam::FORM_REGISTRO, "registro", &f.token, &f.pow).await? {
         return err(m);
@@ -257,9 +299,26 @@ pub async fn register(
     if !st.limiter.allow("registro", ip, 5, Duration::from_secs(3600)) {
         return Err(AppError::TooMany);
     }
+    if st.cfg.turnstile() && !crate::antispam::turnstile_ok(&st.cfg.turnstile_secret, &f.turnstile, &ip.to_string()).await {
+        super::comments::rechazado(&st, "registro_turnstile").await;
+        return err("No hemos podido comprobar que no eres un robot. Espera a que aparezca la marca verde y vuelve a enviarlo.");
+    }
+    // como mucho ALTAS_POR_IP_DIA cuentas al día desde la misma conexión (cuentan las que llegaron a crearse)
+    if altas_hoy(&st, "registro", ip).await? >= ALTAS_POR_IP_DIA {
+        super::comments::rechazado(&st, "registro_ip").await;
+        return err("Desde tu conexión ya se han creado varias cuentas hoy. Vuelve a intentarlo mañana.");
+    }
     let usuario = f.usuario.trim().to_string();
     let email = f.email.trim().to_lowercase();
     let nombre = f.nombre.trim().to_string();
+    if crate::antispam::email_desechable(&email) {
+        super::comments::rechazado(&st, "registro_desechable").await;
+        return err("Ese email es de usar y tirar. Usa tu email de siempre: lo necesitas para recuperar la contraseña.");
+    }
+    if crate::cuarentena::email_vetado(&st.db, &email).await? {
+        super::comments::rechazado(&st, "registro_vetado").await;
+        return err("No se puede crear una cuenta con ese email.");
+    }
     if let Err(m) = render::valid_username(&usuario) {
         return err(m);
     }
@@ -488,8 +547,14 @@ pub async fn account(State(st): State<AppState>, Auth(s): Auth, headers: HeaderM
 
 // ===================== blogs =====================
 
+/// Marca de tiempo firmada del formulario de crear blog (ver antispam::marca)
+fn marca_blog(st: &AppState, s: &Session) -> String {
+    crate::antispam::marca(&st.cfg.ip_key, "nuevo-blog", s.user.id, chrono::Utc::now().timestamp())
+}
+
 pub async fn new_blog_form(State(st): State<AppState>, Auth(s): Auth) -> R {
-    page("new_blog.html", context! { ..base(&st, &s).await? })
+    let res = page("new_blog.html", context! { marca => marca_blog(&st, &s), turnstile => turnstile_site(&st), ..base(&st, &s).await? })?;
+    Ok(con_turnstile(&st, res))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -500,20 +565,60 @@ pub struct NewBlogForm {
     titulo: String,
     #[serde(default)]
     descripcion: String,
+    /// trampa para bots (oculto)
+    #[serde(default, skip_serializing)]
+    web: String,
+    #[serde(default, skip_serializing)]
+    marca: String,
+    #[serde(default, rename = "cf-turnstile-response", skip_serializing)]
+    turnstile: String,
 }
 
-pub async fn new_blog(State(st): State<AppState>, Auth(s): Auth, headers: HeaderMap, Form(f): Form<NewBlogForm>) -> R {
+pub async fn new_blog(State(st): State<AppState>, Auth(s): Auth, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap, Form(f): Form<NewBlogForm>) -> R {
     check_csrf(&st, &s, &headers, &f.csrf)?;
+    let ip = client_ip(&st, &headers, addr);
     let name = f.nombre.trim().to_lowercase();
     let titulo = f.titulo.trim();
-    if let Err(m) = validate_new_blog(&st, &s, &name, titulo).await? {
-        return page("new_blog.html", context! { error => m, form => Serde(&f), ..base(&st, &s).await? });
+    let (rst, rs, rf) = (&st, &s, &f);
+    let err = |m: String| async move {
+        let res = page("new_blog.html", context! { error => m, form => Serde(rf), marca => marca_blog(rst, rs), turnstile => turnstile_site(rst), ..base(rst, rs).await? })?;
+        Ok::<Response, AppError>(con_turnstile(rst, res))
+    };
+    // antispam (los administradores no pasan por él): trampa, prisa, Turnstile y altas por IP
+    if !s.user.is_admin {
+        if !f.web.is_empty() {
+            super::comments::rechazado(&st, "blog_trampa").await;
+            return Err(AppError::TooMany);
+        }
+        use crate::antispam::{verificar_marca, Rechazo, MIN_SEGUNDOS_BLOG};
+        if let Err(r) = verificar_marca(&st.cfg.ip_key, "nuevo-blog", s.user.id, &f.marca, chrono::Utc::now().timestamp(), MIN_SEGUNDOS_BLOG) {
+            super::comments::rechazado(&st, &format!("blog_{}", r.clave())).await;
+            return err(match r {
+                Rechazo::Rapido => "Has enviado el formulario demasiado deprisa. Espera unos segundos y vuelve a enviarlo.".into(),
+                _ => "El formulario ha caducado. Vuelve a enviarlo desde aquí.".into(),
+            })
+            .await;
+        }
+        if st.cfg.turnstile() && !crate::antispam::turnstile_ok(&st.cfg.turnstile_secret, &f.turnstile, &ip.to_string()).await {
+            super::comments::rechazado(&st, "blog_turnstile").await;
+            return err("No hemos podido comprobar que no eres un robot. Espera a que aparezca la marca verde y vuelve a enviarlo.".into()).await;
+        }
+        if altas_hoy(&st, "blog_creado", ip).await? >= ALTAS_POR_IP_DIA {
+            super::comments::rechazado(&st, "blog_ip").await;
+            return err("Desde tu conexión ya se han creado varios blogs hoy. Vuelve a intentarlo mañana.".into()).await;
+        }
     }
+    if let Err(m) = validate_new_blog(&st, &s, &name, titulo).await? {
+        return err(m).await;
+    }
+    // las cuentas nuevas empiezan con el blog en cuarentena (ver cuarentena.rs)
+    let cuarentena = crate::cuarentena::nace_en_cuarentena(&st.db, s.user.id, s.user.is_admin).await?;
     let mut tx = st.db.begin().await?;
-    let bid: i64 = sqlx::query_scalar("INSERT INTO blogs (name, title, description, settings) VALUES (?, ?, ?, '{}') RETURNING id")
+    let bid: i64 = sqlx::query_scalar("INSERT INTO blogs (name, title, description, settings, cuarentena) VALUES (?, ?, ?, '{}', ?) RETURNING id")
         .bind(&name)
         .bind(titulo)
         .bind(f.descripcion.trim())
+        .bind(cuarentena)
         .fetch_one(&mut *tx)
         .await?;
     sqlx::query("INSERT INTO blog_members (blog_id, user_id, role) VALUES (?, ?, 'owner')")
@@ -523,7 +628,7 @@ pub async fn new_blog(State(st): State<AppState>, Auth(s): Auth, headers: Header
         .await?;
     tx.commit().await?;
     rebuild(&st, bid).await?;
-    crate::actividad::registrar(&st.db, "blog_creado", Some(s.user.id), Some(bid), &name).await;
+    crate::actividad::registrar_ip(&st.db, "blog_creado", Some(s.user.id), Some(bid), &name, Some(&ip.to_string())).await;
     Ok(Redirect::to(&format!("/b/{name}?ok=creado")).into_response())
 }
 
@@ -573,8 +678,10 @@ pub async fn blog_home(State(st): State<AppState>, Auth(s): Auth, Path(name): Pa
             context! { can_edit, date, compartir_x, ..Value::from(Serde(&p)) }
         })
         .collect();
+    let cuarentena = crate::cuarentena::en_cuarentena(&st.db, blog.id).await?;
     page("blog_home.html", context! {
-        blog => Serde(&blog), role => role, posts => posts, pending => pending, ok => f.ok,
+        blog => Serde(&blog), role => role, posts => posts, pending => pending, ok => f.ok, cuarentena => cuarentena,
+        cuarentena_dias => crate::cuarentena::DIAS, cuarentena_entradas => crate::cuarentena::ENTRADAS,
         blog_url => st.cfg.blog_url(&blog.name),
         ..base(&st, &s).await?
     })

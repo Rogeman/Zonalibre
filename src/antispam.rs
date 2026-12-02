@@ -106,6 +106,93 @@ fn ceros_iniciales(h: &[u8]) -> u32 {
     z
 }
 
+// ------------------------------------------------------------ alta de cuentas y de blogs
+
+/// Formulario de crear blog: tiempo mínimo entre pedirlo y enviarlo (las personas tardan más:
+/// hay que pensar un nombre y un título).
+pub const MIN_SEGUNDOS_BLOG: i64 = 3;
+
+/// Marca de tiempo firmada para un formulario con sesión (crear blog): "{ts}.{firma}".
+/// `quien` ata la marca a la cuenta, así que no vale la de otra persona.
+pub fn marca(clave: &str, form: &str, quien: i64, ts: i64) -> String {
+    let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(format!("marca-v1:{clave}").as_bytes()).expect("clave HMAC");
+    m.update(format!("{form}|{quien}|{ts}").as_bytes());
+    format!("{ts}.{}", hex::encode(&m.finalize().into_bytes()[..16]))
+}
+
+/// Comprueba una marca de `marca()`: firma buena, no antes de `min` segundos ni pasadas 6 horas.
+pub fn verificar_marca(clave: &str, form: &str, quien: i64, m: &str, ahora: i64, min: i64) -> Result<(), Rechazo> {
+    let Some((ts, _)) = m.trim().split_once('.') else { return Err(if m.trim().is_empty() { Rechazo::SinToken } else { Rechazo::Firma }) };
+    let Ok(ts) = ts.parse::<i64>() else { return Err(Rechazo::Firma) };
+    if !crate::auth::ct_eq(m.trim(), &marca(clave, form, quien, ts)) {
+        return Err(Rechazo::Firma);
+    }
+    if ahora - ts < min {
+        return Err(Rechazo::Rapido);
+    }
+    if ahora - ts > 6 * 3600 {
+        return Err(Rechazo::Caducado);
+    }
+    Ok(())
+}
+
+/// El email en la forma con la que se veta: minúsculas y sin la etiqueta «+algo»
+/// (persona+1@x.com es el mismo buzón que persona@x.com).
+pub fn email_normalizado(email: &str) -> String {
+    let e = email.trim().to_lowercase();
+    match e.rsplit_once('@') {
+        Some((local, dominio)) => format!("{}@{dominio}", local.split('+').next().unwrap_or(local)),
+        None => e,
+    }
+}
+
+/// ¿Es de un servicio de email desechable? (lista en src/emails_desechables.txt; también subdominios)
+pub fn email_desechable(email: &str) -> bool {
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+    static LISTA: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    let lista = LISTA.get_or_init(|| {
+        include_str!("emails_desechables.txt").lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
+    });
+    let Some((_, dominio)) = email.trim().to_lowercase().rsplit_once('@').map(|(a, b)| (a.to_string(), b.trim_end_matches('.').to_string())) else { return false };
+    let mut d = dominio.as_str();
+    loop {
+        if lista.contains(d) {
+            return true;
+        }
+        match d.split_once('.') {
+            Some((_, resto)) if resto.contains('.') => d = resto,
+            _ => return false,
+        }
+    }
+}
+
+/// Cloudflare Turnstile: comprueba la respuesta del navegador (campo cf-turnstile-response).
+/// Si Cloudflare no contesta, deja pasar (lo demás del antispam sigue en pie) y lo apunta.
+pub async fn turnstile_ok(secreto: &str, respuesta: &str, ip: &str) -> bool {
+    if respuesta.trim().is_empty() {
+        return false;
+    }
+    let (secreto, respuesta, ip) = (secreto.to_string(), respuesta.trim().to_string(), ip.to_string());
+    let r = tokio::task::spawn_blocking(move || {
+        ureq::post("https://challenges.cloudflare.com/turnstile/v0/siteverify")
+            .timeout(std::time::Duration::from_secs(8))
+            .send_form(&[("secret", secreto.as_str()), ("response", respuesta.as_str()), ("remoteip", ip.as_str())])
+            .ok()
+            .and_then(|r| r.into_string().ok())
+    })
+    .await
+    .ok()
+    .flatten();
+    match r.and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+        Some(v) => v.get("success").and_then(|b| b.as_bool()).unwrap_or(false),
+        None => {
+            tracing::warn!("turnstile: Cloudflare no contesta; se deja pasar");
+            true
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +222,18 @@ mod tests {
         assert_eq!(ceros_iniciales(&[0, 0, 0x3f, 0xff]), 18);
         assert_eq!(ceros_iniciales(&[0x80]), 0);
         assert!(!trabajo_valido("x", "12a", 1));
+    }
+
+    #[test]
+    fn marcas_y_emails() {
+        let m = marca("k", "blog", 5, 1000);
+        assert!(verificar_marca("k", "blog", 5, &m, 1004, 3).is_ok());
+        assert_eq!(verificar_marca("k", "blog", 5, &m, 1001, 3), Err(Rechazo::Rapido));
+        assert_eq!(verificar_marca("k", "blog", 6, &m, 1004, 3), Err(Rechazo::Firma));
+        assert_eq!(verificar_marca("k", "blog", 5, "", 1004, 3), Err(Rechazo::SinToken));
+        assert_eq!(verificar_marca("k", "blog", 5, &m, 1000 + 7 * 3600, 3), Err(Rechazo::Caducado));
+        assert!(email_desechable("x@mailinator.com") && email_desechable("x@foo.yopmail.com") && email_desechable("X@Guerrillamail.COM"));
+        assert!(!email_desechable("x@gmail.com") && !email_desechable("x@com") && !email_desechable("nada"));
+        assert_eq!(email_normalizado(" Ana+spam@Example.com "), "ana@example.com");
     }
 }

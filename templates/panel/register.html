@@ -18,6 +18,7 @@
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="pow" value="">
     <p class="oculto" aria-hidden="true"><label>No rellenes esto <input type="text" name="sitio" tabindex="-1" autocomplete="off"></label></p>
+    {% if turnstile %}<div class="cf-turnstile" data-sitekey="{{ turnstile }}" data-language="es"></div>{% endif %}
     <p id="estado-pow" class="ayuda" aria-live="polite"></p>
     <noscript><p class="error">Para evitar el spam, este formulario necesita JavaScript.</p></noscript>
     <p class="ayuda">Al crear la cuenta aceptas las condiciones de uso. Qué hacemos con tus datos (lo justo) y cómo borrarlos, en la <a href="https://www.zonalibre.org/legal.html" target="_blank" rel="noopener">nota legal</a>.</p>
@@ -26,4 +27,5 @@
   <p>¿Ya tienes cuenta? <a href="/entrar">Entra</a></p>
 </div>
 <script src="/static/comentar.js?v={{ asset_v }}"></script>
+{% if turnstile %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}
 {% endblock %}

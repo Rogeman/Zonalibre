@@ -18,7 +18,8 @@
   "plantilla-restaurada": "Restaura una plantilla", "diseno_cambiado": "Cambia el diseño",
   "comentario_approved": "Comentario publicado", "comentario_pending": "Comentario pendiente", "comentario_spam": "Comentario a spam",
   "comentario_aprobar": "Aprueba un comentario", "comentario_spam_": "Marca spam", "comentario_borrar": "Borra un comentario",
-  "comentario_pendiente": "Devuelve a pendientes", "admin_enlace_clave": "Admin: enlace de contraseña"
+  "comentario_pendiente": "Devuelve a pendientes", "admin_enlace_clave": "Admin: enlace de contraseña",
+  "blog_aprobado": "Blog sale de la cuarentena", "blog_spam": "Admin: blog borrado como spam"
 } %}
 {% set rq = "" if sin_robots else "&robots=1" %}
 {% set nd %}{% if sin_robots %} <span class="ayuda" title="Aquí no se puede saber si quien lo hizo era un robot">· incluye robots</span>{% endif %}{% endset %}
@@ -38,6 +39,45 @@
   <noscript><button type="submit">Aplicar</button></noscript>
   <span class="ayuda">Quita los robots que dicen serlo y también los disfrazados de navegador: quien en un día lee {{ disfraz_blogs }} blogs distintos o más, o {{ disfraz_paginas }} páginas o más, no cuenta como persona.</span>
 </form>
+
+{% if ok == "spam" %}<p class="flash">Borrado como spam: {{ ok_blog }}. Su dueño ya no puede entrar ni volver a registrarse con ese email; la copia está en la actividad.</p>
+{% elif ok == "aprobado" %}<p class="flash">Aprobado: {{ ok_blog }}. Ya sale en la portada y en los buscadores.</p>{% endif %}
+{% macro fila_cuarentena(b) %}
+  <tr>
+    <td><a href="{{ b.url }}/" target="_blank" rel="noopener">{{ b.nombre }}</a><br><span class="ayuda">{{ b.titulo }}</span></td>
+    <td>{{ b.dueno or "—" }}<br><span class="ayuda">{{ b.creado }}</span></td>
+    <td>{{ b.entradas }}</td>
+    <td><strong>{{ b.puntos }}</strong>{% if b.motivos %}<ul class="motivos">{% for m in b.motivos %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}</td>
+    <td>
+      <form method="post" action="/admin/blogs/{{ b.nombre }}/aprobar" style="margin:0 0 6px">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secundario">Aprobar</button>
+      </form>
+      <form method="post" action="/admin/blogs/{{ b.nombre }}/spam" class="borrar-spam" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="text" name="confirmar" required placeholder="escribe {{ b.nombre }}" pattern="{{ b.nombre }}" aria-label="Escribe {{ b.nombre }} para confirmar" autocomplete="off" style="max-width:150px">
+        <button type="submit" class="peligro">Borrar como spam</button>
+      </form>
+    </td>
+  </tr>
+{% endmacro %}
+<div class="carta" id="cuarentena">
+  <h2 style="margin-top:0">Blogs sospechosos{% if sospechosos %} ({{ sospechosos|length }}){% endif %}</h2>
+  <p class="ayuda">Blogs nuevos en cuarentena que parecen spam ({{ umbral }} puntos o más): no salen en la portada ni en los buscadores y no se aprueban solos. «Borrar como spam» guarda una copia, borra el blog, desactiva la cuenta del dueño (si no tiene otros blogs) y veta su email.</p>
+  {% if sospechosos %}
+  <table class="lista">
+    <tr><th>Blog</th><th>Dueño · creado</th><th>Entradas</th><th>Puntos y motivo</th><th></th></tr>
+    {% for b in sospechosos %}{{ fila_cuarentena(b) }}{% endfor %}
+  </table>
+  {% else %}<p class="vacio">Ninguno ahora mismo.</p>{% endif %}
+  <h3>En cuarentena{% if en_cuarentena %} ({{ en_cuarentena|length }}){% endif %}</h3>
+  <p class="ayuda">Blogs de cuentas nuevas. Salen solos cuando tienen {{ cuarentena_dias }} días y {{ cuarentena_entradas }} entradas, o antes con «Aprobar».</p>
+  {% if en_cuarentena %}
+  <table class="lista">
+    <tr><th>Blog</th><th>Dueño · creado</th><th>Entradas</th><th>Puntos</th><th></th></tr>
+    {% for b in en_cuarentena %}{{ fila_cuarentena(b) }}{% endfor %}
+  </table>
+  {% else %}<p class="vacio">Ninguno.</p>{% endif %}
+</div>
 
 <div class="carta">
   <h2 style="margin-top:0">Disco del servidor <a class="ayuda" href="/admin/espacio">qué ocupa cada blog →</a></h2>

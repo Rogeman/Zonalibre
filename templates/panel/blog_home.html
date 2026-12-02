@@ -3,6 +3,7 @@
 {% block main %}
 {% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "entradas", pending) }}
 <div class="acciones" style="margin:0 0 16px"><a class="boton" href="/b/{{ blog.name }}/post/nuevo">Escribir una entrada</a></div>
+{% if cuarentena %}<p class="ayuda aviso-cuarentena">Tu blog es nuevo: hasta que tenga {{ cuarentena_entradas }} entradas y {{ cuarentena_dias }} días (o lo revisemos antes), no sale en la portada de zonalibre ni en los buscadores. Se puede leer y compartir con normalidad.</p>{% endif %}
 {% if posts %}
 <table class="lista">
   <tr><th>Título</th><th>Estado</th><th>Autor</th><th>Fecha</th></tr>

@@ -16,6 +16,7 @@ mod oauth;
 mod monitor;
 mod panel;
 mod plantillas;
+mod spam;
 
 use crate::auth::{self, Session, SESSION_COOKIE};
 use crate::config::Config;
@@ -111,6 +112,8 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/admin/usuarios", get(admin::usuarios))
         .route("/admin/monitor", get(monitor::monitor))
         .route("/admin/monitor/recalcular", post(monitor::recalcular))
+        .route("/admin/blogs/{blog}/aprobar", post(spam::aprobar))
+        .route("/admin/blogs/{blog}/spam", post(spam::borrar))
         .route("/admin/espacio", get(espacio::pagina))
         .route("/admin/espacio/recalcular", post(espacio::recalcular))
         .route("/b/{blog}/estadisticas", get(estadisticas::estadisticas))
@@ -143,6 +146,8 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
     espacio::arrancar(state.clone());
     // el monitor se sirve de una copia que se calcula cada 5 minutos (ver monitor.rs)
     monitor::arrancar(state.clone());
+    // blogs en cuarentena que ya cumplen: fuera de ella solos (ver cuarentena.rs)
+    crate::cuarentena::arrancar(state.cfg.clone(), state.db.clone());
 
     let app = Router::new()
         .merge(panel)

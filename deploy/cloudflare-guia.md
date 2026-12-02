@@ -157,3 +157,44 @@ Además:
   Hay una copia del fichero de antes en `/etc/zonalibre/zonalibre.env.antes-cloudflare`.
 
 Lo que el servidor ya tiene puesto (mod_remoteip y cabeceras) funciona igual con Cloudflare y sin él: no hay que quitarlo para volver atrás.
+
+## 9. Turnstile: la casilla «no soy un robot» en el registro (opcional)
+
+zonalibre ya lo tiene preparado en dos formularios: **crear cuenta** y **crear blog**. Está apagado
+mientras no haya claves. No hace falta haber hecho los pasos anteriores: Turnstile funciona aunque
+el dominio todavía no pase por Cloudflare.
+
+Sin él, el alta ya tiene campo trampa, tiempo mínimo, prueba de trabajo en el navegador, límite de
+3 cuentas al día por conexión y lista de emails desechables (`src/emails_desechables.txt`).
+Actívalo si aun así entran cuentas de bots.
+
+1. En el panel de Cloudflare: **Turnstile → Add widget**.
+   - Nombre: `zonalibre`.
+   - Hostname: `panel.zonalibre.org`.
+   - Widget mode: **Managed** (casi siempre no pide nada; solo enseña la casilla si duda).
+   - Pre-clearance: **No**.
+2. Te da dos claves: **Site Key** (pública) y **Secret Key** (secreta).
+3. Pégalas en el servidor (la secreta no la pegues en ningún chat ni la subas al repo):
+
+   ```bash
+   ssh zonalibre 'sudo cp -a /etc/zonalibre/zonalibre.env /etc/zonalibre/zonalibre.env.antes-turnstile && sudo nano /etc/zonalibre/zonalibre.env'
+   ```
+
+   y añade al final:
+
+   ```
+   ZL_TURNSTILE_SITE=la-site-key
+   ZL_TURNSTILE_SECRET=la-secret-key
+   ```
+
+4. Reinicia:
+
+   ```bash
+   ssh zonalibre 'sudo systemctl restart zonalibre'
+   ```
+
+5. Comprueba que sale la casilla en https://panel.zonalibre.org/registro y crea una cuenta de
+   prueba. En el monitor, los rechazos salen como `registro_turnstile` y `blog_turnstile`.
+
+Para apagarlo: quita las dos líneas (o vuelve a la copia `.antes-turnstile`) y reinicia. Si
+Cloudflare no contesta, zonalibre deja pasar el alta (el resto del antispam sigue funcionando).

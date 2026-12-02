@@ -557,6 +557,11 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         std::fs::remove_dir_all(&tmp)?;
     }
     std::fs::create_dir_all(&tmp)?;
+    // Cuarentena (blogs nuevos de cuentas nuevas, ver cuarentena.rs): noindex y enlaces de fuera con
+    // nofollow ugc en todas sus páginas, y sin avisar al hub de feeds
+    let cuarentena = crate::cuarentena::en_cuarentena(db, blog.id).await?;
+    // con plantillas de MT los enlaces de quien comenta (<$MTCommentURL$>) pueden ir sin rel
+    let urls_comentarios = if blog.design == "mt" && !cuarentena { crate::cuarentena::urls_de_comentarios(db, blog.id).await? } else { Default::default() };
 
     if blog.design == "mt" {
         // Plantilla propia de Movable Type (los datos del intérprete no cruzan ningún await)
@@ -574,6 +579,13 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
             let content = if entradas.contains(path) && enlaza_anterior(content) {
                 con_js = con_script_mt(content, &js);
                 &con_js
+            } else {
+                content
+            };
+            let con_rel;
+            let content = if !urls_comentarios.is_empty() && urls_comentarios.iter().any(|u| content.contains(u.as_str())) {
+                con_rel = crate::cuarentena::con_nofollow(content, |u| urls_comentarios.contains(u.trim()));
+                &con_rel
             } else {
                 content
             };
@@ -768,6 +780,10 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         std::fs::write(tmp.join(".desde-html"), "")?;
     }
 
+    if cuarentena {
+        crate::cuarentena::filtrar_carpeta(&tmp, &cfg.base_domain)?;
+    }
+
     // Imágenes subidas (viven aparte; aquí solo se enlazan)
     crate::media::link_tree(&cfg.uploads_dir.join(&blog.name), &tmp)?;
 
@@ -786,7 +802,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     tracing::info!("blog {} generado ({}): {} entradas en {:?}", blog.name, blog.design, posts.len(), started.elapsed());
     // la copia de Cloudflare ya no vale (ver cdn.rs)
     crate::cdn::blog_cambiado(cfg, &blog.name);
-    if feed_cambia {
+    if feed_cambia && !cuarentena {
         crate::feeds::avisar_hub(cfg, &blog.name);
     }
     // la portada de www enseña los últimos posts de todos los blogs

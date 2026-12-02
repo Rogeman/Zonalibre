@@ -1,5 +1,6 @@
 {% extends "layout.html" %}
-{% block title %}Nuevo blog{% endblock %}
+{% block title %}Nuevo blog{% if turnstile %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}
+{% endblock %}
 {% block main %}
 <h1>Nuevo blog</h1>
 <form class="carta" method="post" action="/blogs/nuevo">
@@ -11,6 +12,10 @@
   <input id="t" type="text" name="titulo" value="{{ form.titulo }}" required maxlength="100">
   <label for="d">Descripción o lema</label>
   <input id="d" type="text" name="descripcion" value="{{ form.descripcion }}" maxlength="300">
+  <input type="hidden" name="marca" value="{{ marca }}">
+  <p class="oculto" aria-hidden="true"><label>No rellenes esto <input type="text" name="web" tabindex="-1" autocomplete="off"></label></p>
+  {% if turnstile %}<div class="cf-turnstile" data-sitekey="{{ turnstile }}" data-language="es"></div>{% endif %}
   <div class="acciones"><button>Crear blog</button></div>
 </form>
+{% if turnstile %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}
 {% endblock %}

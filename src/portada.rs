@@ -11,7 +11,8 @@ use minijinja::{context, Environment};
 use serde::Serialize;
 use std::sync::OnceLock;
 
-/// Blogs que la portada antigua no mostraba (ids de Movable Type)
+/// Blogs que la portada antigua no mostraba (ids de Movable Type). Tampoco salen los blogs en
+/// cuarentena (ver cuarentena.rs).
 const OCULTOS: [i64; 8] = [9022, 343, 537, 228, 750, 2762, 5014, 5495];
 const CUANTOS: i64 = 50;
 /// Solo lo publicado en el último año
@@ -66,7 +67,7 @@ pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
     let ocultos = OCULTOS.map(|i| i.to_string()).join(",");
     let filas: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT p.id, b.name, b.title, b.legacy_dir FROM posts p JOIN blogs b ON b.id = p.blog_id
-         WHERE p.status = 'published' AND p.published_at <= ? AND p.published_at > ? AND (b.legacy_mt_id IS NULL OR b.legacy_mt_id NOT IN ({ocultos}))
+         WHERE p.status = 'published' AND p.published_at <= ? AND p.published_at > ? AND b.cuarentena = 0 AND (b.legacy_mt_id IS NULL OR b.legacy_mt_id NOT IN ({ocultos}))
          ORDER BY p.published_at DESC, p.id DESC LIMIT {CUANTOS}"
     )))
     .bind(db::now())
@@ -155,7 +156,7 @@ async fn listado(cfg: &Config, db: &Db) -> Result<String> {
     let ahora = db::now();
     let filas: Vec<(String, String, i64, chrono::NaiveDateTime, chrono::NaiveDateTime)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT b.name, b.title, COUNT(*), COALESCE(b.started_at, MIN(p.published_at)) AS desde, MAX(p.published_at) FROM blogs b JOIN posts p ON p.blog_id = b.id
-         WHERE p.status = 'published' AND p.published_at <= ? AND (b.legacy_mt_id IS NULL OR b.legacy_mt_id NOT IN ({ocultos}))
+         WHERE p.status = 'published' AND p.published_at <= ? AND b.cuarentena = 0 AND (b.legacy_mt_id IS NULL OR b.legacy_mt_id NOT IN ({ocultos}))
          GROUP BY b.id, b.name, b.title, b.started_at ORDER BY desde, b.id"
     )))
     .bind(ahora)

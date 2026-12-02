@@ -1,0 +1,5 @@
+# Copias de los blogs borrados como spam desde el monitor (ver src/cuarentena.rs): el programa las
+# deja en /var/lib/zonalibre/copias/spam (no puede escribir en la carpeta de root) y aquí se mueven
+# a /var/backups/zonalibre-puntuales, de donde claudiobox las recoge como las demás copias puntuales.
+# Instalar en /etc/cron.d/zonalibre-copias-spam
+*/10 * * * * root for f in /var/lib/zonalibre/copias/spam/zonalibre-spam-*.json; do [ -f "$f" ] || continue; install -m 600 -o root -g root "$f" /var/backups/zonalibre-puntuales/ && rm -f "$f"; done

@@ -6,6 +6,7 @@ mod bajas;
 mod categorias;
 mod cdn;
 mod config;
+mod cuarentena;
 mod db;
 mod feeds;
 mod galerias;

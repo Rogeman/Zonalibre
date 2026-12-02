@@ -1078,4 +1078,56 @@ for n in 1 2 3 4 5; do code -b $J1 -X POST $P/blogs/nuevo -d csrf=$T -d nombre=b
 ok "barra con muchos blogs: «Mis blogs (N)» y no la lista entera" 'h=$(curl -s $R -b $J1 $P/cuenta | sed -n "/<nav>/,/<\/nav>/p"); echo "$h" | grep -q "Mis blogs <span class=\"cuantos\">([0-9]*)</span>" && ! echo "$h" | grep -q "href=\"/b/barra2\""'
 ok "barra con muchos blogs: sale el blog en el que se está" 'curl -s $R -b $J1 $P/b/barra3 | sed -n "/<nav>/,/<\/nav>/p" | grep -q "href=\"/b/barra3\" class=\"activo\">Barra 3<"'
 ok "y «Mis blogs» los tiene todos" 'curl -s $R -b $J1 $P/ | grep -q "/b/barra5"'
+# 22. antispam de blogs (ver src/cuarentena.rs): alta más difícil para los bots, cuarentena (noindex y
+# nofollow, fuera de la portada), lista de sospechosos en el monitor, «Aprobar» y «Borrar como spam».
+# Cada alta sale de una IP de loopback propia (127.0.0.3x; ver 5b) para contar el límite por IP.
+registrar(){ local ip=$1 u=$2 e=$3 j=$4; local t; t=$(curl -s $R --interface $ip "$P/registro" | grep -o 'name="token" value="[^"]*"' | sed 's/.*value="//;s/"//'); local w; w=$(pow $t); sleep 5; curl -s $R --interface $ip -c $j -b $j -w "\nHTTP%{http_code}" -X POST $P/registro -H "$O" -d token=$t -d pow=$w -d usuario=$u -d nombre="$u" -d email=$e -d password=unacontrasenalarga; }
+verificar_ultimo(){ code $R -b $1 "$(grep -o "$P/verificar?t=[a-f0-9]*" data/correo-saliente.log | tail -1)" >/dev/null; }
+marca(){ curl -s $R -b $1 $P/blogs/nuevo | grep -o 'name="marca" value="[^"]*"' | sed 's/.*value="//;s/"//'; }
+J3=$S/c3.txt; J4=$S/c4.txt
+ok "antispam: email desechable rechazado" 'registrar 127.0.0.31 tirar tirar@mailinator.com $S/c0.txt | grep -q "de usar y tirar"'
+ok "antispam: el registro tiene campo trampa oculto" 'curl -s $R $P/registro | grep -q "class=\"oculto\" aria-hidden=\"true\"><label>No rellenes esto <input type=\"text\" name=\"sitio\""'
+ok "antispam: alta del spammer" 'registrar 127.0.0.32 qbitsenergy qbits@example.com $J3 | grep -q HTTP303'
+verificar_ultimo $J3
+ok "antispam: alta de lola (misma IP, 2 de 3)" 'registrar 127.0.0.32 lola lola@example.com $J4 | grep -q HTTP303'
+verificar_ultimo $J4
+ok "antispam: alta de pepe (misma IP, 3 de 3)" 'registrar 127.0.0.32 pepe pepe@example.com $S/c5.txt | grep -q HTTP303'
+ok "antispam: la cuarta alta del día desde la misma IP no entra" 'r=$(registrar 127.0.0.32 cuarto cuarto@example.com $S/c6.txt); echo "$r" | grep -q "varias cuentas hoy" && ! curl -s $R -b $J1 "$P/admin/usuarios?q=cuarto@example" | grep -q "cuarto@example.com"'
+T3=$(csrf $J3); T4=$(csrf $J4)
+ok "crear blog: campo trampa -> 429" 'm=$(marca $J3); sleep 4; [ "$(code -b $J3 -X POST $P/blogs/nuevo -d csrf=$T3 -d marca=$m -d web=http://x.example -d nombre=trampa -d titulo=x)" = 429 ]'
+ok "crear blog: demasiado deprisa" 'm=$(marca $J3); curl -s $R -b $J3 -X POST $P/blogs/nuevo -d csrf=$T3 -d marca=$m -d nombre=deprisa -d titulo=x | grep -q "demasiado deprisa"'
+ok "crear blog: sin marca de tiempo no entra" 'curl -s $R -b $J3 -X POST $P/blogs/nuevo -d csrf=$T3 -d nombre=sinmarca -d titulo=x | grep -q "ha caducado"'
+m=$(marca $J3); m4=$(marca $J4); sleep 4
+ok "spammer crea su blog" '[ "$(code -b $J3 -X POST $P/blogs/nuevo -d csrf=$T3 -d marca=$m -d nombre=qbitsenergy --data-urlencode "titulo=Qbits Energy")" = 303 ]'
+ok "lola crea su blog" '[ "$(code -b $J4 -X POST $P/blogs/nuevo -d csrf=$T4 -d marca=$m4 -d nombre=diariodelola --data-urlencode "titulo=El diario de Lola")" = 303 ]'
+curl -s $R -b $J3 -o /dev/null -X POST $P/b/qbitsenergy/post/nuevo -d csrf=$T3 -d titulo="About Qbits Energy" -d formato=html --data-urlencode 'texto=<p>Qbits Energy is a leading provider of solar solutions. We offer the best energy storage for your home and business. Visit our <a href="https://www.qbitsenergy.com/">website</a> to learn more.</p>' -d accion=publicar
+curl -s $R -b $J4 -o /dev/null -X POST $P/b/diariodelola/post/nuevo -d csrf=$T4 -d titulo="Vuelvo a escribir" -d formato=html --data-urlencode 'texto=<p>Después de muchos años vuelvo a tener un blog. Os dejo <a href="https://lola.example/fotos">mis fotos del verano</a> para empezar.</p>' -d accion=publicar
+QB=$(curl -s $R --resolve qbitsenergy.localhost:8080:127.0.0.1 http://qbitsenergy.localhost:8080/)
+ok "blog nuevo: noindex" 'echo "$QB" | grep -q "<meta name=\"robots\" content=\"noindex\">"'
+ok "blog nuevo: el enlace de fuera con nofollow ugc" 'echo "$QB" | grep -q "<a rel=\"nofollow ugc noopener\" href=\"https://www.qbitsenergy.com/\">website</a>"'
+ok "blog nuevo: también en la página de la entrada y en el archivo" 'for f in $(cd data/sites/qbitsenergy && find . -name "*.html" ! -name 404.html); do grep -q "content=\"noindex\"" data/sites/qbitsenergy/$f || exit 1; done'
+ok "blog nuevo: fuera de la portada y del listado de www" '! grep -q "qbitsenergy\|diariodelola" data/portada/index.html && ! grep -q "qbitsenergy\|diariodelola" data/portada/blogs.html'
+ok "blog nuevo: su dueño ve el aviso de blog nuevo" 'curl -s $R -b $J3 $P/b/qbitsenergy | grep -q "aviso-cuarentena"'
+PR=$(curl -s $R http://prueba.localhost:8080/)
+ok "blog aprobado (los de siempre): sin noindex ni aviso, en la portada" '! echo "$PR" | grep -q "noindex" && ! curl -s $R -b $J1 $P/b/prueba | grep -q "aviso-cuarentena" && grep -q "prueba.localhost" data/portada/index.html'
+ok "blog aprobado: sus enlaces a fuera no se fuerzan (el rel del saneado de siempre)" '! echo "$PR" | grep -q "<a rel=\"nofollow ugc noopener\""'
+ok "comentarios: el enlace de quien comenta lleva nofollow ugc (plantilla de los temas)" 'grep -q "<a href=\"{{ c.url }}\" rel=\"nofollow ugc noopener\">" templates/blog/post.html'
+recalc
+MON=$(curl -s $R -b $J1 $P/admin/monitor)
+SOSP=$(echo "$MON" | sed -n '/id="cuarentena"/,/<h3>En cuarentena/p'); ENC=$(echo "$MON" | sed -n '/<h3>En cuarentena/,/<\/table>/p')
+ok "monitor: qbitsenergy en «Blogs sospechosos» con el motivo" 'echo "$SOSP" | grep -q "qbitsenergy" && echo "$SOSP" | grep -q "El nombre coincide con el dominio enlazado (qbitsenergy.com)" && echo "$SOSP" | grep -q "About Qbits Energy"'
+ok "monitor: el blog de lola en cuarentena, pero no sospechoso" '! echo "$SOSP" | grep -q "diariodelola" && echo "$ENC" | grep -q "diariodelola"'
+ok "monitor: botones «Aprobar» y «Borrar como spam»" 'echo "$SOSP" | grep -q "action=\"/admin/blogs/qbitsenergy/aprobar\"" && echo "$SOSP" | grep -q "action=\"/admin/blogs/qbitsenergy/spam\"" && echo "$SOSP" | grep -q "name=\"confirmar\""'
+ok "aprobar: solo admin" '[ "$(code -b $J4 -X POST $P/admin/blogs/diariodelola/aprobar -d csrf=$T4)" = 403 ]'
+ok "aprobar: el blog de lola sale de la cuarentena" '[ "$(code -b $J1 -X POST $P/admin/blogs/diariodelola/aprobar -d csrf=$T)" = 303 ]'
+ok "aprobado: regenerado sin noindex y en la portada" '! curl -s $R --resolve diariodelola.localhost:8080:127.0.0.1 http://diariodelola.localhost:8080/ | grep -q noindex && grep -q "diariodelola" data/portada/index.html'
+ok "borrar como spam: solo admin" '[ "$(code -b $J4 -X POST $P/admin/blogs/qbitsenergy/spam -d csrf=$T4 -d confirmar=qbitsenergy)" = 403 ]'
+ok "borrar como spam: sin escribir el nombre no se borra" '[ "$(code -b $J1 -X POST $P/admin/blogs/qbitsenergy/spam -d csrf=$T -d confirmar=qbits)" = 400 ] && [ -d data/sites/qbitsenergy ]'
+ok "borrar como spam" '[ "$(code -b $J1 -X POST $P/admin/blogs/qbitsenergy/spam -d csrf=$T -d confirmar=qbitsenergy)" = 303 ]'
+ok "spam: carpeta del blog borrada" '[ ! -e data/sites/qbitsenergy ] && [ "$(curl -s $R --resolve qbitsenergy.localhost:8080:127.0.0.1 -o /dev/null -w "%{http_code}" http://qbitsenergy.localhost:8080/)" = 404 ]'
+ok "spam: copia del blog guardada antes de borrar" 'c=$(ls data/copias/spam/zonalibre-spam-qbitsenergy-*.json 2>/dev/null | head -1); [ -n "$c" ] && grep -q "About Qbits Energy" "$c" && grep -q "qbits@example.com" "$c" && [ "$(stat -c %a "$c" 2>/dev/null || stat -f %Lp "$c")" = 600 ]'
+ok "spam: la sesión del spammer ya no vale y no puede entrar" '[ "$(code -b $J3 $P/)" = 303 ] && [ "$(code -X POST $P/entrar -d usuario=qbitsenergy -d password=unacontrasenalarga)" != 303 ]'
+ok "spam: su email no puede volver a registrarse (ni con +etiqueta)" 'registrar 127.0.0.33 qbits2 qbits%2B2@example.com $S/c7.txt | grep -q "No se puede crear una cuenta con ese email"'
+ok "spam: apuntado en la actividad y fuera de la lista" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?ok=spam&blog=qbitsenergy"); echo "$m" | grep -q "Borrado como spam: qbitsenergy" && echo "$m" | grep -q "cuenta desactivada: qbitsenergy" && ! echo "$m" | sed -n "/id=\"cuarentena\"/,/<\/div>/p" | grep -q "action=\"/admin/blogs/qbitsenergy"'
+ok "spam: el de lola sigue en pie" '[ -f data/sites/diariodelola/index.html ]'
 echo; echo "RESULTADO: $pass OK, $fail fallos"
