@@ -22,10 +22,10 @@
     ("historial", "/historial", "Historial", true),
     ("ajustes", "/ajustes", "Ajustes", true),
     ("importar", "/importar", "Importar", false),
-    ("agentes", "/agentes", "Agentes de IA", false),
+    ("agentes", "/agentes", "🤖 Conecta tu IA", false),
   ] %}
   {%- if (duenyo or not solo_duenyo) and (id != "plantillas" or blog.design == "mt") %}
-  <a {% if id == activa %}class="activo" {% endif %}href="{{ b }}{{ ruta }}">{{ texto }}{% if id == "comentarios" and pending %} ({{ pending }}){% endif %}</a>
+  <a {% if id == activa or id == "agentes" %}class="{% if id == activa %}activo{% endif %}{% if id == "agentes" %} pestana-ia{% endif %}" {% endif %}href="{{ b }}{{ ruta }}">{{ texto }}{% if id == "comentarios" and pending %} ({{ pending }}){% endif %}</a>
   {%- endif %}
 {%- endfor %}
 </nav>

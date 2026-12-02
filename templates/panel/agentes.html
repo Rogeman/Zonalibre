@@ -1,13 +1,15 @@
 {% extends "layout.html" %}
-{% block title %}Agentes de IA · {{ blog.title }}{% endblock %}
+{% block title %}Conecta tu IA · {{ blog.title }}{% endblock %}
 {% block main %}
 {% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "agentes") }}
+
+{% if not nuevo %}{% from "conecta_ia.html" import conecta %}{{ conecta(mcp_url, www_url, asset_v) }}{% endif %}
 
 {% if nuevo %}
 <div class="carta">
   <h2 style="margin-top:0">Tu token nuevo</h2>
   <p class="flash">Cópialo ahora: <b>no se volverá a mostrar</b>. Quien lo tenga puede trabajar con tu blog con los permisos que le has dado.</p>
-  <p><code id="token" style="font-size:16px;user-select:all">{{ nuevo }}</code></p>
+  <p><code id="token" style="font-size:16px;user-select:all;word-break:break-all">{{ nuevo }}</code></p>
   <h3>Claude Code</h3>
   <p class="ayuda">En una terminal (el nombre, aquí <code>zonalibre-{{ blog.name }}</code>, tiene que ser distinto para cada blog que conectes):</p>
   <pre style="white-space:pre-wrap;user-select:all">claude mcp add --scope user --transport http zonalibre-{{ blog.name }} {{ mcp_url }} --header "Authorization: Bearer {{ nuevo }}"</pre>
@@ -23,51 +25,50 @@
     }
   }
 }</pre>
-  <p class="ayuda">Claude Desktop, claude.ai y ChatGPT no necesitan token: añade un conector personalizado con <code>{{ mcp_url }}</code> y pulsa «Conectar».</p>
+  <p class="ayuda"><a href="/b/{{ blog.name }}/agentes">Volver a «Conecta tu IA»</a></p>
 </div>
 {% endif %}
 
+<div class="carta" id="conectadas">
+  <h2 style="margin-top:0">IAs conectadas a este blog</h2>
+  {% if tokens %}
+  <table class="lista conexiones-ia">
+    {% for t in tokens %}
+    <tr>
+      <td><b>{{ t.name }}</b><br><span class="ayuda"><code>{{ t.prefix }}…</code> · {{ t.scopes|replace(",", ", ") }} · {% if t.last_used_at %}usada {{ t.last_used_at[:16]|replace("T", " ") }}{% else %}sin usar todavía{% endif %}</span></td>
+      <td class="desconectar"><form method="post" action="/b/{{ blog.name }}/agentes/{{ t.id }}/revocar"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secundario">Desconectar</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="vacio">Todavía no hay ninguna IA conectada a {{ blog.title }}.</p>
+  {% endif %}
+</div>
+
+{% if acciones %}
 <div class="carta">
-  <h2 style="margin-top:0">Agentes de IA</h2>
-  <p>Con un token, tu agente de IA (Claude, Cursor, ChatGPT…) puede trabajar con <b>{{ blog.title }}</b> por ti: escribir y publicar entradas, moderar comentarios, cambiar el aspecto… según los permisos que le des. Se conecta al servidor MCP de zonalibre: <code>{{ mcp_url }}</code></p>
-  <p><b>Con claude.ai, ChatGPT y otros que tienen «Conectar»</b>: añade un conector personalizado con la dirección <code>{{ mcp_url }}</code> y pulsa «Conectar»: te pedirá entrar en zonalibre y elegir el blog y los permisos. No hace falta crear token.</p>
-  <p class="ayuda">Los agentes no pueden borrar el blog, ni entradas, ni tocar tu cuenta. Todo lo que hacen queda apuntado abajo. Si pierdes el control de un token, revócalo.</p>
+  <h2 style="margin-top:0">Lo último que ha hecho tu IA</h2>
+  <table class="mini">
+    {% for a in acciones %}<tr><td class="ayuda">{{ a.cuando }}</td><td>{{ a.kind|replace("_", " ") }}</td><td class="corta">{{ a.detail }}</td></tr>{% endfor %}
+  </table>
+</div>
+{% endif %}
+
+<details class="carta avanzado-ia"{% if error %} open{% endif %}>
+  <summary>Para expertos: tokens para Claude Code, Cursor y otros programas</summary>
+  <p>Los programas que se configuran a mano no tienen botón «Conectar»: necesitan un token. Con él, el programa trabaja con <b>{{ blog.title }}</b> con los permisos que marques. Servidor MCP: <code>{{ mcp_url }}</code></p>
+  <p class="ayuda">Los agentes no pueden borrar el blog, ni entradas, ni tocar tu cuenta. Si pierdes el control de un token, desconéctalo arriba.</p>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <form method="post" action="/b/{{ blog.name }}/agentes">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="n">Nombre del token</label>
-    <input id="n" type="text" name="nombre" maxlength="80" placeholder="Claude en mi portátil" required>
+    <input id="n" type="text" name="nombre" maxlength="80" placeholder="Claude Code en mi portátil" required>
     <p><b>Qué puede hacer</b></p>
     {% for p in permisos %}
     <label class="check"><input type="checkbox" name="p_{{ p.id }}" {% if p.id == "entradas" %}checked{% endif %}> {{ p.texto }}</label>
     {% endfor %}
     {% if role != "owner" %}<p class="ayuda">Como autor, tu agente solo puede trabajar con tus entradas.</p>{% endif %}
     <div class="acciones"><button>Crear token</button></div>
-    <p class="ayuda">Los tokens son para agentes que se configuran a mano (Claude Code, Cursor…).</p>
   </form>
-</div>
-
-{% if tokens %}
-<div class="carta">
-  <h2 style="margin-top:0">Agentes conectados a este blog</h2>
-  <table class="lista">
-    {% for t in tokens %}
-    <tr>
-      <td><b>{{ t.name }}</b><br><span class="ayuda"><code>{{ t.prefix }}…</code> · {{ t.scopes|replace(",", ", ") }}</span></td>
-      <td class="ayuda">Creado {{ t.created_at[:10] }}<br>{% if t.last_used_at %}Usado {{ t.last_used_at[:16]|replace("T", " ") }}{% else %}Sin usar{% endif %}</td>
-      <td><form method="post" action="/b/{{ blog.name }}/agentes/{{ t.id }}/revocar"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Desconectar</button></form></td>
-    </tr>
-    {% endfor %}
-  </table>
-</div>
-{% endif %}
-
-{% if acciones %}
-<div class="carta">
-  <h2 style="margin-top:0">Lo último que han hecho tus agentes</h2>
-  <table class="mini">
-    {% for a in acciones %}<tr><td class="ayuda">{{ a.cuando }}</td><td>{{ a.kind|replace("_", " ") }}</td><td class="corta">{{ a.detail }}</td></tr>{% endfor %}
-  </table>
-</div>
-{% endif %}
+</details>
 {% endblock %}

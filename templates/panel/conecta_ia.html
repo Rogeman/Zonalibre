@@ -1,0 +1,63 @@
+{#- «Conecta tu IA»: vídeo, pasos para Claude y ChatGPT, dirección del conector y ejemplos.
+    Lo usan /ia (sin blog) y /b/{blog}/agentes. Pasos comprobados en la ayuda oficial de
+    Claude (support.claude.com, art. 11175166) y ChatGPT (help.openai.com, art. 12584461), dic. 2026. -#}
+{% macro conecta(mcp_url, www_url, asset_v) -%}
+<div class="carta conecta-ia">
+  <h1>🤖 Conecta tu IA</h1>
+  <p class="entradilla">Si usas Claude o ChatGPT, puedes pedirle que escriba en tu blog, le cambie los colores o conteste a los comentarios. Se conecta una vez y tarda un minuto.</p>
+  <video class="video-ia" controls playsinline preload="metadata" poster="{{ www_url }}video/conecta-tu-ia.jpg" width="1080" height="1080">
+    <source src="{{ www_url }}video/conecta-tu-ia.mp4" type="video/mp4">
+    <track kind="subtitles" srclang="es" label="Español" src="/static/conecta-tu-ia.vtt?v={{ asset_v }}">
+  </video>
+
+  <h2>Tu dirección de zonalibre</h2>
+  <p>Es la misma para todos tus blogs. Tu IA la necesita para encontrarte.</p>
+  <div class="copiar-fila">
+    <code class="url-conector" id="url-conector">{{ mcp_url }}</code>
+    <button type="button" class="boton-copiar" data-copiar="#url-conector">Copiar</button>
+  </div>
+
+  <div class="pestanas-ia">
+    <input type="radio" name="ia" id="ia-claude" checked>
+    <label for="ia-claude">Claude</label>
+    <input type="radio" name="ia" id="ia-chatgpt">
+    <label for="ia-chatgpt">ChatGPT</label>
+
+    <div class="panel-ia" id="panel-claude">
+      <ol class="pasos-ia">
+        <li>Pulsa <b>Copiar</b>, aquí arriba.</li>
+        <li>Abre Claude y ve a <b>Conectores</b>. <a class="boton secundario" href="https://claude.ai/customize/connectors" target="_blank" rel="noopener">Abrir Conectores de Claude ↗</a></li>
+        <li>Pulsa <b>+</b> y después <b>Añadir conector personalizado</b>.</li>
+        <li>De nombre pon <b>zonalibre</b>. En la dirección, <b>pega</b> lo que copiaste. Pulsa <b>Continuar</b> y luego <b>Añadir</b>.</li>
+        <li>Pulsa <b>Conectar</b>. Se abre zonalibre: elige tu blog y pulsa <b>Autorizar</b>.</li>
+        <li>¡Listo! Escríbele a Claude lo que quieras hacer en tu blog.</li>
+      </ol>
+      <p class="ayuda">Funciona en todos los planes de Claude, también en el gratuito (que deja tener un conector propio). Añádelo una vez en claude.ai, en el ordenador o en el navegador del móvil, y después lo tienes también en la app del iPhone. Si tu Claude está en inglés, los botones se llaman <i>Customize → Connectors → + Add → Add custom connector</i>.</p>
+    </div>
+
+    <div class="panel-ia" id="panel-chatgpt">
+      <p class="aviso-plan">Hoy ChatGPT solo deja conectar servicios como zonalibre en sus planes de empresa (<b>Business, Enterprise y Edu</b>) y solo desde la web, no desde la app. Con ChatGPT gratis o Plus todavía no se puede: usa Claude, que sí funciona gratis.</p>
+      <ol class="pasos-ia">
+        <li>Pulsa <b>Copiar</b>, aquí arriba.</li>
+        <li>Abre ChatGPT en el navegador y ve a <b>Plugins</b>. <a class="boton secundario" href="https://chatgpt.com/plugins" target="_blank" rel="noopener">Abrir Plugins de ChatGPT ↗</a></li>
+        <li>Pulsa <b>+</b> y después <b>Add custom MCP server</b>.</li>
+        <li>De nombre pon <b>zonalibre</b>. En <b>Connection</b>, <b>pega</b> lo que copiaste.</li>
+        <li>Marca <b>I understand and want to continue</b> y pulsa <b>Create as a plugin</b>. Se abre zonalibre: elige tu blog y pulsa <b>Autorizar</b>.</li>
+        <li>¡Listo! En un chat nuevo escribe <b>@zonalibre</b> y pídele lo que quieras.</li>
+      </ol>
+      <p class="ayuda">En los planes Business, solo quien administra la cuenta de la empresa puede añadirlo. En el plan Pro, ChatGPT solo deja leer, no escribir en tu blog.</p>
+    </div>
+  </div>
+
+  <h2>Qué le puedes pedir</h2>
+  <p>Toca uno para copiarlo y pégalo en tu IA:</p>
+  <ul class="ejemplos-ia">
+    <li><button type="button" class="ejemplo" data-copiar-texto="Escribe una entrada en mi blog sobre mi viaje a Asturias con estas notas: ">«Escribe una entrada sobre mi viaje a Asturias con estas notas…»</button></li>
+    <li><button type="button" class="ejemplo" data-copiar-texto="Pon mi blog con colores otoñales.">«Pon mi blog con colores otoñales»</button></li>
+    <li><button type="button" class="ejemplo" data-copiar-texto="Responde a los comentarios pendientes de mi blog con amabilidad.">«Responde a los comentarios pendientes con amabilidad»</button></li>
+  </ul>
+
+  <p class="privacidad-ia">🔒 <b>Tu IA solo ve tu blog</b>, el que elijas al autorizar: nada de tu correo ni de tu cuenta. No puede borrar el blog ni entradas. Todo lo que hace queda apuntado aquí, y puedes desconectarla cuando quieras desde esta página.</p>
+</div>
+<script src="/static/conecta.js?v={{ asset_v }}"></script>
+{%- endmacro %}

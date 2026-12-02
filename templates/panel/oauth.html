@@ -16,7 +16,7 @@
     {% for p in permisos %}
     <label class="check"><input type="checkbox" name="p_{{ p.id }}" {% if p.marcado %}checked{% endif %}> {{ p.texto }}{% if p.solo_duenos %} <span class="ayuda">(solo en blogs de los que eres dueño)</span>{% endif %}</label>
     {% endfor %}
-    <p class="ayuda">No podrá borrar el blog ni entradas, ni tocar tu cuenta. Puedes desconectarlo cuando quieras en el panel, en «Agentes de IA» del blog. Comprueba que tú has empezado esta conexión: si no, cancela.</p>
+    <p class="ayuda">No podrá borrar el blog ni entradas, ni tocar tu cuenta. Puedes desconectarlo cuando quieras en el panel, en «🤖 Conecta tu IA». Comprueba que tú has empezado esta conexión: si no, cancela.</p>
     <div class="acciones">
       <button name="accion" value="autorizar">Autorizar</button>
       <button class="secundario" name="accion" value="cancelar">Cancelar</button>

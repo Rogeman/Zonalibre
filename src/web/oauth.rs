@@ -5,7 +5,7 @@
 //! - código de autorización con PKCE S256 obligatorio, y tokens de renovación que rotan
 //!
 //! Cada conexión es una fila de api_tokens (un blog y unos permisos, como los tokens a mano),
-//! con caducidad de una hora y token de renovación de 90 días. Se revoca en «Agentes de IA».
+//! con caducidad de una hora y token de renovación de 90 días. Se revoca en «Conecta tu IA».
 
 use super::agentes::{permitido, PERMISOS};
 use super::panel::{base, my_blogs};

@@ -73,7 +73,7 @@ code -b $J1 -X POST $P/b/prueba/ajustes -d csrf=$T --data-urlencode "titulo=Blog
 ok "ajuste vuelto a activar" 'curl -s $R -b $J1 "$P/b/prueba/post/$PID?ok=publicado" | grep -q "boton-compartir-x"'
 # 4c. la barra de pestañas del blog es la misma en todas las páginas (una sola copia: pestanas.html)
 pestanas(){ curl -s $R "$@" | sed -n '/class="subnav pestanas-blog"/,/<\/nav>/p' | grep -o 'href="[^"]*">[^<(]*' | sed 's/ *$//' | tr '\n' '|'; }
-ESPERADO='href="/b/prueba">Entradas|href="/b/prueba/comentarios">Comentarios|href="/b/prueba/imagenes">Imágenes|href="/b/prueba/estadisticas">Estadísticas|href="/b/prueba/aspecto">Aspecto|href="/b/prueba/historial">Historial|href="/b/prueba/ajustes">Ajustes|href="/b/prueba/importar">Importar|href="/b/prueba/agentes">Agentes de IA|'
+ESPERADO='href="/b/prueba">Entradas|href="/b/prueba/comentarios">Comentarios|href="/b/prueba/imagenes">Imágenes|href="/b/prueba/estadisticas">Estadísticas|href="/b/prueba/aspecto">Aspecto|href="/b/prueba/historial">Historial|href="/b/prueba/ajustes">Ajustes|href="/b/prueba/importar">Importar|href="/b/prueba/agentes">🤖 Conecta tu IA|'
 for pg in "" /comentarios /imagenes /estadisticas /aspecto /historial /plantillas /ajustes /importar /importar/facebook /agentes /post/nuevo /post/$PID; do
   ok "pestañas en /b/prueba$pg: mismo orden" '[ "$(pestanas -b $J1 $P/b/prueba$pg)" = "$ESPERADO" ]'
   case $pg in /post/*) ;; *) ok "pestañas en /b/prueba$pg: «Ver el blog ↗» y una sola activa" 'h=$(curl -s $R -b $J1 $P/b/prueba$pg); echo "$h" | grep -q "href=\"http://prueba.localhost:8080/\" target=\"_blank\" rel=\"noopener\">Ver el blog ↗" && [ "$(echo "$h" | sed -n "/pestanas-blog/,/<\/nav>/p" | grep -c "class=\"activo\"")" -le 1 ]' ;; esac
@@ -524,8 +524,16 @@ AT2=$(echo "$TR2" | grep -o '"access_token":"[^"]*"' | cut -d'"' -f4)
 ok "OAuth: renovar da tokens nuevos" '[ -n "$AT2" ] && [ "$(mcpcode $AT2 "$PING")" = 200 ] && [ "$(mcpcode $AT "$PING")" = 401 ]'
 ok "OAuth: el token de renovación viejo ya no vale" 'tok -d grant_type=refresh_token -d refresh_token=$RT -d client_id=$CID | grep -q invalid_grant'
 ok "OAuth: la conexión aparece en Agentes de IA" 'curl -s $R -b $J1 $P/b/prueba/agentes | grep -q "Cliente e2e (conectado)"'
+# 13b. «Conecta tu IA»: botón en la portada, el editor y Aspecto; página con la dirección del conector
+ok "Conecta tu IA: botón en la portada del panel" 'curl -s $R -b $J1 $P/ | grep -q "class=\"boton boton-ia\" href=\"/ia\">🤖 Conecta tu IA"'
+ok "Conecta tu IA: botón en el editor y en Aspecto" 'for pg in /post/nuevo /aspecto; do curl -s $R -b $J1 $P/b/prueba$pg | grep -q "pestana-ia\" href=\"/b/prueba/agentes\">🤖 Conecta tu IA" || exit 1; done'
+ok "Conecta tu IA: /ia carga con la URL del conector, Copiar y vídeo" 'p=$(curl -s $R -b $J1 $P/ia); echo "$p" | grep -q "<code class=\"url-conector\" id=\"url-conector\">$P/mcp</code>" && echo "$p" | grep -q "data-copiar=\"#url-conector\">Copiar" && echo "$p" | grep -q "conecta-tu-ia.mp4" && echo "$p" | grep -q "Cliente e2e (conectado)"'
+ok "Conecta tu IA: la del blog, con pestañas Claude/ChatGPT y tokens plegados" 'p=$(curl -s $R -b $J1 $P/b/prueba/agentes); echo "$p" | grep -q "$P/mcp</code>" && echo "$p" | grep -q "for=\"ia-chatgpt\">ChatGPT" && echo "$p" | grep -q "<details class=\"carta avanzado-ia\">"'
+ok "Conecta tu IA: la URL del conector es la que anuncia OAuth" 'curl -s $R $P/.well-known/oauth-protected-resource | grep -q "\"resource\":\"$P/mcp\""'
+ok "Conecta tu IA: subtítulos y JS servidos" '[ "$(code $P/static/conecta-tu-ia.vtt)" = 200 ] && curl -s $R $P/static/conecta-tu-ia.vtt | head -1 | grep -q WEBVTT && [ "$(code $P/static/conecta.js)" = 200 ]'
+ok "Conecta tu IA: sin sesión, a entrar" '[ "$(code $P/ia)" = 303 ]'
 OTID=$(curl -s $R -b $J1 $P/b/prueba/agentes | grep -o 'agentes/[0-9]*/revocar' | head -1 | cut -d/ -f2)
-code -b $J1 -X POST $P/b/prueba/agentes/$OTID/revocar -d csrf=$T >/dev/null
+ok "Desconectar desde /ia vuelve a /ia" '[ "$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/agentes/$OTID/revocar -d csrf=$T -d volver=ia)" = "$P/ia" ]'
 ok "OAuth: desconectar corta el acceso y la renovación" '[ "$(mcpcode $AT2 "$PING")" = 401 ]'
 # 14. categorías
 T=$(csrf $J1)

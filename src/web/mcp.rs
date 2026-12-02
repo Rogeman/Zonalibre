@@ -116,7 +116,7 @@ pub async fn mcp(State(st): State<AppState>, headers: HeaderMap, body: axum::bod
     }
     let agente = match autenticar(&st, &headers).await {
         Ok(Some(a)) => a,
-        Ok(None) => return no_autorizado(&st, "Falta el token, ha caducado o no es válido. Conéctate con OAuth o crea un token en el panel: Agentes de IA."),
+        Ok(None) => return no_autorizado(&st, "Falta el token, ha caducado o no es válido. Conéctate con OAuth o crea un token en el panel: Conecta tu IA."),
         Err(e) => {
             tracing::error!("mcp: {e:#}");
             return (StatusCode::INTERNAL_SERVER_ERROR, "Error interno").into_response();

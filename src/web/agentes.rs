@@ -1,6 +1,8 @@
-//! /b/{blog}/agentes: tokens para que los agentes de IA trabajen con el blog (servidor MCP en /mcp).
+//! «Conecta tu IA»: /ia (sin blog) y /b/{blog}/agentes, con los pasos para conectar Claude o ChatGPT
+//! por OAuth, los agentes conectados y, plegados, los tokens para agentes que se configuran a mano
+//! (servidor MCP en /mcp).
 
-use super::panel::{access, base, CsrfOnly};
+use super::panel::{access, base};
 use super::{check_csrf, page, AppError, AppState, Auth};
 use crate::auth;
 use crate::db;
@@ -69,6 +71,32 @@ async fn pagina(st: &AppState, s: &crate::auth::Session, name: &str, nuevo: Opti
     })
 }
 
+#[derive(Serialize, sqlx::FromRow)]
+struct Conexion {
+    id: i64,
+    name: String,
+    scopes: String,
+    blog: String,
+    blog_title: String,
+    last_used_at: Option<chrono::NaiveDateTime>,
+}
+
+/// GET /ia: «Conecta tu IA» desde la portada del panel, con lo conectado en todos tus blogs.
+pub async fn ia(State(st): State<AppState>, Auth(s): Auth) -> R {
+    let conexiones = sqlx::query_as::<_, Conexion>(
+        "SELECT t.id, t.name, t.scopes, b.name AS blog, b.title AS blog_title, t.last_used_at
+         FROM api_tokens t JOIN blogs b ON b.id = t.blog_id
+         WHERE t.user_id = ? AND t.revoked_at IS NULL ORDER BY t.id DESC",
+    )
+    .bind(s.user.id)
+    .fetch_all(&st.db)
+    .await?;
+    page("ia.html", context! {
+        conexiones => Serde(conexiones), mcp_url => format!("{}/mcp", st.cfg.panel_url),
+        ..base(&st, &s).await?
+    })
+}
+
 pub async fn lista(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>) -> R {
     pagina(&st, &s, &name, None, None, "").await
 }
@@ -116,7 +144,15 @@ pub async fn crear(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
     pagina(&st, &s, &name, Some(token), None, "").await
 }
 
-pub async fn revocar(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {
+#[derive(Deserialize)]
+pub struct RevocarForm {
+    csrf: String,
+    /// "ia": volver a /ia en vez de a la página del blog
+    #[serde(default)]
+    volver: String,
+}
+
+pub async fn revocar(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, headers: HeaderMap, Form(f): Form<RevocarForm>) -> R {
     check_csrf(&st, &s, &headers, &f.csrf)?;
     let (blog, _) = access(&st, &s, &name).await?;
     let r = sqlx::query("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND blog_id = ? AND user_id = ? AND revoked_at IS NULL")
@@ -130,5 +166,8 @@ pub async fn revocar(State(st): State<AppState>, Auth(s): Auth, Path((name, id))
         return Err(AppError::NotFound);
     }
     crate::actividad::registrar(&st.db, "token_revocado", Some(s.user.id), Some(blog.id), "").await;
+    if f.volver == "ia" {
+        return Ok(Redirect::to("/ia").into_response());
+    }
     Ok(Redirect::to(&format!("/b/{}/agentes", blog.name)).into_response())
 }

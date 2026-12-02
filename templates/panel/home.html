@@ -7,7 +7,7 @@
   <form method="post" action="/verificar/reenviar"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secundario">Reenviar email</button></form>
 </div>
 {% endif %}
-<h1>Mis blogs</h1>
+<div class="cabecera-blog"><h1>Mis blogs</h1>{% if blogs %}<a class="boton boton-ia" href="/ia">🤖 Conecta tu IA</a>{% endif %}</div>
 {% if blogs %}
 <table class="lista mis-blogs">
   <tr><th>Blog</th><th class="col-dir">Dirección</th><th class="col-pend">Pendientes</th><th>Tu papel</th></tr>

@@ -1,0 +1,22 @@
+{% extends "layout.html" %}
+{% block title %}Conecta tu IA{% endblock %}
+{% block main %}
+{% from "conecta_ia.html" import conecta %}{{ conecta(mcp_url, www_url, asset_v) }}
+
+<div class="carta" id="conectadas">
+  <h2 style="margin-top:0">Tus IAs conectadas</h2>
+  {% if conexiones %}
+  <table class="lista conexiones-ia">
+    {% for t in conexiones %}
+    <tr>
+      <td><b>{{ t.name }}</b><br><span class="ayuda">en <a href="/b/{{ t.blog }}/agentes">{{ t.blog_title }}</a> · {% if t.last_used_at %}usada {{ t.last_used_at[:16]|replace("T", " ") }}{% else %}sin usar todavía{% endif %}</span></td>
+      <td class="desconectar"><form method="post" action="/b/{{ t.blog }}/agentes/{{ t.id }}/revocar"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="volver" value="ia"><button class="secundario">Desconectar</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="vacio">Todavía no has conectado ninguna IA. Cuando lo hagas, aparecerá aquí y podrás desconectarla con un toque.</p>
+  {% endif %}
+  {% if blogs %}<p class="ayuda">Lo que ha hecho tu IA y los tokens para programas como Claude Code o Cursor están en cada blog: {% for b in blogs %}<a href="/b/{{ b.name }}/agentes">{{ b.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+</div>
+{% endblock %}

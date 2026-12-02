@@ -85,6 +85,8 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/borrar", post(panel::delete_blog))
         .route("/b/{blog}/agentes", get(agentes::lista).post(agentes::crear))
         .route("/b/{blog}/agentes/{id}/revocar", post(agentes::revocar))
+        // «Conecta tu IA» sin blog elegido (botón de la portada del panel)
+        .route("/ia", get(agentes::ia))
         // servidor MCP para los agentes de IA (las imágenes llegan en base64: hasta ~14 MB)
         // OAuth 2.1 para conectar agentes sin copiar tokens (claude.ai, ChatGPT...)
         .route("/.well-known/oauth-protected-resource", get(oauth::recurso_protegido).options(oauth::preflight))
@@ -140,6 +142,8 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         // en los blogs, <blog>.zonalibre.org/_lectores.json (Apache lo pasa aquí)
         .route("/_lectores/{blog}", get(lectores::lectores))
         .route("/static/scroll-continuo.js", get(|| async { static_file("application/javascript", crate::generator::SCROLL_JS) }))
+        .route("/static/conecta.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/conecta.js")) }))
+        .route("/static/conecta-tu-ia.vtt", get(|| async { static_file("text/vtt; charset=utf-8", include_str!("../../templates/panel/conecta-tu-ia.vtt")) }))
         .route("/static/aspecto.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/aspecto.js")) }))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
 
@@ -206,7 +210,7 @@ async fn host_router(State(st): State<AppState>, req: Request, next: axum::middl
     if host == st.cfg.panel_host() || !st.cfg.dev {
         // estáticos con versión (?v=asset_v, que sale de su contenido, ver panel_env): cambian de URL al
         // cambiar, se pueden guardar para siempre
-        const CON_VERSION: [&str; 6] = ["/static/panel.css", "/static/editor.js", "/static/fecha.js", "/static/comentar.js", "/static/aspecto.js", "/static/importar.js"];
+        const CON_VERSION: [&str; 8] = ["/static/panel.css", "/static/editor.js", "/static/fecha.js", "/static/comentar.js", "/static/aspecto.js", "/static/importar.js", "/static/conecta.js", "/static/conecta-tu-ia.vtt"];
         let versionado = CON_VERSION.contains(&req.uri().path()) && req.uri().query().is_some_and(|q| q.split('&').any(|p| p.starts_with("v=")));
         let mut res = next.run(req).await;
         let ok = res.status().is_success();
@@ -304,7 +308,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         // en formularios vacíos `form.x` no debe romper la página
         e.set_undefined_behavior(minijinja::UndefinedBehavior::Chainable);
         // versión de los ficheros estáticos: cambia cuando cambia su contenido (evita cachés viejas)
-        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/fecha.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js"), include_str!("../../templates/panel/importar.js")));
+        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/fecha.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js"), include_str!("../../templates/panel/importar.js"), include_str!("../../templates/panel/conecta.js"), include_str!("../../templates/panel/conecta-tu-ia.vtt")));
         e.add_global("asset_v", v[..10].to_string());
         e.add_global("www_url", WWW_URL.get().cloned().unwrap_or_else(|| "https://www.zonalibre.org/".into()));
         // dirección pública de un blog (la usa la barra de pestañas, pestanas.html)
@@ -321,7 +325,7 @@ pub fn panel_env() -> &'static Environment<'static> {
             "layout.html", "pestanas.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html", "importar.html", "importar_inicio.html", "importar_ayuda.html",
-            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html", "espacio.html"
+            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "conecta_ia.html", "ia.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html", "espacio.html"
         );
         e
     })
