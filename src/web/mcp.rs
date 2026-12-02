@@ -209,12 +209,14 @@ entradas (listar_entradas) para saber de qué va y en qué idioma está. 2) Imá
 (una cabecera apaisada de al menos 1600 px, una imagen para «sobre el blog»...) usa preparar_subida. 3) cambiar_aspecto: \
 si el blog usa su plantilla de Movable Type, pasa diseno=\"tema\" para usar los temas de zonalibre (con diseno=\"plantilla\" \
 se vuelve a la suya). Con tema y aplicar_sugerencias=true el blog queda como el tema está pensado y luego afinas lo que \
-quieras: colores (#rrggbb), fuente y fuente_titulos, ancho, tamano, lateral, listado, cabecera_imagen, cabecera_alto, \
+quieras: colores (#rrggbb), fuente y fuente_titulos, ancho, tamano, lateral, listado, cabecera_imagen, cabecera_estilo, cabecera_alto, \
 cabecera_centrada, oscuro, sobre (markdown, admite imágenes del blog) y, solo si hace falta, css. 4) Comprueba el resultado \
 abriendo el blog (también en móvil si puedes) y corrige. Cuida el contraste del texto y que la portada en tarjetas \
 (listado=resumen) solo luce si las entradas tienen imágenes que cargan. Escribe los textos del blog en su idioma.";
 
 fn herramientas(a: &Agente) -> Vec<Value> {
+    let mut estilos_cabecera: Vec<&str> = vec![""];
+    estilos_cabecera.extend(crate::texturas::ESTILOS.iter().map(|e| e.id));
     let mut v = vec![
         h("ver_blog", "Ver el blog", "Datos del blog: título, URL, número de entradas y comentarios pendientes, y qué permite este token.", json!({}), &[], true),
         h("ver_visitas", "Ver visitas", "Páginas vistas y visitantes por día del blog, y sus páginas más vistas.", json!({
@@ -295,6 +297,7 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "lateral": { "description": "Columna lateral: \"derecha\", \"izquierda\" o \"ninguna\" (true = derecha, false = ninguna)" },
             "fuente_titulos": { "type": "string", "description": "Tipografía de los títulos (vacío = la que propone el tema)" },
             "cabecera_imagen": { "type": "string", "description": "Imagen de fondo de la cabecera: ruta de una imagen del blog (imagenes/AAAA/MM/x.jpg, ver listar_imagenes); vacío = sin imagen" },
+            "cabecera_estilo": { "type": "string", "enum": estilos_cabecera, "description": "Degradado con textura para la cabecera (si no hay imagen); vacío = ninguno" },
             "cabecera_alto": { "type": "integer", "minimum": 120, "maximum": 600, "description": "Alto de la cabecera con imagen, en px" },
             "cabecera_centrada": { "type": "boolean", "description": "Título del blog centrado" },
             "scroll_continuo": { "type": "boolean", "description": "Scroll continuo: al llegar al final de la portada (o de una categoría) se cargan solas las entradas siguientes" },
@@ -605,6 +608,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 })).collect::<Vec<_>>(),
                 "consejo": "Al cambiar de tema conviene pasar también sus «sugerencias» (lateral, listado, cabecera_centrada, ancho, tamano, oscuro): así se ve como está pensado.",
                 "fuentes": themes::FONTS.iter().map(|f| json!({ "id": f.0, "nombre": f.1 })).collect::<Vec<_>>(),
+                "degradados_cabecera": crate::texturas::ESTILOS.iter().map(|e| json!({ "id": e.id, "nombre": e.nombre, "textura": e.textura.nombre() })).collect::<Vec<_>>(),
                 "paletas": themes::PALETAS.iter().map(|p| json!({ "nombre": p.0, "fondo": p.1, "texto": p.2, "titulo": p.3, "acento": p.4 })).collect::<Vec<_>>(),
                 "listados": themes::LISTADOS.iter().map(|l| json!({ "id": l.0, "nombre": l.1, "descripcion": l.2 })).collect::<Vec<_>>(),
                 "columna_lateral": set.lateral_pos(),
@@ -686,6 +690,14 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                     return fallo(format!("«{i}» no es una imagen de este blog. Mira las que hay con listar_imagenes o súbela antes."));
                 }
                 set.cabecera_imagen = i.to_string();
+            }
+            if let Some(v) = s(x, "cabecera_estilo") {
+                let v = v.trim();
+                if !v.is_empty() && crate::texturas::estilo(v).is_none() {
+                    return fallo(format!("No existe el degradado «{v}». Los hay: {}.", crate::texturas::ESTILOS.iter().map(|e| e.id).collect::<Vec<_>>().join(", ")));
+                }
+                set.cabecera_estilo = v.to_string();
+                if !v.is_empty() && s(x, "cabecera_imagen").is_none() { set.cabecera_imagen.clear(); }
             }
             if let Some(v) = n(x, "cabecera_alto") { set.cabecera_alto = v.clamp(120, 600) as u32; }
             if let Some(v) = b(x, "cabecera_centrada") { set.cabecera_centrada = v; }

@@ -276,6 +276,8 @@ pub struct Settings {
     /// Alto de la cabecera con imagen, en px (120-600; 0 = 260)
     pub cabecera_alto: u32,
     pub cabecera_centrada: bool,
+    /// Degradado con textura de la cabecera (id de texturas::ESTILOS), o vacío; con imagen no se usa
+    pub cabecera_estilo: String,
     /// Cómo se ven las entradas en la portada: "completo" (vacío), "resumen" (tarjetas) o "titulos"
     pub listado: String,
     /// Modo oscuro automático: con el sistema del lector en oscuro, los colores oscuros del tema
@@ -340,6 +342,9 @@ impl Settings {
         if !ruta_imagen_valida(&self.cabecera_imagen) {
             self.cabecera_imagen.clear();
         }
+        if !self.cabecera_imagen.is_empty() || crate::texturas::estilo(&self.cabecera_estilo).is_none() {
+            self.cabecera_estilo.clear();
+        }
         if self.cabecera_alto != 0 {
             self.cabecera_alto = self.cabecera_alto.clamp(120, 600);
         }
@@ -389,9 +394,13 @@ pub fn blog_css_con(theme_id: &str, s: &Settings, raiz_fuentes: &str, vista_oscu
     let fuente_titulos = if !s.fuente_titulos.is_empty() { &s.fuente_titulos } else if !t.fuente_titulos.is_empty() { t.fuente_titulos } else { fuente };
     let cabecera = if ruta_imagen_valida(&s.cabecera_imagen) {
         format!(";--cabecera-img:url(\"/{}\");--cabecera-alto:{}px", s.cabecera_imagen, if s.cabecera_alto == 0 { 260 } else { s.cabecera_alto.clamp(120, 600) })
+    } else if crate::texturas::estilo(&s.cabecera_estilo).is_some() {
+        format!(";--cabecera-alto:{}px", if s.cabecera_alto == 0 { 260 } else { s.cabecera_alto.clamp(120, 600) })
     } else {
         String::new()
     };
+    // degradado con textura de la cabecera (si no hay imagen)
+    let estilo_cabecera = if ruta_imagen_valida(&s.cabecera_imagen) { String::new() } else { crate::texturas::css_cabecera(&s.cabecera_estilo) };
     // modo oscuro: los colores oscuros del tema cuando el lector tiene el sistema en oscuro
     let oscuro = match (s.oscuro, t.oscuro, vista_oscura) {
         (true, Some([f, x, ti, a]), v) if v != Some(false) => {
@@ -402,7 +411,7 @@ pub fn blog_css_con(theme_id: &str, s: &Settings, raiz_fuentes: &str, vista_oscu
     };
     let esquema = if t.oscuro.is_none() { "dark" } else if s.oscuro { "light dark" } else { "light" };
     format!(
-        "{}:root{{--fondo:{};--texto:{};--titulo:{};--acento:{};--fuente:{};--fuente-titulos:{};--tamano:{}px;--ancho:{}px{};color-scheme:{}}}\n{}{}\n{}\n/* CSS del autor */\n{}\n",
+        "{}:root{{--fondo:{};--texto:{};--titulo:{};--acento:{};--fuente:{};--fuente-titulos:{};--tamano:{}px;--ancho:{}px{};color-scheme:{}}}\n{}{}\n{}\n{}/* CSS del autor */\n{}\n",
         css_fuentes(&fuentes_usadas(theme_id, s), raiz_fuentes),
         pick(&s.fondo, t.fondo),
         pick(&s.texto, t.texto),
@@ -417,6 +426,7 @@ pub fn blog_css_con(theme_id: &str, s: &Settings, raiz_fuentes: &str, vista_oscu
         oscuro,
         include_str!("../templates/themes/base.css"),
         t.css,
+        estilo_cabecera,
         sanitize_css(&s.custom_css),
     )
 }
@@ -482,5 +492,20 @@ mod tests {
         assert!(css.contains("--fuente-titulos:Georgia"));
         s.cabecera_imagen = "imagenes/x\");}body{x:url(\"y".into();
         assert!(!blog_css("minimal", &s).contains("--cabecera-img:"));
+    }
+
+    #[test]
+    fn cabecera_con_degradado() {
+        let mut s = Settings::parse(r#"{"cabecera_estilo":"hora-indigo","cabecera_alto":300}"#);
+        s.normalizar();
+        let css = blog_css("moderno", &s);
+        assert!(css.contains(".cabecera.con-estilo{background:") && css.contains("--cabecera-alto:300px"));
+        // con imagen manda la imagen; un estilo que no existe no se guarda
+        let mut s = Settings::parse(r#"{"cabecera_estilo":"hora-indigo","cabecera_imagen":"imagenes/2026/11/mar.jpg"}"#);
+        s.normalizar();
+        assert!(s.cabecera_estilo.is_empty());
+        let mut s = Settings::parse(r#"{"cabecera_estilo":"x\"}body{"}"#);
+        s.normalizar();
+        assert!(s.cabecera_estilo.is_empty() && !blog_css("moderno", &s).contains("con-estilo"));
     }
 }

@@ -10,7 +10,7 @@
 <link rel="alternate" type="application/atom+xml" title="{{ blog.title }}" href="/feed.xml">
 </head>
 <body class="tema-{{ blog.theme }}">
-<header class="cabecera{% if settings.cabecera_imagen %} con-imagen{% endif %}{% if settings.cabecera_centrada %} centrada{% endif %}">
+<header class="cabecera{% if settings.cabecera_imagen %} con-imagen{% elif settings.cabecera_estilo %} con-estilo{% endif %}{% if settings.cabecera_centrada %} centrada{% endif %}">
   <div class="ancho">
     <a class="titulo-blog" href="/">{{ blog.title }}</a>
     {% if blog.description %}<p class="lema">{{ blog.description }}</p>{% endif %}

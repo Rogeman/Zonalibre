@@ -898,13 +898,17 @@ pub async fn appearance_form(State(st): State<AppState>, Auth(s): Auth, Path(nam
         sqlx::query_as("SELECT path, width, height FROM media WHERE blog_id = ? ORDER BY (width >= height * 1.4) DESC, id DESC LIMIT 60").bind(blog.id).fetch_all(&st.db).await?;
     let imagenes: Vec<Value> = imagenes.iter().map(|(p, w, h)| context! { path => p, url => format!("{blog_url}/{p}"), ancho => w, alto => h }).collect();
     let paletas: Vec<Value> = themes::PALETAS.iter().map(|p| context! { nombre => p.0, fondo => p.1, texto => p.2, titulo => p.3, acento => p.4 }).collect();
+    let estilos: Vec<Value> = crate::texturas::ESTILOS
+        .iter()
+        .map(|e| context! { id => e.id, nombre => e.nombre, textura => e.textura.nombre(), fondo => e.fondo(), texto => e.lectura().texto })
+        .collect();
     let laterales: Vec<Value> = themes::LATERALES.iter().map(|l| context! { id => l.0, nombre => l.1 }).collect();
     let listados: Vec<Value> = themes::LISTADOS.iter().map(|l| context! { id => l.0, nombre => l.1, ayuda => l.2 }).collect();
     let lateral = settings.lateral_pos();
     let listado = if settings.listado.is_empty() { "completo".to_string() } else { settings.listado.clone() };
     page("appearance.html", context! {
         blog => Serde(&blog), role => "owner", settings => Serde(&settings), themes => themes, fonts => fonts, ok => f.ok, tiene_plantillas => tiene_plantillas,
-        imagenes => imagenes, paletas => paletas, laterales => laterales, listados => listados, lateral => lateral, listado => listado,
+        imagenes => imagenes, estilos => estilos, paletas => paletas, laterales => laterales, listados => listados, lateral => lateral, listado => listado,
         blog_url => blog_url,
         ..base(&st, &s).await?
     })
@@ -935,6 +939,8 @@ pub struct AppearanceForm {
     lateral: String,
     #[serde(default)]
     cabecera_imagen: String,
+    #[serde(default)]
+    cabecera_estilo: String,
     #[serde(default)]
     cabecera_alto: u32,
     #[serde(default)]
@@ -998,6 +1004,7 @@ pub(super) async fn ajustes_del_form(st: &AppState, blog: &Blog, f: &AppearanceF
         lateral: if f.lateral == "on" { "derecha".into() } else if f.lateral.is_empty() { "ninguna".into() } else { f.lateral.clone() },
         sidebar: false,
         cabecera_imagen: imagen,
+        cabecera_estilo: f.cabecera_estilo.trim().to_string(),
         cabecera_alto: f.cabecera_alto,
         cabecera_centrada: f.cabecera_centrada.is_some(),
         listado: f.listado.clone(),

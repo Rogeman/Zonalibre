@@ -183,6 +183,15 @@ ok "el editor enseña los temas nuevos" 'e=$(curl -s $R -b $J1 $P/b/prueba/aspec
 VT=$(curl -s $R -b $J1 $P/b/prueba/historial | grep -o '/historial/[0-9]*/volver' | head -1 | grep -o '[0-9]*')
 code -b $J1 -X POST $P/b/prueba/historial/$VT/volver -d csrf=$T >/dev/null
 ok "y vuelta al tema de antes" 'curl -s $R http://prueba.localhost:8080/estilo.css | grep -q -- "--fondo:#16181d" && ! curl -s $R http://prueba.localhost:8080/estilo.css | grep -q "@font-face"'
+# 7e. cabecera con un degradado con textura (CSS, sin imagen): se elige en Aspecto, se publica y se deshace
+ok "Aspecto: 20 degradados con su muestra" '[ "$(curl -s $R -b $J1 $P/b/prueba/aspecto | grep -c "class=\"imagen-op estilo-op\"")" = 20 ]'
+code -b $J1 -X POST $P/b/prueba/aspecto -d csrf=$T -d tema=nocturno -d lateral=on -d cabecera_estilo=hora-indigo -d cabecera_alto=300 >/dev/null
+ok "degradado en el blog generado" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<header class=\"cabecera con-estilo" && c=$(curl -s $R http://prueba.localhost:8080/estilo.css) && echo "$c" | grep -q "cabecera: Hora índigo (rayado)" && echo "$c" | grep -q -- "--cabecera-alto:300px"'
+ok "y marcado en Aspecto" 'curl -s $R -b $J1 $P/b/prueba/aspecto | grep -q "value=\"hora-indigo\" checked"'
+ok "un degradado que no existe no se guarda" 'curl -s $R -b $J1 -X POST $P/b/prueba/aspecto/vista -d csrf=$T -d tema=nocturno -d cabecera_estilo=x%22%7Dbody%7B | grep -q "/vista/" && ! grep -rq "x\"}body{" data/sites/prueba/estilo.css'
+VT=$(curl -s $R -b $J1 $P/b/prueba/historial | grep -o '/historial/[0-9]*/volver' | head -1 | grep -o '[0-9]*')
+code -b $J1 -X POST $P/b/prueba/historial/$VT/volver -d csrf=$T >/dev/null
+ok "sin degradado al volver atrás" '! curl -s $R http://prueba.localhost:8080/ | grep -q "con-estilo" && ! curl -s $R http://prueba.localhost:8080/estilo.css | grep -q "con-estilo"'
 # 8. segundo usuario como autor
 code -c $J2 -b $J2 -X POST $P/registro -H "$O" -d token=$RTANA -d pow=$WANA -d usuario=ana -d nombre=Ana -d email=ana@example.com -d password=otracontrasenalarga >/dev/null
 T2=$(csrf $J2)

@@ -103,6 +103,14 @@
   <details class="carta" open>
     <summary>Cabecera</summary>
     <label class="check"><input type="checkbox" name="cabecera_centrada" {% if settings.cabecera_centrada %}checked{% endif %}> Título centrado</label>
+    <label id="titulo-estilos">Degradado con textura</label>
+    <p class="ayuda">Un fondo de color para la cabecera, sin imagen. El texto se pone claro u oscuro para que se lea bien.</p>
+    <div class="imagenes-cabecera estilos-cabecera" id="estilos-cabecera" role="radiogroup" aria-labelledby="titulo-estilos">
+      <label class="imagen-op sin"><input type="radio" name="cabecera_estilo" value="" {% if not settings.cabecera_estilo %}checked{% endif %}><span>Ninguno</span></label>
+      {% for e in estilos %}
+      <label class="imagen-op estilo-op" title="{{ e.nombre }} · {{ e.textura }}"><input type="radio" name="cabecera_estilo" value="{{ e.id }}" {% if e.id == settings.cabecera_estilo %}checked{% endif %}><span style="background:{{ e.fondo }};color:{{ e.texto }}">{{ e.nombre }}</span></label>
+      {% endfor %}
+    </div>
     <label>Imagen de fondo</label>
     <div class="imagenes-cabecera" id="imagenes-cabecera">
       <label class="imagen-op sin"><input type="radio" name="cabecera_imagen" value="" {% if not settings.cabecera_imagen %}checked{% endif %}><span>Sin imagen</span></label>
@@ -112,7 +120,7 @@
     </div>
     <label class="subir">Subir una imagen nueva <input type="file" id="subir-cabecera" accept="image/*"></label>
     <span class="ayuda" id="estado-subida">Mejor apaisada y de al menos 1600 px de ancho.</span>
-    <label>Alto de la cabecera con imagen <output for="cabecera_alto">{{ settings.cabecera_alto or 260 }} px</output>
+    <label>Alto de la cabecera con imagen o degradado <output for="cabecera_alto">{{ settings.cabecera_alto or 260 }} px</output>
       <input type="range" id="cabecera_alto" name="cabecera_alto" min="120" max="600" step="10" value="{{ settings.cabecera_alto or 260 }}" data-unidad=" px">
     </label>
   </details>

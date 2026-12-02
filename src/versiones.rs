@@ -296,6 +296,7 @@ fn nombre_ajuste(k: &str) -> &str {
         "fuente_titulos" => "tipografía de los títulos",
         "cabecera_imagen" => "imagen de la cabecera",
         "cabecera_alto" => "alto de la cabecera",
+        "cabecera_estilo" => "degradado de la cabecera",
         "cabecera_centrada" => "título centrado",
         "listado" => "portada",
         "oscuro" => "modo oscuro",
