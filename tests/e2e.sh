@@ -11,6 +11,8 @@ pass=0; fail=0
 ok(){ if eval "$2"; then echo "OK   $1"; pass=$((pass+1)); else echo "FALLO $1"; fail=$((fail+1)); fi; }
 csrf(){ curl -s $R -b $1 "$P/" | grep -o 'name="csrf" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"//'; }
 code(){ curl -s $R -o /dev/null -w "%{http_code}" "$@"; }
+# el monitor se sirve de una copia que se calcula cada 5 minutos: «Recalcular ahora» antes de mirarlo
+recalc(){ curl -s $R -b $J1 -o /dev/null -X POST $P/admin/monitor/recalcular -d csrf=$(csrf $J1); }
 
 # prueba de trabajo del antispam (comentarios, registro, recuperar)
 pow(){ python3 -c "import hashlib,sys
@@ -113,6 +115,7 @@ ok "token repetido no entra" 'curl -s $R -X POST "$P/comentar/$PID" -H "$O" -d t
 ok "comentario de bot (trampa) no se guarda" '[ "$(code -X POST "$P/comentar/$PID" -d nombre=bot -d texto=spam -d sitio=x)" = 303 ]'
 ok "comentario desde otro origen -> 403" '[ "$(code -X POST "$P/comentar/$PID" -H "Origin: http://prueba.localhost:8080" -d nombre=x -d texto=y)" = 403 ]'
 ok "formulario viejo de MT -> 410" '[ "$(code -X POST "$P/mt-comments.cgi" -d entry_id=$((10000000+PID)) -d author=x -d text=y)" = 410 ]'
+recalc
 ok "el monitor cuenta los rechazos" 'curl -s $R -b $J1 $P/admin/monitor | grep -A1 "frenados por el antispam" | grep -q "<b>[1-9]"'
 ok "pendiente no se ve en el blog" '! curl -s $R http://prueba.localhost:8080$url | grep -q "Gran"'
 ok "archivo: fecha completa y el pendiente no cuenta" 'a=$(curl -s $R http://prueba.localhost:8080/archivo/); echo "$a" | grep -q "<time>[0-9]\{1,2\} [a-z]\{3\} [0-9]\{4\}</time></span>"'
@@ -469,6 +472,7 @@ ok "MCP: editar sin slug no mueve la entrada" 'mcp $TOKC "{\"jsonrpc\":\"2.0\",\
 ok "recuperar sin token no envía" 'curl -s $R -X POST $P/recuperar -H "$O" -d email=roge@example.com | grep -q "no es válido"'
 n0=$(grep -c "/restablecer?t=" data/correo-saliente.log)
 ok "recuperar con token envía el enlace" 'curl -s $R -X POST $P/recuperar -H "$O" -d token=$QT1 -d pow=$WQ1 -d email=roge@example.com | grep -q "Revisa tu correo" && [ "$(grep -c "/restablecer?t=" data/correo-saliente.log)" = $((n0+1)) ]'
+recalc
 ok "el monitor cuenta los rechazos del registro" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "registro: sin token"'
 # 18. estadísticas: baliza de visitas en las páginas y página para quien escribe el blog
 ok "las páginas llevan la baliza de visitas" 'curl -s $R http://prueba.localhost:8080/ | grep -q "<img src=\"/zl-visita.gif?p=/&amp;s=o&amp;t=c\"" && curl -s $R "http://prueba.localhost:8080$murl" | grep -q "zl-visita.gif?p=$murl&amp;s=m&amp;t=o\""'
@@ -482,6 +486,12 @@ ok "monitor con la casilla de ocultar robots (sin JS en línea, que la CSP bloqu
 ok "monitor: por defecto oculta los robots (casilla marcada)" 'm=$(curl -s $R -b $J1 $P/admin/monitor); echo "$m" | grep -q "value=\"0\" checked" && ! echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "name=\"filtro\" value=\"1\""'
 ok "monitor: ?robots=0 también oculta" 'curl -s $R -b $J1 "$P/admin/monitor?robots=0" | grep -q "value=\"0\" checked"'
 ok "monitor: desmarcar la casilla (filtro=1 sin robots) muestra los robots" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?filtro=1"); ! echo "$m" | grep -q "value=\"0\" checked" && echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "tipo=editores&\(amp;\)\{0,1\}robots=1"'
+# copia precalculada del monitor (cada 5 min y con «Recalcular ahora»), privada
+ok "monitor: dice cuándo se calculó y tiene «Recalcular ahora»" 'm=$(curl -s $R -b $J1 $P/admin/monitor); echo "$m" | grep -q "Actualizado hace" && echo "$m" | grep -q "action=\"/admin/monitor/recalcular\""'
+ok "monitor: recalcular solo admins y con CSRF" '[ "$(code -b $J2 -X POST $P/admin/monitor/recalcular -d csrf=$T2)" = 403 ] && [ "$(code -b $J1 -X POST $P/admin/monitor/recalcular -d csrf=malo)" = 400 ]'
+ok "monitor: recalcular vuelve a la misma vista y no a otro sitio" '[ "$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/admin/monitor/recalcular -d csrf=$(csrf $J1) --data-urlencode "volver=tipo=editores&robots=1")" = "$P/admin/monitor?tipo=editores&robots=1" ] && [ "$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/admin/monitor/recalcular -d csrf=$(csrf $J1) --data-urlencode "volver=//evil.example/x")" = "$P/admin/monitor" ]'
+ok "monitor: la copia está en data/ solo para el servicio, nada en los blogs" '[ "$(stat -c %a data/monitor.json 2>/dev/null || stat -f %Lp data/monitor.json)" = 600 ] && ! find data/sites data/portada -name "monitor*" | grep -q .'
+ok "monitor: private, no-store" 'curl -s $R -b $J1 -D - -o /dev/null $P/admin/monitor | tr -d "\r" | grep -qi "^cache-control: private, no-store"'
 ok "monitor: ?robots=1 muestra los robots" 'curl -s $R -b $J1 "$P/admin/monitor?robots=1" | grep -q "Peticiones de robots hoy"'
 # espacio en disco: discos (statvfs), desglose y lo que ocupa cada blog (calculado aparte)
 ok "monitor: tarjeta del disco con su barra" 'm=$(curl -s $R -b $J1 $P/admin/monitor); echo "$m" | grep -q "Disco del servidor" && echo "$m" | grep -q "class=\"disco-barra\"" && echo "$m" | grep -q "href=\"/admin/espacio\""'
@@ -916,6 +926,7 @@ if [ -n "$ZL_BIN" ]; then
   # robot disfrazado: un Chrome normal que pide la baliza en 8 blogs distintos el mismo día
   for b in prueba b2 b3 b4 b5 b6 b7 b8; do echo "$b.zonalibre.org 192.0.2.50 [$H] \"GET /zl-visita.gif?p=/&s=o&t=c HTTP/1.1\" 200 43 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Granja\" \"en-US\"" >> $LG; done
   $ZL_BIN ingest-log --file $LG >/dev/null
+  recalc
   ok "monitor: con robots se ve el Googlebot" 'curl -s $R -b $J1 "$P/admin/monitor?robots=1" | grep -q "Googlebot"'
   ok "monitor: sin robots no aparece el Googlebot y sí la persona" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?robots=0"); ! echo "$m" | grep -q "Googlebot" && echo "$m" | grep -q "Macintosh"'
   ok "monitor: con robots se ve el robot disfrazado" 'curl -s $R -b $J1 "$P/admin/monitor?robots=1" | grep -q "Granja"'

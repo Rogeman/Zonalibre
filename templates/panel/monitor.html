@@ -24,6 +24,13 @@
 {% set nd %}{% if sin_robots %} <span class="ayuda" title="Aquí no se puede saber si quien lo hizo era un robot">· incluye robots</span>{% endif %}{% endset %}
 {% set ndd %}{% if sin_robots %} <span class="ayuda" title="Estos datos no se guardan por visitante: los robots disfrazados de navegador siguen dentro">· incluye robots disfrazados</span>{% endif %}{% endset %}
 
+<form method="post" action="/admin/monitor/recalcular" class="actualizado">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if volver %}<input type="hidden" name="volver" value="{{ volver }}">{% endif %}
+  <span class="ayuda">Actualizado {{ actualizado }} (se calcula cada 5 minutos; tardó {{ tardo }} s){% if recalculando %} · recalculando…{% endif %}. La actividad de abajo, al momento.</span>
+  <button type="submit" class="secundario">Recalcular ahora</button>
+</form>
+
 <form method="get" class="filtro-robots" data-auto>
   {% if tipo %}<input type="hidden" name="tipo" value="{{ tipo }}">{% endif %}
   <input type="hidden" name="filtro" value="1">

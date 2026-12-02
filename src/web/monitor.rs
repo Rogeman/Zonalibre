@@ -6,7 +6,7 @@ use crate::db;
 use axum::extract::{Query, State};
 use axum::response::Response;
 use chrono::{Duration, NaiveDate, NaiveDateTime, Timelike};
-use minijinja::{context, value::Serde, Value};
+use minijinja::{context, value::{merge_maps, Serde}, Value};
 use serde::{Deserialize, Serialize};
 
 type R = Result<Response, AppError>;
@@ -92,10 +92,9 @@ fn motivo_simple(r: &str) -> &str {
     }
 }
 
-pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<MonitorQ>) -> R {
-    if !s.user.is_admin {
-        return Err(AppError::Forbidden);
-    }
+/// Las cifras, gráficos y listas del monitor para una vista (con o sin robots). Es lo que cuesta:
+/// lo calcula la tarea de fondo cada 5 minutos (ver `arrancar`) y la página sirve la copia.
+async fn calcular_vista(st: &AppState, sin_robots: bool) -> Result<Value, AppError> {
     let ahora = db::now();
     let hoy = ahora.date();
     let hace = |h: i64| ahora - Duration::hours(h);
@@ -105,8 +104,6 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     // La casilla quita además los robots declarados del gráfico por horas y de los visitantes, y
     // los robots disfrazados de navegador (muchos blogs o páginas en un día, ver
     // visitas::sql_sin_disfrazados) de todo lo que se puede recalcular por visitante.
-    // Por defecto se ocultan; se ven con ?robots=1 o al desmarcar la casilla (filtro=1 sin robots).
-    let sin_robots = !(q.robots == "1" || (q.filtro == "1" && q.robots != "0"));
     let desde30 = hoy - Duration::days(29);
     let nd = crate::visitas::sql_sin_disfrazados();
 
@@ -226,7 +223,109 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     .fetch_all(dbp)
     .await?;
 
-    // --- actividad
+    let n = |v: Option<i64>| v.unwrap_or(0);
+    Ok(context! {
+        vistas_hoy => n(vistas_hoy), visitantes_hoy => n(visitantes_hoy), bots_hoy => n(bots_hoy),
+        vistas_7 => n(vistas_7), visitantes_7 => n(visitantes_7),
+        comentarios_24 => cuenta("comentario_approved") + cuenta("comentario_pending") + cuenta("comentario_spam"),
+        spam_24 => cuenta("comentario_spam"), pendientes => pendientes,
+        rechazos_hoy => rechazos.iter().map(|r| r.1).sum::<i64>(),
+        rechazos => rechazos.iter().map(|(r, n)| format!("{} {n}", motivo(r))).collect::<Vec<_>>().join(" · "),
+        logins_24 => cuenta("login"), fallidos_24 => cuenta("login_fallido"), registros_24 => cuenta("registro"),
+        publicadas_24 => cuenta("entrada_publicada"), editores_7 => editores_7,
+        ultima_lectura => ultima_lectura.map(|t| t.format("%d/%m/%Y %H:%M").to_string()),
+        horas => Serde(barras(&horas_datos, 960.0)), dias => Serde(barras(&dias_datos, 960.0)),
+        top_blogs => Serde(top_blogs), top_paginas => Serde(top_paginas), top_refs => Serde(top_refs),
+        top_ips => Serde(top_ips), fallidos => Serde(fallidos), paises => Serde(paises),
+    })
+}
+
+// ------------------------------------------------------------------ copia precalculada
+
+/// Las dos vistas ya calculadas (sin robots, la de por defecto, y con robots) y cuándo.
+/// Se guarda también en <data_dir>/monitor.json (privado) para tenerla nada más arrancar.
+#[derive(Serialize, Deserialize, Clone)]
+struct Instantanea {
+    hecha: NaiveDateTime,
+    tardo_ms: u64,
+    sin: serde_json::Value,
+    con: serde_json::Value,
+}
+
+static INSTANTANEA: std::sync::Mutex<Option<Instantanea>> = std::sync::Mutex::new(None);
+/// Nunca dos cálculos a la vez
+static CALCULANDO: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+const CADA: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn fichero(st: &AppState) -> std::path::PathBuf {
+    st.cfg.data_dir.join("monitor.json")
+}
+
+/// Calcula las dos vistas y las deja listas. Si ya hay un cálculo en marcha, espera a que acabe
+/// y no repite. Si falla, se queda la copia anterior.
+async fn recalcular_copia(st: &AppState) -> Result<(), AppError> {
+    let antes = INSTANTANEA.lock().ok().and_then(|i| i.as_ref().map(|i| i.hecha));
+    let _g = CALCULANDO.lock().await;
+    // mientras se esperaba, otro la ha hecho
+    if INSTANTANEA.lock().ok().and_then(|i| i.as_ref().map(|i| i.hecha)) != antes {
+        return Ok(());
+    }
+    let t = std::time::Instant::now();
+    let sin = serde_json::to_value(calcular_vista(st, true).await?)?;
+    let con = serde_json::to_value(calcular_vista(st, false).await?)?;
+    let i = Instantanea { hecha: db::now(), tardo_ms: t.elapsed().as_millis() as u64, sin, con };
+    // al disco, solo legible por el servicio (no se publica en ningún sitio)
+    let tmp = fichero(st).with_extension("json.tmp");
+    let escrito = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::create_dir_all(&st.cfg.data_dir)?;
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        f.write_all(&serde_json::to_vec(&i)?)?;
+        std::fs::rename(&tmp, fichero(st))
+    })();
+    if let Err(e) = escrito {
+        tracing::warn!("monitor: no se pudo guardar la copia: {e}");
+    }
+    tracing::info!("monitor: copia calculada en {} ms", i.tardo_ms);
+    if let Ok(mut g) = INSTANTANEA.lock() {
+        *g = Some(i);
+    }
+    Ok(())
+}
+
+/// Tarea de fondo: la copia de disco al arrancar y una nueva cada 5 minutos
+pub fn arrancar(st: AppState) {
+    if let Some(i) = std::fs::read(fichero(&st)).ok().and_then(|b| serde_json::from_slice::<Instantanea>(&b).ok()) {
+        if let Ok(mut g) = INSTANTANEA.lock() {
+            *g = Some(i);
+        }
+    }
+    tokio::spawn(async move {
+        loop {
+            if let Err(AppError::Internal(e)) = recalcular_copia(&st).await {
+                tracing::error!("monitor: no se pudo calcular la copia (queda la anterior): {e:#}");
+            }
+            tokio::time::sleep(CADA).await;
+        }
+    });
+}
+
+pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<MonitorQ>) -> R {
+    if !s.user.is_admin {
+        return Err(AppError::Forbidden);
+    }
+    // Por defecto se ocultan; se ven con ?robots=1 o al desmarcar la casilla (filtro=1 sin robots).
+    let sin_robots = !(q.robots == "1" || (q.filtro == "1" && q.robots != "0"));
+    // sin copia todavía (recién arrancado y sin fichero): se calcula ahora
+    if INSTANTANEA.lock().map(|i| i.is_none()).unwrap_or(true) {
+        recalcular_copia(&st).await?;
+    }
+    let Some(copia_monitor) = INSTANTANEA.lock().ok().and_then(|i| i.clone()) else { return Err(AppError::NotFound) };
+    let vista = Value::from(Serde(if sin_robots { copia_monitor.sin.clone() } else { copia_monitor.con.clone() }));
+    let dbp = &st.db;
+
+    // la actividad (las últimas 100 por id) es barata: siempre al momento
     let filtro = match q.tipo.as_str() {
         "editores" => "AND e.kind NOT LIKE 'comentario%' AND e.kind NOT IN ('login', 'login_fallido', 'registro', 'email_confirmado', 'reseteo_pedido', 'clave_cambiada')",
         "comentarios" => "AND e.kind LIKE 'comentario%'",
@@ -241,23 +340,53 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     .fetch_all(dbp)
     .await?;
 
-    let n = |v: Option<i64>| v.unwrap_or(0);
-    page("monitor.html", context! {
-        vistas_hoy => n(vistas_hoy), visitantes_hoy => n(visitantes_hoy), bots_hoy => n(bots_hoy),
-        vistas_7 => n(vistas_7), visitantes_7 => n(visitantes_7),
-        comentarios_24 => cuenta("comentario_approved") + cuenta("comentario_pending") + cuenta("comentario_spam"),
-        spam_24 => cuenta("comentario_spam"), pendientes => pendientes,
-        rechazos_hoy => rechazos.iter().map(|r| r.1).sum::<i64>(),
-        rechazos => rechazos.iter().map(|(r, n)| format!("{} {n}", motivo(r))).collect::<Vec<_>>().join(" · "),
-        logins_24 => cuenta("login"), fallidos_24 => cuenta("login_fallido"), registros_24 => cuenta("registro"),
-        publicadas_24 => cuenta("entrada_publicada"), editores_7 => editores_7,
-        ultima_lectura => ultima_lectura.map(|t| t.format("%d/%m/%Y %H:%M").to_string()),
-        horas => Serde(barras(&horas_datos, 960.0)), dias => Serde(barras(&dias_datos, 960.0)),
-        top_blogs => Serde(top_blogs), top_paginas => Serde(top_paginas), top_refs => Serde(top_refs),
-        top_ips => Serde(top_ips), fallidos => Serde(fallidos), paises => Serde(paises),
-        eventos => Serde(eventos.iter().map(|e| context! { cuando => e.created_at.format("%d/%m %H:%M").to_string(), ..Value::from(Serde(e)) }).collect::<Vec<_>>()),
-        tipo => q.tipo, sin_robots => sin_robots, discos => Serde(super::espacio::para_monitor(st.cfg.clone()).await), copia => Serde(super::espacio::ultima_copia(&st.cfg)),
-        disfraz_blogs => crate::visitas::DISFRAZ_BLOGS, disfraz_paginas => crate::visitas::DISFRAZ_PAGINAS, base_domain => &st.cfg.base_domain,
-        ..base(&st, &s).await?
-    })
+    page("monitor.html", merge_maps([
+        context! {
+            eventos => Serde(eventos.iter().map(|e| context! { cuando => e.created_at.format("%d/%m %H:%M").to_string(), ..Value::from(Serde(e)) }).collect::<Vec<_>>()),
+            tipo => &q.tipo, sin_robots => sin_robots, discos => Serde(super::espacio::para_monitor(st.cfg.clone()).await), copia => Serde(super::espacio::ultima_copia(&st.cfg)),
+            disfraz_blogs => crate::visitas::DISFRAZ_BLOGS, disfraz_paginas => crate::visitas::DISFRAZ_PAGINAS, base_domain => &st.cfg.base_domain,
+            actualizado => super::espacio::hace(copia_monitor.hecha), tardo => format!("{:.1}", copia_monitor.tardo_ms as f64 / 1000.0).replace('.', ","),
+            recalculando => CALCULANDO.try_lock().is_err(), volver => q_volver(&q),
+        },
+        vista,
+        base(&st, &s).await?,
+    ]))
+}
+
+/// La misma vista al volver de «Recalcular ahora»
+fn q_volver(q: &MonitorQ) -> String {
+    let mut v = Vec::new();
+    if matches!(q.tipo.as_str(), "editores" | "comentarios" | "accesos") {
+        v.push(format!("tipo={}", q.tipo));
+    }
+    if q.robots == "1" || (q.filtro == "1" && q.robots != "0") {
+        v.push("robots=1".into());
+    }
+    v.join("&")
+}
+
+#[derive(Deserialize)]
+pub struct RecalcularF {
+    csrf: String,
+    #[serde(default)]
+    volver: String,
+}
+
+/// POST /admin/monitor/recalcular: calcula la copia ya (espera hasta 20 s; si tarda más, sigue
+/// en segundo plano y la página lo dice)
+pub async fn recalcular(State(st): State<AppState>, Auth(s): Auth, headers: axum::http::HeaderMap, axum::Form(f): axum::Form<RecalcularF>) -> Result<axum::response::Redirect, AppError> {
+    if !s.user.is_admin {
+        return Err(AppError::Forbidden);
+    }
+    super::check_csrf(&st, &s, &headers, &f.csrf)?;
+    let st2 = st.clone();
+    let tarea = tokio::spawn(async move {
+        if let Err(AppError::Internal(e)) = recalcular_copia(&st2).await {
+            tracing::error!("monitor: no se pudo calcular la copia (queda la anterior): {e:#}");
+        }
+    });
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(20), tarea).await;
+    // solo vuelve a una vista del monitor (nada de redirecciones a otro sitio)
+    let volver = if f.volver.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'=' || c == b'&') && !f.volver.is_empty() { format!("?{}", f.volver) } else { String::new() };
+    Ok(axum::response::Redirect::to(&format!("/admin/monitor{volver}")))
 }

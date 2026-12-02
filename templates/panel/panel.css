@@ -227,3 +227,4 @@ a.compartir-x{font-size:.85em;white-space:nowrap}
 .por-blog .titulo{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .copia{margin:4px 0 0}.copia-vieja{color:#c0392b}
 @media (prefers-color-scheme:dark){.copia-vieja{color:#ef6b5b}}
+.actualizado{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0 0 12px}.actualizado button{padding:4px 10px;font-size:14px}

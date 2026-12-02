@@ -109,6 +109,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/admin", get(admin::blogs))
         .route("/admin/usuarios", get(admin::usuarios))
         .route("/admin/monitor", get(monitor::monitor))
+        .route("/admin/monitor/recalcular", post(monitor::recalcular))
         .route("/admin/espacio", get(espacio::pagina))
         .route("/admin/espacio/recalcular", post(espacio::recalcular))
         .route("/b/{blog}/estadisticas", get(estadisticas::estadisticas))
@@ -136,6 +137,8 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
 
     // espacio en disco: aviso a los administradores y lo que ocupa cada blog (ver espacio.rs)
     espacio::arrancar(state.clone());
+    // el monitor se sirve de una copia que se calcula cada 5 minutos (ver monitor.rs)
+    monitor::arrancar(state.clone());
 
     let app = Router::new()
         .merge(panel)

@@ -9,7 +9,7 @@ use crate::{db, generator};
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike, Weekday};
-use minijinja::{context, value::Serde};
+use minijinja::{context, value::{merge_maps, Serde}, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -131,21 +131,56 @@ fn duracion(segundos: i64) -> String {
     }
 }
 
+/// Datos ya calculados de un blog (por periodo y casilla): solo cambian cuando se lee el log de
+/// visitas (cada 5 minutos), así que se guardan hasta la siguiente lectura y 5 minutos como mucho.
+/// Solo se calculan los de los blogs que alguien mira.
+type ClaveCache = (i64, i64, bool);
+static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<ClaveCache, (Option<NaiveDateTime>, std::time::Instant, Value)>>> =
+    std::sync::LazyLock::new(Default::default);
+const CACHE_DURA: std::time::Duration = std::time::Duration::from_secs(300);
+const CACHE_MAX: usize = 300;
+
 pub async fn estadisticas(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(q): Query<Periodo>) -> R {
     let (blog, role) = access(&st, &s, &name).await?;
+    let dias_periodo = match q.dias { Some(d @ (7 | 30 | 90 | 365)) => d, _ => 30 };
+    // Con la casilla, fuera los robots disfrazados de navegador (ver visitas::sql_sin_disfrazados)
+    let sin_robots = !(q.robots == "1" || (q.filtro == "1" && q.robots != "0"));
+    let ultima: Option<NaiveDateTime> = sqlx::query_scalar("SELECT updated_at FROM ingest_state WHERE id = 1").fetch_one(&st.db).await?;
+    let clave = (blog.id, dias_periodo, sin_robots);
+    let guardado = CACHE.lock().ok().and_then(|c| c.get(&clave).filter(|(u, t, _)| *u == ultima && t.elapsed() < CACHE_DURA).map(|e| e.2.clone()));
+    let datos = match guardado {
+        Some(d) => d,
+        None => {
+            let d = datos(&st, &blog, dias_periodo, sin_robots, ultima).await?;
+            if let Ok(mut c) = CACHE.lock() {
+                c.retain(|_, (_, t, _)| t.elapsed() < CACHE_DURA);
+                if c.len() >= CACHE_MAX {
+                    c.clear();
+                }
+                c.insert(clave, (ultima, std::time::Instant::now(), d.clone()));
+            }
+            d
+        }
+    };
+    page("estadisticas.html", merge_maps([
+        context! { ocupa => super::espacio::del_blog(&st, blog.id).await, blog => Serde(&blog), role => role },
+        datos,
+        base(&st, &s).await?,
+    ]))
+}
+
+async fn datos(st: &AppState, blog: &crate::db::Blog, dias_periodo: i64, sin_robots: bool, ultima: Option<NaiveDateTime>) -> Result<Value, AppError> {
     let dbp = &st.db;
     let b = blog.name.clone();
     let ahora = db::now();
     let hoy = ahora.date();
-    let dias_periodo = match q.dias { Some(d @ (7 | 30 | 90 | 365)) => d, _ => 30 };
     let ini = (hoy - Duration::days(dias_periodo - 1)).max(desde());
     // periodo anterior, del mismo largo (solo si hay datos fiables de entonces)
     let largo = (hoy - ini).num_days() + 1;
     let ini_ant = ini - Duration::days(largo);
     let hay_anterior = ini_ant >= desde();
-    // Con la casilla, fuera los robots disfrazados de navegador (ver visitas::sql_sin_disfrazados)
-    // en todo lo que se guarda por visitante. Siempre lleva un parámetro (?) más: el primer día.
-    let sin_robots = !(q.robots == "1" || (q.filtro == "1" && q.robots != "0"));
+    // Con la casilla, fuera los robots disfrazados en todo lo que se guarda por visitante.
+    // Siempre lleva un parámetro (?) más: el primer día.
     let nd: String = if sin_robots { format!(" AND {}", crate::visitas::sql_sin_disfrazados()) } else { " AND ? IS NOT NULL".into() };
     let nd = nd.as_str();
 
@@ -306,11 +341,9 @@ pub async fn estadisticas(State(st): State<AppState>, Auth(s): Auth, Path(name):
         .bind(&b).bind(ini).bind(ini).fetch_all(dbp).await?
         .into_iter().map(|(c, p, n)| (format!("{c} ({})", nombre_pais(&p)), n)).collect(),
     );
-    let ultima: Option<NaiveDateTime> = sqlx::query_scalar("SELECT updated_at FROM ingest_state WHERE id = 1").fetch_one(dbp).await?;
 
-    page("estadisticas.html", context! {
-        ocupa => super::espacio::del_blog(&st, blog.id).await,
-        blog => Serde(&blog), role => role, blog_url => blog_url, dias_periodo => dias_periodo, sin_robots => sin_robots,
+    Ok(context! {
+        blog_url => blog_url, dias_periodo => dias_periodo, sin_robots => sin_robots,
         disfraz_blogs => crate::visitas::DISFRAZ_BLOGS, disfraz_paginas => crate::visitas::DISFRAZ_PAGINAS,
         vistas => v_vistas, vistas_var => variacion(v_vistas, a_vistas),
         visitantes => v_visitantes, visitantes_var => variacion(v_visitantes, a_visitantes),
@@ -326,7 +359,6 @@ pub async fn estadisticas(State(st): State<AppState>, Auth(s): Auth, Path(name):
         sistemas => Serde(sistemas), temas => Serde(temas), robots => Serde(robots),
         desde => desde().format("%d/%m/%Y").to_string(), inicio => ini.format("%d/%m/%Y").to_string(),
         ultima => ultima.map(|t| t.format("%d/%m/%Y %H:%M").to_string()),
-        ..base(&st, &s).await?
     })
 }
 
