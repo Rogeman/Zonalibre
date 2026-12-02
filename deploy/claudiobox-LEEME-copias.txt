@@ -1,0 +1,69 @@
+COPIAS DE SEGURIDAD DE ZONALIBRE.ORG  (claudiobox: ~/backups/zonalibre)
+=====================================================================
+En el servidor no se guarda ninguna copia: todo está aquí. Fuente: deploy/ del repo zonalibre.
+
+QUÉ HAY
+  bd/zonalibre-AAAA-MM-DD.tar.zst   Copia diaria: base de datos «zonalibre» (zonalibre.sql), su usuario
+                                    de MySQL (usuarios-mysql.sql), /var/lib/zonalibre sin las imágenes,
+                                    /etc/zonalibre, /etc/apache2, /etc/letsencrypt, /etc/cron.d,
+                                    servicios systemd, /usr/local/sbin y las analíticas de lledias.
+  medios/AAAA-MM-DD/                Copia diaria incremental (rsync) de
+      uploads/           /var/lib/zonalibre/uploads (imágenes subidas a los blogs)
+      home/              /opt/zonalibre/home (galerías y ficheros antiguos de rogeman)
+      forgejo-lfs/       /var/lib/forgejo/data/lfs (ficheros grandes del git de lledias)
+      forgejo-volcados/  /var/backups/forgejo (volcado diario de Forgejo: repos y su base de datos)
+                                    Cada día es una carpeta completa, pero lo que no cambia es un enlace
+                                    duro al día anterior: solo ocupa lo nuevo. Se puede borrar cualquier
+                                    día sin estropear los demás.
+  puntuales/                        Copias «antes de» un cambio delicado. En el servidor se hacen con
+                                      sudo zonalibre-copia-puntual antes-de-algo [tablas...]
+                                    y quedan en /var/backups/zonalibre-puntuales hasta que claudiobox
+                                    las trae (cada hora), comprueba el sha256 y las borra de allí.
+                                    Aquí se guardan 180 días. Restaurar: zstd -dc fichero | mariadb zonalibre
+  sueltas/2026-12-02/              Copias que las sesiones habían ido dejando en el servidor (dumps
+                                    «antes-de-…», confs «.antes-*», cuarentena, letsencrypt, volcados
+                                    viejos de 2003/2009…), con la ruta original. SHA256SUMS comprobado.
+  2026-11-28/                       Copia completa del servidor viejo antes de la migración (con SHA256SUMS).
+  volcados-originales-2022/         Volcados de ZL_MT_37 de 2022.
+  copias.log / copias-errores.log   Registro de cada copia y de los fallos.
+
+CUÁNDO Y CUÁNTAS
+  ~/bin/copia-zonalibre lo lanza cron cada hora (minuto 17). Copia una vez al día a partir de las 4:00
+  (o en cuanto puede, si claudiobox estuvo apagada). Se quedan 7 diarias, 4 semanales y 6 mensuales.
+  Lanzarla a mano:  ~/bin/copia-zonalibre --ya
+  Al acabar se lo dice al servidor (/var/lib/zonalibre/ultima-copia): el monitor lo enseña y, si pasan
+  más de 2 días sin copia, el servidor manda un correo a los administradores (/etc/cron.d/zonalibre-copia).
+  Acceso: clave ~/.ssh/zonalibre_copias -> usuario «copias» del servidor, que solo puede ejecutar
+  /usr/local/sbin/zonalibre-volcado (volcado, rsync de solo lectura de esas carpetas, y «hecho»).
+
+RESTAURAR LA BASE DE DATOS
+  1. Elegir la copia y sacar el SQL:
+       tar --zstd -xOf bd/zonalibre-AAAA-MM-DD.tar.zst zonalibre.sql > /tmp/zonalibre.sql
+  2. Probarla antes en una base temporal (en cualquier máquina con MariaDB):
+       mariadb -e "CREATE DATABASE zl_prueba CHARACTER SET utf8mb4"
+       mariadb zl_prueba < /tmp/zonalibre.sql
+       mariadb zl_prueba -e "SELECT COUNT(*) FROM posts; SELECT COUNT(*) FROM blogs"
+     (Prueba hecha el 2/12/2026 con la de ese día: 37 tablas, 76.877 posts, 661 blogs.)
+  3. En el servidor (parar el panel; antes, por si acaso, ~/bin/copia-zonalibre --ya):
+       scp /tmp/zonalibre.sql servidor:/tmp/
+       ssh servidor
+       sudo systemctl stop zonalibre
+       sudo mysql -e "DROP DATABASE zonalibre; CREATE DATABASE zonalibre CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+       sudo mysql zonalibre < /tmp/zonalibre.sql && rm /tmp/zonalibre.sql
+       (si el usuario de MySQL no existe: tar --zstd -xOf … usuarios-mysql.sql | sudo mysql)
+       sudo systemctl start zonalibre
+       sudo -u zonalibre /usr/local/bin/zonalibre build      # regenera todos los blogs
+
+RESTAURAR IMÁGENES Y MEDIOS
+  Desde claudiobox con rsync hacia el servidor (usuario con sudo, p. ej. claude@zonalibre.org):
+       ~/bin/rsync -a --rsync-path="sudo rsync" medios/AAAA-MM-DD/uploads/ claude@zonalibre.org:/var/lib/zonalibre/uploads/
+       ssh claude@zonalibre.org sudo chown -R zonalibre:zonalibre /var/lib/zonalibre/uploads
+  Igual para home/ -> /opt/zonalibre/home/ (dueño roge) y forgejo-lfs/ -> /var/lib/forgejo/data/lfs/
+  (dueño forgejo). Un fichero suelto: copiarlo de medios/AAAA-MM-DD/… con scp.
+  Forgejo entero: forgejo-volcados/forgejo-dump-*.tar.gz (ver «forgejo restore» / documentación de Forgejo).
+
+RESTAURAR CONFIGURACIÓN
+  tar --zstd -xf bd/zonalibre-AAAA-MM-DD.tar.zst -C /tmp/conf etc/apache2   (y copiar lo que haga falta)
+
+NOTA: rsync de claudiobox está en ~/apps/rsync (sacado del .deb sin instalar, porque no había sudo).
+      Si se instala con «sudo apt install rsync», cambiar RSYNC= en ~/bin/copia-zonalibre.

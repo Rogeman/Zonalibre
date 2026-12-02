@@ -1,0 +1,4 @@
+# Si pasan más de 2 días sin copia de seguridad en claudiobox, correo a los administradores.
+# Las copias las tira claudiobox (deploy/claudiobox-copia-zonalibre.sh); aquí solo se vigila.
+# Instalar en /etc/cron.d/zonalibre-copia y el script en /usr/local/sbin/zonalibre-copia-vigilar
+0 9 * * * root /usr/local/sbin/zonalibre-copia-vigilar
