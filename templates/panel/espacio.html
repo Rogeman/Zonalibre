@@ -23,6 +23,7 @@
 <div class="carta">
   <h2 style="margin-top:0">Disco del servidor</h2>
   {{ barras_disco(discos) }}
+  {% if copia.hace %}<p class="copia{% if copia.rojo %} copia-vieja{% endif %}">Última copia a claudiobox: <b>{{ copia.hace }}</b>{% if copia.resumen %} <span class="ayuda">({{ copia.resumen }})</span>{% endif %}{% if copia.rojo %} · hace más de 2 días{% endif %}</p>{% else %}<p class="copia copia-vieja">Todavía no hay ninguna copia de seguridad en claudiobox.</p>{% endif %}
   <p class="ayuda">Ámbar desde el {{ ambar_pct }} %, rojo desde el {{ rojo_pct }} % o con menos de {{ rojo_libre }} libres: entonces sale un aviso arriba del panel y se manda un correo a los administradores (uno al día como mucho). Las importaciones no aceptan subidas si después quedarían menos de {{ reserva }} libres.</p>
 </div>
 

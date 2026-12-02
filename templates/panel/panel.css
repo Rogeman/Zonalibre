@@ -217,3 +217,5 @@ a.compartir-x{font-size:.85em;white-space:nowrap}
 .espacio tr.suma td{border-top:2px solid var(--linea);font-weight:600}
 .ocupa{margin:0 0 12px}
 @media (max-width:600px){.espacio .barra-celda{display:none}.disco-cifras{margin-left:0}}
+.copia{margin:4px 0 0}.copia-vieja{color:#c0392b}
+@media (prefers-color-scheme:dark){.copia-vieja{color:#ef6b5b}}

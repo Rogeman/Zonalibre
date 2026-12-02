@@ -40,6 +40,7 @@
     <div class="disco-barra" role="img" aria-label="{{ d.nombre }}: {{ d.pct }} % ocupado"><span style="width:{{ d.pct }}%"></span></div>
   </div>
   {% else %}<p class="vacio">No se ha podido leer el disco.</p>{% endfor %}
+  {% if copia.hace %}<p class="copia{% if copia.rojo %} copia-vieja{% endif %}">Última copia a claudiobox: <b>{{ copia.hace }}</b>{% if copia.resumen %} <span class="ayuda">({{ copia.resumen }})</span>{% endif %}{% if copia.rojo %} · hace más de 2 días{% endif %}</p>{% else %}<p class="copia copia-vieja">Todavía no hay ninguna copia de seguridad en claudiobox.</p>{% endif %}
 </div>
 
 <div class="cifras">

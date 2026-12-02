@@ -489,6 +489,12 @@ ok "admin: pestaña Espacio" 'curl -s $R -b $J1 $P/admin | grep -q "href=\"/admi
 ok "espacio: solo administradores" '[ "$(code -b $J2 $P/admin/espacio)" = 403 ] && [ "$(code -b $J2 -X POST $P/admin/espacio/recalcular -d csrf=$T2)" = 403 ]'
 ok "espacio: recalcular sin CSRF no vale" '[ "$(code -b $J1 -X POST $P/admin/espacio/recalcular -d csrf=malo)" = 400 ]'
 ok "espacio: recalcular y ver cada blog" '[ "$(code -b $J1 -X POST $P/admin/espacio/recalcular -d csrf=$T)" = 303 ] && e=$(curl -s $R -b $J1 $P/admin/espacio) && echo "$e" | grep -q "calculado hace" && echo "$e" | grep -q "HTML generado de los blogs" && echo "$e" | grep -q "Base de datos" && echo "$e" | grep -q "<a href=\"/b/prueba\">prueba</a>" && echo "$e" | grep -q "class=\"suma\""'
+ok "monitor: sin fichero de copia, «Todavía no hay ninguna copia» en rojo" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "copia copia-vieja\">Todavía no hay ninguna copia"'
+echo "$(( $(date +%s) - 3600 )) $(date -u +%FT%T+00:00) bd=120M medios-nuevos=35M" > data/ultima-copia
+ok "monitor y espacio: última copia hace 1 h, con su resumen" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "class=\"copia\">Última copia a claudiobox: <b>hace 1 h</b> <span class=\"ayuda\">(bd=120M medios-nuevos=35M)" && curl -s $R -b $J1 $P/admin/espacio | grep -q "Última copia a claudiobox: <b>hace 1 h"'
+echo "$(( $(date +%s) - 3 * 86400 )) x bd=1M" > data/ultima-copia
+ok "copia de hace 3 días, en rojo" 'curl -s $R -b $J1 $P/admin/monitor | grep -q "copia copia-vieja\">Última copia a claudiobox: <b>hace 3 días"'
+rm -f data/ultima-copia
 ok "espacio: se ordena por columnas" 'curl -s $R -b $J1 "$P/admin/espacio?orden=media" | grep -q "href=\"?orden=media\" class=\"activo\""'
 ok "estadísticas del blog: «Tu blog ocupa»" 'curl -s $R -b $J1 $P/b/prueba/estadisticas | grep -q "Tu blog ocupa <b>[0-9]"'
 # 19. importar de Facebook: zip FALSO hecho aquí (texto en UTF-8 metido en latin-1, como lo escribe Facebook)

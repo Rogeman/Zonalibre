@@ -140,6 +140,36 @@ pub fn discos(cfg: &Config) -> Vec<Disco> {
     v
 }
 
+/// Última copia de seguridad a claudiobox: la apunta /usr/local/sbin/zonalibre-volcado en
+/// <data_dir>/ultima-copia («<epoch> <fecha ISO> <resumen>») cuando acaba bien. Sin fichero, nunca
+/// hubo copia. Más de 2 días: en rojo.
+#[derive(Serialize)]
+pub struct Copia {
+    hace: Option<String>,
+    fecha: String,
+    resumen: String,
+    rojo: bool,
+}
+
+const COPIA_VIEJA_SEG: i64 = 2 * 86400;
+
+pub fn ultima_copia(cfg: &Config) -> Copia {
+    let linea = std::fs::read_to_string(cfg.data_dir.join("ultima-copia")).unwrap_or_default();
+    copia_de(linea.trim(), chrono::Utc::now().timestamp())
+}
+
+fn copia_de(linea: &str, ahora: i64) -> Copia {
+    let mut p = linea.splitn(3, ' ');
+    let Some(epoch) = p.next().and_then(|e| e.parse::<i64>().ok()) else {
+        return Copia { hace: None, fecha: String::new(), resumen: String::new(), rojo: true };
+    };
+    let fecha = p.next().unwrap_or("").to_string();
+    let resumen = p.next().unwrap_or("").trim().to_string();
+    let t = chrono::DateTime::from_timestamp(epoch, 0).map(|d| d.naive_utc()).unwrap_or_default();
+    let hace = hace(t);
+    Copia { hace: Some(hace), fecha, resumen, rojo: ahora - epoch > COPIA_VIEJA_SEG }
+}
+
 /// Aviso para los administradores (arriba del panel), si algún disco está en rojo
 static AVISO: Mutex<Option<String>> = Mutex::new(None);
 
@@ -512,7 +542,7 @@ pub async fn pagina(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<E
         .map(|(n, t, h, m, b, tot)| FilaBlog { name: n.clone(), title: t.clone(), html: tam(*h), media: tam(*m), bd: tam(*b), total: tam(*tot), pct: (*tot as f64 * 100.0 / max_blog as f64).round() })
         .collect();
     page("espacio.html", context! {
-        discos => Serde(&ds), partes => partes, blogs => Serde(&blogs), orden => q.orden,
+        discos => Serde(&ds), copia => Serde(ultima_copia(&st.cfg)), partes => partes, blogs => Serde(&blogs), orden => q.orden,
         n_blogs => blogs.len(), suma_html => tam(s_html), suma_media => tam(s_media), suma_bd => tam(s_bd), suma_total => tam(s_total),
         calculado => calculado.map(hace), calculando => CALCULANDO.load(Ordering::SeqCst),
         ambar_pct => AMBAR_PCT, rojo_pct => ROJO_PCT, rojo_libre => tam(ROJO_LIBRE as i64), reserva => tam(RESERVA_IMPORTAR as i64),
@@ -560,6 +590,17 @@ mod tests {
         assert_eq!(tam(500), "500 B");
         assert_eq!(tam(320 * 1024 * 1024), "320 MB");
         assert_eq!(tam(3 * GB as i64 / 2), "1,5 GB");
+    }
+
+    #[test]
+    fn ultima_copia_de_claudiobox() {
+        let ahora = 1_764_650_049;
+        let c = copia_de("1764650049 2026-12-02T04:34:09+00:00 bd=120M medios-nuevos=35M", ahora + 3600);
+        assert!(!c.rojo && c.resumen == "bd=120M medios-nuevos=35M" && c.hace.is_some());
+        assert!(copia_de("1764650049 2026-12-02T04:34:09+00:00 bd=1M", ahora + 3 * 86400).rojo);
+        // sin fichero (o roto): nunca hubo copia
+        let c = copia_de("", ahora);
+        assert!(c.rojo && c.hace.is_none());
     }
 
     #[test]
