@@ -111,6 +111,11 @@
   .zl-crea, .zl-crea:hover { transform: none; }
   .zl-crea .zc-txt { animation: none !important; }
 }
+/* «Entra en tu blog» destacado: botón marrón de la casa (blanco sobre #a85a00-#8f4a00, contraste AA de sobra) */
+a.zl-entra{display:block;margin:0;padding:4px 6px;background:#8f4a00;background:linear-gradient(180deg,#a85a00,#8f4a00);border:1px solid #6e3900;border-radius:4px;color:#fff!important;font:bold 11px Tahoma,Verdana,Arial,sans-serif;text-align:center;text-decoration:none!important;white-space:nowrap;box-shadow:0 2px 0 #6e3900}
+a.zl-entra:hover{background:#6e3900;text-decoration:underline!important;text-underline-offset:2px}
+a.zl-entra:focus-visible{outline:2px solid #e8a33d;outline-offset:2px}
+.zl-movil nav a.zl-entra,.zl-movil-cab nav a.zl-entra{flex:1 1 100%;padding:10px;font-size:15px;border-radius:6px}
 </style>
 <!-- vista previa al compartir el enlace (WhatsApp, Telegram, X, Facebook...) -->
 <meta property="og:title" content="Zonalibre.org: blogs gratis en español">
@@ -130,7 +135,7 @@
 <body bgcolor="#CCCCCC">
 <div class="zl-movil">
   <a href="https://www.zonalibre.org/" aria-label="zonalibre.org, página principal" title="zonalibre.org, página principal" style="display:block;cursor:pointer;text-decoration:none"><img class="cab" src="https://www.zonalibre.org/randomcabecera.jpg" alt="zonalibre.org, página principal"></a>
-  <nav><a href="zonalibre.html">¿Qué es ZL?</a><a href="blog.html">¿Qué es un blog?</a><a href="blogs.html">Listado de blogs</a><a href="faq.html">FAQ</a><a href="https://roge.zonalibre.org/categoria/zonalibre/">Noticias ZL</a><a href="https://panel.zonalibre.org/entrar">Entra en tu blog</a></nav>
+  <nav><a href="zonalibre.html">¿Qué es ZL?</a><a href="blog.html">¿Qué es un blog?</a><a href="blogs.html">Listado de blogs</a><a href="faq.html">FAQ</a><a href="https://roge.zonalibre.org/categoria/zonalibre/">Noticias ZL</a><a class="zl-entra" href="https://panel.zonalibre.org/entrar"><span aria-hidden="true">🔑 </span>Entra en tu blog</a></nav>
   {{ boton(registro, "crea") }}
   <h2>Últimos posts en Zonalibre</h2>
   {% for p in posts %}<a class="post" href="{{ p.url }}"><span class="meta"><span class="blog">{{ p.blog }}</span><span data-t="{{ p.t }}">{{ p.dia }}</span></span><span class="titulo">{{ p.titulo }}</span></a>
@@ -205,7 +210,7 @@
     <td width='100%' bgcolor='#cccccc'></td>
   </tr>
   <tr>
-     <td width='100%' onmouseout="javascript:this.style.background='#FFFFFF';" onmouseover="javascript:this.style.background='#F7F7F7';" bgcolor='#FFFFFF' height='17'><img src="img/espacio.gif" width="6" height="1"><img border='0' src='img/bul9.gif'><img src="img/espacio.gif" width="1" height="1"><a class="menuopcion" href='https://panel.zonalibre.org/entrar'>Entra en tu blog</a></td>
+     <td width='100%' bgcolor='#FFFFFF' style='padding:6px 6px 6px 4px'><a class="zl-entra" href='https://panel.zonalibre.org/entrar'><span aria-hidden="true">🔑 </span>Entra en tu blog</a></td>
   </tr>
   <tr>
     <td width='100%' bgcolor='#cccccc'></td>
