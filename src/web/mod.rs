@@ -20,7 +20,7 @@ use crate::auth::{self, Session, SESSION_COOKIE};
 use crate::config::Config;
 use anyhow::Result;
 use axum::extract::{FromRequestParts, Request, State};
-use axum::http::{header, request::Parts, HeaderMap, StatusCode};
+use axum::http::{header, request::Parts, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
@@ -129,6 +129,11 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/static/aspecto.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/aspecto.js")) }))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
 
+    // Cloudflare: purgas de la caché al regenerar (ver cdn.rs). Al arrancar (tras desplegar),
+    // fuera la copia de los estáticos del panel que no llevan versión.
+    crate::cdn::arrancar();
+    crate::cdn::host_cambiado(&cfg.panel_host());
+
     // espacio en disco: aviso a los administradores y lo que ocupa cada blog (ver espacio.rs)
     espacio::arrancar(state.clone());
 
@@ -177,8 +182,21 @@ fn static_file(ct: &'static str, body: &'static str) -> Response {
 async fn host_router(State(st): State<AppState>, req: Request, next: axum::middleware::Next) -> Response {
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("").to_lowercase();
     if host == st.cfg.panel_host() || !st.cfg.dev {
+        // estáticos con versión (?v=asset_v, que sale de su contenido, ver panel_env): cambian de URL al
+        // cambiar, se pueden guardar para siempre
+        const CON_VERSION: [&str; 5] = ["/static/panel.css", "/static/editor.js", "/static/comentar.js", "/static/aspecto.js", "/static/importar.js"];
+        let versionado = CON_VERSION.contains(&req.uri().path()) && req.uri().query().is_some_and(|q| q.split('&').any(|p| p.starts_with("v=")));
         let mut res = next.run(req).await;
+        let ok = res.status().is_success();
         let h = res.headers_mut();
+        // Caché (Cloudflare delante, ver cdn.rs): lo del panel depende de la sesión y no se guarda
+        // nunca en ningún sitio, salvo lo que diga lo contrario (estáticos, tipografías...)
+        if versionado && ok && h.get(header::CACHE_CONTROL).is_some_and(|v| v.as_bytes().starts_with(b"public")) {
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+        }
+        if !h.contains_key(header::CACHE_CONTROL) {
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+        }
         // las vistas previas del aspecto se ven dentro del panel (ponen SAMEORIGIN)
         if !h.contains_key("x-frame-options") {
             h.insert("x-frame-options", "DENY".parse().unwrap());

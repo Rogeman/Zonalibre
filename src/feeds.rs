@@ -161,6 +161,8 @@ pub fn avisar_hub(cfg: &Config, blog: &str) {
     let urls: Vec<String> = RUTAS.iter().map(|r| format!("{}{r}", cfg.blog_url(blog))).collect();
     let blog = blog.to_string();
     tokio::spawn(async move {
+        // antes, fuera la copia de Cloudflare: el hub vendrá a leerlos enseguida (ver cdn.rs)
+        crate::cdn::purgar_urls(&urls).await;
         for url in urls {
             let orden = tokio::process::Command::new("curl")
                 .args(aviso_args(&hub, &url))

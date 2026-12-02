@@ -115,6 +115,12 @@ pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     escribir(dir, "index.html", &crate::visitas::con_baliza(&html, "/"))?;
     escribir(dir, "blogs.html", &crate::visitas::con_baliza(&listado(cfg, db).await?, "/blogs.html"))?;
+    // la copia de Cloudflare (ver cdn.rs): solo estas páginas, no toda www (que es la copia antigua)
+    for host in [format!("www.{}", cfg.base_domain), cfg.base_domain.clone()] {
+        for ruta in ["/", "/index.html", "/index.php", "/blogs.html", "/blogs.php"] {
+            crate::cdn::url_cambiada(&format!("{}://{host}{ruta}", cfg.scheme));
+        }
+    }
     Ok(())
 }
 

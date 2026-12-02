@@ -1,0 +1,2 @@
+# Rangos de IP de Cloudflare para mod_remoteip (ver deploy/apache-cloudflare.conf), una vez al día
+17 5 * * * root /usr/local/sbin/zonalibre-cloudflare-ips >/dev/null

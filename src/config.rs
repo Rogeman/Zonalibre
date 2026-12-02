@@ -45,6 +45,10 @@ pub struct Config {
     pub websub_hub: String,
     /// Avisar al hub al publicar (ZL_WEBSUB_AVISAR; por defecto sí en producción y no en desarrollo)
     pub websub_avisar: bool,
+    /// Token de API de Cloudflare con permiso solo de «Cache Purge» (ZL_CF_TOKEN; vacío = sin CDN). Ver cdn.rs.
+    pub cf_token: String,
+    /// Id de la zona zonalibre.org en Cloudflare (ZL_CF_ZONE)
+    pub cf_zone: String,
 }
 
 fn dotenv() -> HashMap<String, String> {
@@ -89,6 +93,8 @@ impl Config {
             geoip_path: get("ZL_GEOIP", "/var/lib/zonalibre/geo/ciudad.mmdb").into(),
             websub_hub: get("ZL_WEBSUB_HUB", crate::feeds::HUB_POR_DEFECTO),
             websub_avisar: get("ZL_WEBSUB_AVISAR", if dev { "0" } else { "1" }) == "1",
+            cf_token: get("ZL_CF_TOKEN", ""),
+            cf_zone: get("ZL_CF_ZONE", ""),
         }
     }
 

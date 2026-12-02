@@ -4,6 +4,7 @@ mod auth;
 mod aviso;
 mod bajas;
 mod categorias;
+mod cdn;
 mod config;
 mod db;
 mod feeds;
@@ -112,6 +113,11 @@ enum Cmd {
     },
     /// Marca a un usuario como administrador.
     MakeAdmin { usuario: String },
+    /// Purga la caché de Cloudflare de unos hosts (p. ej. roge.zonalibre.org). Ver cdn.rs.
+    CdnPurgar {
+        #[arg(required = true)]
+        hosts: Vec<String>,
+    },
     /// Recupera un blog de Movable Type del que solo queda el HTML publicado (sin base de datos):
     /// entradas con su dirección de siempre, comentarios (el spam, aparte), categorías e imágenes.
     ImportarHtmlMt {
@@ -162,6 +168,7 @@ async fn main() -> Result<()> {
     anyhow::ensure!(!cfg.ip_key.is_empty(), "falta ZL_IP_KEY (clave para las huellas de IP)");
     geo::configurar(&cfg.ip_key, &cfg.geoip_path);
     db::configurar_comentarios(cfg.comentarios);
+    cdn::configurar(&cfg);
     let db = db::connect(&cfg.database_url).await.context("conectando a MariaDB (ZL_DATABASE_URL)")?;
     std::fs::create_dir_all(&cfg.sites_dir)?;
     match cli.cmd {
@@ -348,6 +355,10 @@ async fn main() -> Result<()> {
                 println!("ya estaba de baja");
             }
         }
+        Cmd::CdnPurgar { hosts } => {
+            anyhow::ensure!(cdn::activo(), "Cloudflare no está configurado (ZL_CF_TOKEN y ZL_CF_ZONE)");
+            hosts.iter().for_each(|h| cdn::host_cambiado(h));
+        }
         Cmd::MakeAdmin { usuario } => {
             let r = sqlx::query("UPDATE users SET is_admin = 1, email_verified = 1 WHERE username = ?")
                 .bind(&usuario)
@@ -357,5 +368,7 @@ async fn main() -> Result<()> {
             println!("{usuario} ahora es administrador");
         }
     }
+    // las purgas de Cloudflare apuntadas al regenerar (en el servidor las manda una tarea)
+    cdn::vaciar().await;
     Ok(())
 }

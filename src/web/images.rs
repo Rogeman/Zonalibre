@@ -96,6 +96,8 @@ pub(super) fn enlazar_en_el_sitio(st: &AppState, blog: &crate::db::Blog, rel: &s
             std::fs::copy(file, &live)?;
         }
     }
+    // por si Cloudflare guardó un 404 de esa dirección (ver cdn.rs)
+    crate::cdn::url_cambiada(&format!("{}/{rel}", st.cfg.blog_url(&blog.name)));
     Ok(())
 }
 
@@ -165,6 +167,7 @@ pub async fn delete(State(st): State<AppState>, Auth(s): Auth, Path((name, id)):
         let _ = std::fs::remove_file(root.join(&blog.name).join(rel_path));
     }
     sqlx::query("DELETE FROM media WHERE id = ?").bind(id).execute(&st.db).await?;
+    crate::cdn::url_cambiada(&format!("{}/{rel}", st.cfg.blog_url(&blog.name)));
     Ok(Redirect::to(&format!("/b/{}/imagenes?ok=imagen-borrada", blog.name)).into_response())
 }
 

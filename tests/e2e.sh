@@ -965,4 +965,13 @@ PY
   ok "importar-html-mt: marca .desde-html para la redirección de www/blog/<nombre>" '[ -f data/sites/htmlviejo/.desde-html ] && [ ! -f data/sites/prueba/.desde-html ]'
   ok "importar-html-mt: importar dos veces no duplica" '$ZL_BIN importar-html-mt $HV htmlviejo 2>/dev/null | grep -q "0 entradas publicadas y 0 borradores nuevos (3 ya estaban)"'
 fi
+# Caché (Cloudflare delante, ver src/cdn.rs): lo del panel no se guarda nunca; los estáticos con versión, para siempre.
+# Las cabeceras de los blogs las pone Apache: se comprueban en producción con tests/cache-cabeceras.sh
+cc(){ curl -s $R -o /dev/null -D - "$@" | tr -d '\r' | grep -i '^cache-control:' | head -1 | cut -d' ' -f2-; }
+ok "caché: panel con sesión -> private, no-store" '[ "$(cc -b $J1 $P/)" = "private, no-store" ]'
+ok "caché: entrar, registro y comentar -> private, no-store o no-store" 'for u in entrar registro comentar/$PID; do c=$(cc $P/$u); case "$c" in *no-store*) ;; *) exit 1;; esac; done'
+ok "caché: /mcp, OAuth y .well-known -> no-store" 'for u in mcp .well-known/oauth-authorization-server .well-known/oauth-protected-resource; do c=$(cc $P/$u); case "$c" in *no-store*) ;; *) exit 1;; esac; done && case "$(cc -X POST $P/oauth/token -d grant_type=x)" in *no-store*) ;; *) false;; esac'
+ok "caché: subida de importar -> no-store" 'case "$(cc -b $J1 -X POST "$P/b/prueba/importar/wordpress/trozo?nombre=a&tam=1&desde=0" --data-binary x)" in *no-store*) ;; *) false;; esac'
+ok "caché: estático con versión -> immutable; sin versión -> 1 hora" '[ "$(cc "$P/static/panel.css?v=abc")" = "public, max-age=31536000, immutable" ] && [ "$(cc $P/static/panel.css)" = "public, max-age=3600" ]'
+ok "caché: la versión solo vale en los estáticos que la llevan en su contenido" '[ "$(cc "$P/static/fuentes.css?v=abc")" = "public, max-age=3600" ]'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

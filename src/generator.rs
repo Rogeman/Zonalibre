@@ -689,6 +689,8 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         std::fs::remove_dir_all(&old)?;
     }
     tracing::info!("blog {} generado ({}): {} entradas en {:?}", blog.name, blog.design, posts.len(), started.elapsed());
+    // la copia de Cloudflare ya no vale (ver cdn.rs)
+    crate::cdn::blog_cambiado(cfg, &blog.name);
     if feed_cambia {
         crate::feeds::avisar_hub(cfg, &blog.name);
     }
@@ -717,6 +719,7 @@ pub fn remove_blog_dir(cfg: &Config, name: &str, legacy: bool) -> Result<()> {
         std::fs::create_dir_all(&d)?;
         std::fs::write(d.join(".borrado"), "")?;
     }
+    crate::cdn::blog_cambiado(cfg, name);
     Ok(())
 }
 
