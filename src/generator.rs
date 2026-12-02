@@ -37,6 +37,9 @@ fn env() -> &'static Environment<'static> {
         e.add_template("post.html", include_str!("../templates/blog/post.html")).unwrap();
         e.add_template("archive.html", include_str!("../templates/blog/archive.html")).unwrap();
         e.add_template("404.html", include_str!("../templates/blog/404.html")).unwrap();
+        e.add_template("galeria-estilo.html", include_str!("../templates/blog/galeria-estilo.html")).unwrap();
+        e.add_template("galeria.html", include_str!("../templates/blog/galeria.html")).unwrap();
+        e.add_template("galerias.html", include_str!("../templates/blog/galerias.html")).unwrap();
         e
     })
 }
@@ -648,6 +651,16 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     }
     let html = env().get_template("archive.html")?.render(context! { ..base_ctx.clone(), ..context! { months => Serde(months) } })?;
     write_og(&tmp, "/archivo/", &html, og)?;
+    // Álbumes de fotos (ver galerias.rs): una página por álbum y un índice
+    let albums = crate::galerias::leer(&cfg.uploads_dir.join(&blog.name));
+    if !albums.is_empty() {
+        for a in &albums {
+            let html = env().get_template("galeria.html")?.render(context! { ..base_ctx.clone(), ..context! { album => Serde(a) } })?;
+            write_og(&tmp, &a.url, &html, og)?;
+        }
+        let html = env().get_template("galerias.html")?.render(context! { ..base_ctx.clone(), ..context! { albums => Serde(&albums) } })?;
+        write_og(&tmp, "/galerias/", &html, og)?;
+    }
     let html = env().get_template("404.html")?.render(base_ctx.clone())?;
     write(&tmp, "/404.html", &html)?;
 

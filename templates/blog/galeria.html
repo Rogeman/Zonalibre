@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ album.titulo }} · Galerías · {{ blog.title }}{% endblock %}
+{% block description %}{{ album.titulo }}: {{ album.fotos|length }} fotos{% endblock %}
+{% block main %}
+{% include "galeria-estilo.html" %}
+<p class="fecha"><a href="/galerias/">Galerías</a></p>
+<h1>{{ album.titulo }}</h1>
+{% if album.descripcion %}<p>{{ album.descripcion }}</p>{% endif %}
+<p class="fecha">{{ album.fotos|length }} fotos</p>
+<ul class="zl-galeria">{% for f in album.fotos %}<li><a href="#f{{ loop.index }}"><img src="{{ f.mini }}" alt="Foto {{ loop.index }}" loading="lazy"></a></li>{% endfor %}</ul>
+{% for f in album.fotos %}<div class="zl-foto" id="f{{ loop.index }}"><a class="zl-cerrar" href="#cerrar" aria-label="Cerrar"></a><img src="{{ f.url }}" alt="Foto {{ loop.index }}" loading="lazy"><nav>{% if not loop.first %}<a href="#f{{ loop.index - 1 }}" aria-label="Anterior">‹</a>{% endif %}<a href="#cerrar">✕</a><a href="{{ f.url }}">original</a>{% if not loop.last %}<a href="#f{{ loop.index + 1 }}" aria-label="Siguiente">›</a>{% endif %}</nav></div>
+{% endfor %}
+{% endblock %}

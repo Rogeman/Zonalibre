@@ -1,0 +1,13 @@
+<style>
+.zl-galeria{list-style:none;padding:0;margin:1em 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px}
+.zl-galeria li{margin:0;padding:0}
+.zl-galeria a{display:block;text-decoration:none}
+.zl-galeria img{display:block;width:100%;height:auto;aspect-ratio:1;object-fit:cover;border-radius:4px}
+.zl-galeria .titulo-album{display:block;font-size:.9em;margin-top:.3em;line-height:1.25}
+.zl-foto{display:none;position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.92);flex-direction:column;align-items:center;justify-content:center}
+.zl-foto:target{display:flex}
+.zl-cerrar{position:absolute;inset:0}
+.zl-foto img{position:relative;max-width:96vw;max-height:82vh;width:auto;height:auto;object-fit:contain}
+.zl-foto nav{position:relative;display:flex;gap:1.6em;margin-top:.8em;align-items:center}
+.zl-foto nav a{color:#fff;text-decoration:none;font-size:1.3em;padding:.2em .4em}
+</style>

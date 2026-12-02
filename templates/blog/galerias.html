@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Galerías · {{ blog.title }}{% endblock %}
+{% block main %}
+{% include "galeria-estilo.html" %}
+<h1>Galerías</h1>
+<ul class="zl-galeria">{% for a in albums %}<li><a href="{{ a.url }}"><img src="{{ a.portada }}" alt="" loading="lazy"><span class="titulo-album">{{ a.titulo }}</span><span class="fecha">{{ a.fotos|length }} fotos</span></a></li>{% endfor %}</ul>
+{% endblock %}

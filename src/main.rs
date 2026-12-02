@@ -8,6 +8,7 @@ mod cdn;
 mod config;
 mod db;
 mod feeds;
+mod galerias;
 mod generator;
 mod geo;
 mod importar;
@@ -163,6 +164,21 @@ enum Cmd {
         #[arg(long)]
         prueba: bool,
     },
+    /// Importa una carpeta de fotos como álbum de un blog: las fotos van a su galería
+    /// (imagenes/galerias/<album>/, con miniaturas) y al generar el blog sale /galerias/<album>/.
+    ImportarAlbum {
+        /// Carpeta con las fotos (no se toca)
+        dir: std::path::PathBuf,
+        blog: String,
+        /// Nombre del álbum en la dirección (por defecto, el de la carpeta)
+        #[arg(long)]
+        album: Option<String>,
+        /// Título (por defecto, el nombre de la carpeta)
+        #[arg(long)]
+        titulo: Option<String>,
+        #[arg(long, default_value = "")]
+        descripcion: String,
+    },
     /// Importa los blogs de Movable Type (base antigua).
     ImportMt {
         /// URL de la base antigua: mysql://usuario:clave@127.0.0.1/ZL_MT_37
@@ -283,6 +299,16 @@ async fn main() -> Result<()> {
                 }
                 println!("Generados {} blogs en {:?}", ids.len(), t.elapsed());
             }
+        }
+        Cmd::ImportarAlbum { dir, blog, album, titulo, descripcion } => {
+            let carpeta = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let slug = album.unwrap_or_else(|| render::slugify(&carpeta));
+            let titulo = titulo.unwrap_or_else(|| galerias::titulo_de(&carpeta));
+            let (n, fuera) = galerias::importar(&cfg, &db, &blog, &dir, &slug, &titulo, &descripcion).await?;
+            for f in &fuera {
+                println!("NO_IMPORTADO\t{f}");
+            }
+            println!("ALBUM\t{slug}\t{n}\t{titulo}");
         }
         Cmd::TraerHome { home, blog, excluir, prueba } => {
             let inf = traer_home::run(&cfg, &db, &traer_home::Opts { home, blog, excluir, prueba }).await?;
