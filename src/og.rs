@@ -493,14 +493,125 @@ pub fn reducir(datos: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
 /// Los GIF (animados) se dejan como están; los vídeos del blog van con su póster (si no lo
 /// tienen, sin imagen: Safari en iOS los pinta negros). Devuelve la URL y si es de un vídeo.
 /// Trabajo de disco y CPU: spawn_blocking.
-pub fn tarjeta(cfg: &Config, nombre: &str, pagina: &str, src: &str, posteres: &Posteres) -> Option<(String, bool)> {
+/// Devuelve (url, es el póster de un vídeo, estilo del <img> para quitar las franjas negras de
+/// los bordes: "" si no tiene).
+pub fn tarjeta(cfg: &Config, nombre: &str, pagina: &str, src: &str, posteres: &Posteres) -> Option<(String, bool, String)> {
+    let raiz = cfg.uploads_dir.join(nombre);
     if crate::generator::es_video(src) {
-        return ruta_de_video(cfg, nombre, pagina, src).and_then(|r| posteres.get(&r)).map(|i| (i.url.clone(), true));
+        let r = ruta_de_video(cfg, nombre, pagina, src)?;
+        let i = posteres.get(&r)?;
+        let f = raiz.join(crate::poster::ruta(&r).trim_start_matches('/'));
+        return Some((i.url.clone(), true, estilo_sin_franjas(&f, &f)));
     }
-    tarjeta_imagen(cfg, nombre, pagina, src).map(|u| (u, false))
+    let (url, fichero) = tarjeta_imagen(cfg, nombre, pagina, src)?;
+    Some((url, false, fichero.map(|(f, a)| estilo_sin_franjas(&f, &a)).unwrap_or_default()))
 }
 
-fn tarjeta_imagen(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<String> {
+/// Franjas negras en los bordes de una imagen (la barra de abajo de una escena de un juego, el
+/// «letterbox» de un vídeo...): en la tarjeta se recorta lo que es imagen, que llena la caja.
+/// Devuelve (ancho, alto, x, y, ancho y alto de lo que queda) si hay franjas.
+pub fn franjas(img: &DynamicImage) -> Option<(u32, u32, u32, u32, u32, u32)> {
+    let rgb = img.to_rgb8();
+    let (w, h) = rgb.dimensions();
+    if w < 16 || h < 16 {
+        return None;
+    }
+    let negro = |x: u32, y: u32| rgb.get_pixel(x, y).0.iter().all(|&c| c <= 24);
+    // casi todo negro (deja pasar algún píxel suelto: un cursor, ruido de JPEG)
+    let fila = |y: u32, x0: u32, x1: u32| (x0..x1).filter(|&x| !negro(x, y)).count() as u32 <= (x1 - x0) / 200;
+    let columna = |x: u32, y0: u32, y1: u32| (y0..y1).filter(|&y| !negro(x, y)).count() as u32 <= (y1 - y0) / 200;
+    let mut arriba = 0;
+    while arriba < h && fila(arriba, 0, w) {
+        arriba += 1;
+    }
+    let mut abajo = h;
+    while abajo > arriba && fila(abajo - 1, 0, w) {
+        abajo -= 1;
+    }
+    if abajo - arriba < h * 2 / 5 {
+        // una foto de noche o un fundido: se deja
+        return None;
+    }
+    let mut izq = 0;
+    while izq < w && columna(izq, arriba, abajo) {
+        izq += 1;
+    }
+    let mut der = w;
+    while der > izq && columna(der - 1, arriba, abajo) {
+        der -= 1;
+    }
+    if der - izq < w * 2 / 5 {
+        return None;
+    }
+    // franjas de menos del 2 % no se notan
+    let (minh, minw) = (h / 50, w / 50);
+    let y0 = if arriba > minh { arriba } else { 0 };
+    let y1 = if h - abajo > minh { abajo } else { h };
+    let x0 = if izq > minw { izq } else { 0 };
+    let x1 = if w - der > minw { der } else { w };
+    if (x0, y0, x1, y1) == (0, 0, w, h) {
+        return None;
+    }
+    Some((w, h, x0, y0, x1 - x0, y1 - y0))
+}
+
+/// El estilo del <img> de la tarjeta (caja de 16/9) para que lo que no es franja la cubra
+/// centrado: "" si no hay franjas. Lo que se ve se apunta en <junto>.franjas (en /compartir) para
+/// no leer la imagen en cada regeneración.
+fn estilo_sin_franjas(f: &Path, junto: &Path) -> String {
+    let apunte = junto.with_extension("franjas");
+    let fecha = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let Some(fi) = fecha(f) else { return String::new() };
+    let leido = if fecha(&apunte).is_some_and(|a| a >= fi) { std::fs::read_to_string(&apunte).ok() } else { None };
+    let texto = match leido {
+        Some(t) => t,
+        None => {
+            let r = std::fs::metadata(f).ok().filter(|m| m.len() <= 20 * 1024 * 1024).and_then(|_| {
+                let mut reader = ImageReader::open(f).ok()?.with_guessed_format().ok()?;
+                let mut limits = Limits::default();
+                limits.max_image_width = Some(4000);
+                limits.max_image_height = Some(4000);
+                limits.max_alloc = Some(96 * 1024 * 1024);
+                reader.limits(limits);
+                reader.decode().ok()
+            });
+            let t = match r.as_ref().and_then(franjas) {
+                Some((w, h, x, y, cw, ch)) => format!("{w} {h} {x} {y} {cw} {ch}"),
+                None => "-".to_string(),
+            };
+            if let Some(d) = apunte.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let _ = std::fs::write(&apunte, &t);
+            t
+        }
+    };
+    let n: Vec<f64> = texto.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    match n[..] {
+        [w, h, x, y, cw, ch] if cw > 0.0 && ch > 0.0 => estilo_recorte(w, h, x, y, cw, ch),
+        _ => String::new(),
+    }
+}
+
+/// Posición y tamaño (en % de la caja de 16/9) de una imagen w×h para que su trozo (x, y, cw, ch)
+/// cubra la caja, centrado
+pub fn estilo_recorte(w: f64, h: f64, x: f64, y: f64, cw: f64, ch: f64) -> String {
+    const A: f64 = 16.0 / 9.0;
+    // en anchos de caja (izquierda y ancho) y altos de caja (arriba y alto)
+    let (izq, arr, an, al) = if cw / ch >= A {
+        // el trozo es más ancho que la caja: llena el alto
+        let an_trozo = cw / ch / A;
+        (-(x / ch) / A - (an_trozo - 1.0) / 2.0, -(y / ch), w / ch / A, h / ch)
+    } else {
+        let al_trozo = ch / cw * A;
+        (-(x / cw), -(y / cw) * A - (al_trozo - 1.0) / 2.0, w / cw, h / cw * A)
+    };
+    format!("position:absolute;max-width:none;left:{:.2}%;top:{:.2}%;width:{:.2}%;height:{:.2}%", izq * 100.0, arr * 100.0, an * 100.0, al * 100.0)
+}
+
+/// (url de la tarjeta, y si es de aquí: el fichero que se enseña y el que da nombre a su apunte
+/// de franjas, en /compartir)
+fn tarjeta_imagen(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option<(String, Option<(PathBuf, PathBuf)>)> {
     match origen_de(cfg, nombre, pagina, src) {
         // de otra web por http: casi todas muertas (y el blog pide https); solo las de sitios
         // que se sabe que también van por https
@@ -508,9 +619,9 @@ fn tarjeta_imagen(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option
             let resto = src.trim().strip_prefix("http://")?;
             let host = resto.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
             let vale = [".ggpht.com", ".googleusercontent.com", ".flickr.com", ".staticflickr.com"].iter().any(|d| host.ends_with(d)) || host == "imgs.xkcd.com";
-            vale.then(|| format!("https://{resto}"))
+            vale.then(|| (format!("https://{resto}"), None))
         }
-        Some(Origen::Hecha(i)) => Some(i.url),
+        Some(Origen::Hecha(i)) => Some((i.url, None)),
         Some(Origen::Fuera(url)) => {
             // de otro blog de zonalibre: se mira si está
             let dominio = format!(".{}", cfg.base_domain.to_ascii_lowercase());
@@ -518,20 +629,25 @@ fn tarjeta_imagen(cfg: &Config, nombre: &str, pagina: &str, src: &str) -> Option
             let (host, ruta) = resto.split_once('/').unwrap_or((resto, ""));
             match host.strip_suffix(dominio.as_str()) {
                 Some(otro) if !otro.is_empty() && !otro.contains('.') && otro != "www" => {
-                    fichero_local(cfg, otro, &decodificar(&format!("/{ruta}")), false).map(|_| url)
+                    fichero_local(cfg, otro, &decodificar(&format!("/{ruta}")), false).map(|_| (url, None))
                 }
-                _ => Some(url),
+                _ => Some((url, None)),
             }
         }
         Some(Origen::Local { ruta, www }) => {
             let f = fichero_local(cfg, nombre, &ruta, www)?;
             let ext = ruta.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-            if ext == "gif" || ext == "svg" {
-                return Some(src.trim().to_string());
+            if ext == "svg" {
+                return Some((src.trim().to_string(), None));
             }
             let copia = ruta_copia(&ruta, www);
-            match copia_reducida(&f, &cfg.uploads_dir.join(nombre).join(copia.trim_start_matches('/'))) {
-                Ok(_) => Some(format!("{}{}", cfg.blog_url(nombre), en_url(&copia))),
+            let destino = cfg.uploads_dir.join(nombre).join(copia.trim_start_matches('/'));
+            if ext == "gif" {
+                // tal cual (se mueve); lo de las franjas, apuntado junto a su copia
+                return Some((src.trim().to_string(), Some((f, destino))));
+            }
+            match copia_reducida(&f, &destino) {
+                Ok(_) => Some((format!("{}{}", cfg.blog_url(nombre), en_url(&copia)), Some((destino.clone(), destino)))),
                 Err(e) => {
                     tracing::debug!("blog {nombre}: tarjeta sin imagen ({ruta}): {e:#}");
                     None
@@ -696,8 +812,8 @@ mod tests {
         std::fs::write(img.join("v.mp4"), b"no es un video").unwrap();
         std::fs::write(img.join("rota.jpg"), b"no es una imagen").unwrap();
         let sin = Posteres::new();
-        let t = |src: &str| tarjeta(&c, "b", "/2021/10/x.html", src, &sin).map(|(u, v)| {
-            assert!(!v);
+        let t = |src: &str| tarjeta(&c, "b", "/2021/10/x.html", src, &sin).map(|(u, v, e)| {
+            assert!(!v && e.is_empty());
             u
         });
         // la foto del móvil, en copia reducida
@@ -713,7 +829,7 @@ mod tests {
         con.insert("/imagenes/2021/10/x/v.mp4".into(), Imagen { url: "https://b.zonalibre.org/compartir/imagenes/2021/10/x/v-mp4.jpg".into(), tam: Some((320, 240)), alt: String::new() });
         assert_eq!(
             tarjeta(&c, "b", "/2021/10/x.html", "https://b.zonalibre.org/imagenes/2021/10/x/v.mp4#t=0.001", &con),
-            Some(("https://b.zonalibre.org/compartir/imagenes/2021/10/x/v-mp4.jpg".into(), true))
+            Some(("https://b.zonalibre.org/compartir/imagenes/2021/10/x/v-mp4.jpg".into(), true, String::new()))
         );
         // y la página lleva el póster en su <video> (el de otra web no)
         let h = r#"<p><video style="max-width:100%" preload="metadata" controls src="/imagenes/2021/10/x/v.mp4#t=0.001"></video><video src="https://otra.com/v.mp4"></video><video poster="/ya.jpg" src="/imagenes/2021/10/x/v.mp4"></video></p>"#;
@@ -776,5 +892,48 @@ mod tests {
         // plantilla sin <html> ni <head>: al principio
         let html = b.en_pagina("/archives/1.html", "<title>T</title>\n<div>x</div>");
         assert!(html.starts_with("<meta property=\"og:title\" content=\"T\">"), "{html}");
+    }
+
+    #[test]
+    fn franjas_negras_fuera() {
+        // escena de 390×255 con la barra negra de abajo (45 px), como las de Lledias
+        let mut img = image::RgbImage::from_pixel(390, 255, image::Rgb([90, 160, 60]));
+        for y in 210..255 {
+            for x in 0..390 {
+                img.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+        let d = DynamicImage::ImageRgb8(img.clone());
+        assert_eq!(franjas(&d), Some((390, 255, 0, 0, 390, 210)));
+        // 390/210 es más ancho que 16/9: llena el alto y se centra a lo ancho
+        let e = estilo_recorte(390.0, 255.0, 0.0, 0.0, 390.0, 210.0);
+        assert_eq!(e, "position:absolute;max-width:none;left:-2.23%;top:-0.00%;width:104.46%;height:121.43%");
+        // sin franjas, o casi todo negro (una foto de noche): nada
+        assert_eq!(franjas(&DynamicImage::ImageRgb8(image::RgbImage::from_pixel(300, 200, image::Rgb([200, 10, 10])))), None);
+        assert_eq!(franjas(&DynamicImage::new_rgb8(300, 200)), None);
+        // un vídeo con «letterbox» arriba y abajo
+        let mut v = image::RgbImage::new(320, 240);
+        for y in 30..210 {
+            for x in 0..320 {
+                v.put_pixel(x, y, image::Rgb([200, 200, 200]));
+            }
+        }
+        assert_eq!(franjas(&DynamicImage::ImageRgb8(v)), Some((320, 240, 0, 30, 320, 180)));
+        // y en la tarjeta: el GIF tal cual, con su estilo (apuntado en /compartir)
+        let dir = std::env::temp_dir().join(format!("zl-franjas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = cfg();
+        c.uploads_dir = dir.join("uploads");
+        c.sites_dir = dir.join("sites");
+        c.legacy_blogs_dir = dir.join("zl/produccion/www/html/blog");
+        let carpeta = c.uploads_dir.join("b/imagenes/2026/11/x");
+        std::fs::create_dir_all(&carpeta).unwrap();
+        d.save(carpeta.join("sala.gif")).unwrap();
+        let t = tarjeta(&c, "b", "/2026/11/x.html", "/imagenes/2026/11/x/sala.gif", &Posteres::new()).unwrap();
+        assert_eq!(t, ("/imagenes/2026/11/x/sala.gif".to_string(), false, e.clone()));
+        assert!(c.uploads_dir.join("b/compartir/imagenes/2026/11/x/sala-gif.franjas").is_file());
+        // la segunda vez, del apunte
+        assert_eq!(tarjeta(&c, "b", "/2026/11/x.html", "/imagenes/2026/11/x/sala.gif", &Posteres::new()).unwrap().2, e);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -175,6 +175,8 @@ struct PostView {
     imagen: String,
     /// la «imagen» es el póster de un vídeo (la tarjeta lleva «▶»)
     imagen_video: bool,
+    /// estilo del <img> de la tarjeta que deja fuera las franjas negras de los bordes
+    imagen_estilo: String,
     /// la «imagen» es el propio vídeo (no hay ffmpeg para hacer su póster): como antes, <video>
     video_crudo: bool,
     comments_enabled: bool,
@@ -304,6 +306,7 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
                 excerpt: excerpt(&p.body_html),
                 imagen: primera_imagen(&p.body_html),
                 imagen_video: es_video(&primera_imagen(&p.body_html)),
+                imagen_estilo: String::new(),
                 video_crudo: es_video(&primera_imagen(&p.body_html)),
                 comments_enabled: db::comentarios_abiertos(&blog, p.comments_enabled, p.published_at),
                 comment_count: *counts.get(&p.id).unwrap_or(&0),
@@ -508,6 +511,7 @@ async fn con_tarjetas(cfg: &Config, nombre: &str, posteres: &crate::og::Posteres
             }
             v.video_crudo = false;
             v.imagen_video = n.as_ref().is_some_and(|x| x.1);
+            v.imagen_estilo = n.as_ref().map(|x| x.2.clone()).unwrap_or_default();
             v.imagen = n.map(|x| x.0).unwrap_or_default();
         }
     }
