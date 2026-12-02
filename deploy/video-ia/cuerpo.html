@@ -1,0 +1,101 @@
+<div id="fondo"></div>
+
+<!-- 0. Presentación -->
+<section class="escena" id="e1" data-a="0" data-b="4.6">
+  <img class="ilus" id="e1i" src="intro.png" style="top:36px;width:560px;height:560px">
+  <div style="position:absolute;left:0;right:0;top:622px">
+    <div class="grande">Tu IA,<br>trabajando en tu blog</div>
+  </div>
+</section>
+
+<!-- Ejemplo 1: entrada con fotos (crear_entrada + subir_imagen) -->
+<section class="escena" id="x1" data-a="4.6" data-b="13.5">
+  <div class="pide"><div class="quien">Tú, a tu IA:</div><div class="frase" id="x1f"></div>
+    <div class="adjuntos" id="x1adj"><img src="covadonga.png"><img src="sidra.png"><img src="asturias.png"></div></div>
+  <div class="herr2" id="x1h" style="top:330px">🔌 zonalibre: publicando la entrada…</div>
+  <div class="etq antes" id="x1ea" style="top:395px">Antes</div><div class="etq despues" id="x1ed" style="top:395px">Después</div>
+  <div class="blogmini" style="top:390px">
+    <div class="titulo"><i></i><i></i><i></i><span>miblogdeviajes.zonalibre.org</span></div>
+    <div class="cab" style="background:linear-gradient(135deg,#3e5a43,#6b8a5e);height:118px;padding:20px 34px"><h2 style="font-size:36px">Mi blog de viajes</h2></div>
+    <div class="cuerpo" style="position:relative;height:300px;overflow:hidden">
+      <div id="x1nuevo" style="position:absolute;left:34px;right:34px;top:22px">
+        <div class="post-t">Mi viaje a Asturias</div><div class="post-f">Hoy</div>
+        <div class="fotos"><img src="asturias.png"><img src="covadonga.png"><img src="sidra.png"></div>
+      </div>
+      <div id="x1viejo" style="position:absolute;left:34px;right:34px;top:22px">
+        <div class="post-t">Unos días en Cádiz</div><div class="post-f">Hace un mes</div>
+        <div class="linea"></div><div class="linea" style="width:90%"></div><div class="linea" style="width:70%"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Ejemplo 2: colores otoñales (cambiar_aspecto) -->
+<section class="escena" id="x2" data-a="13.5" data-b="22">
+  <div class="pide"><div class="quien">Tú, a tu IA:</div><div class="frase" id="x2f"></div></div>
+  <div class="herr2" id="x2h" style="top:230px">🔌 zonalibre: cambiando el aspecto…</div>
+  <div class="etq antes" id="x2ea" style="top:300px">Antes</div><div class="etq despues" id="x2ed" style="top:300px">Después</div>
+  <div class="blogmini" id="x2b" style="top:295px">
+    <div class="titulo"><i></i><i></i><i></i><span>miblogdeviajes.zonalibre.org</span></div>
+    <div class="cab" id="x2cab"><h2>Mi blog de viajes</h2><p>Lo que voy viendo por ahí</p></div>
+    <div class="cuerpo" id="x2cuerpo" style="height:330px">
+      <div class="post-t" id="x2t">Mi viaje a Asturias</div><div class="post-f">Hoy</div>
+      <div class="linea x2l"></div><div class="linea x2l" style="width:92%"></div><div class="linea x2l" style="width:80%"></div>
+      <div style="margin-top:22px;font-size:22px;font-weight:700" id="x2en">Seguir leyendo →</div>
+    </div>
+  </div>
+</section>
+
+<!-- Ejemplo 3: foto del perro de cabecera (subir_imagen + cambiar_aspecto cabecera_imagen) -->
+<section class="escena" id="x3" data-a="22" data-b="30.5">
+  <div class="pide"><div class="quien">Tú, a tu IA:</div><div class="frase" id="x3f"></div>
+    <div class="adjuntos" id="x3adj"><img src="perro.png" style="width:190px"></div></div>
+  <div class="herr2" id="x3h" style="top:330px">🔌 zonalibre: subiendo la foto y poniéndola de cabecera…</div>
+  <div class="etq antes" id="x3ea" style="top:395px">Antes</div><div class="etq despues" id="x3ed" style="top:395px">Después</div>
+  <div class="blogmini" style="top:390px">
+    <div class="titulo"><i></i><i></i><i></i><span>miblogdeviajes.zonalibre.org</span></div>
+    <div class="cab" style="height:230px;background:linear-gradient(135deg,#3e5a43,#6b8a5e);padding:0">
+      <div id="x3foto" style="position:absolute;inset:0;background:url(perro.png) center/cover;clip-path:inset(0 100% 0 0)"></div>
+      <div style="position:absolute;left:34px;top:34px;text-shadow:0 2px 10px rgba(0,0,0,.45)"><h2>Mi blog de viajes</h2><p>Lo que voy viendo por ahí</p></div>
+    </div>
+    <div class="cuerpo" style="height:200px"><div class="post-t">Mi viaje a Asturias</div><div class="linea"></div><div class="linea" style="width:85%"></div></div>
+  </div>
+</section>
+
+<!-- Ejemplo 4: responder comentarios (listar_comentarios + responder_comentario) -->
+<section class="escena" id="x4" data-a="30.5" data-b="39">
+  <div class="pide"><div class="quien">Tú, a tu IA:</div><div class="frase" id="x4f"></div></div>
+  <div class="herr2" id="x4h" style="top:230px">🔌 zonalibre: respondiendo comentarios…</div>
+  <div class="blogmini" style="top:295px">
+    <div class="titulo"><i></i><i></i><i></i><span>Comentarios de «Mi viaje a Asturias»</span></div>
+    <div class="cuerpo">
+      <div class="com"><b>Marisa</b><span class="est" id="c1e">Pendiente</span><br>¡Qué fotos más bonitas! Me han entrado ganas de ir.<div class="resp" id="c1r"><b>Tú:</b> ¡Gracias, Marisa! Ve en primavera, que está todo verde.</div></div>
+      <div class="com"><b>Antonio</b><span class="est" id="c2e">Pendiente</span><br>¿Qué sidrería nos recomiendas?<div class="resp" id="c2r"><b>Tú:</b> ¡Gracias por leerme, Antonio! Te paso el nombre en la próxima entrada.</div></div>
+      <div class="com"><b>Lucía</b><span class="est" id="c3e">Pendiente</span><br>Covadonga con niebla es precioso.<div class="resp" id="c3r"><b>Tú:</b> ¡Verdad que sí, Lucía! Un abrazo.</div></div>
+    </div>
+  </div>
+</section>
+
+PASOS_AQUI
+
+<!-- Repaso: todo lo que puede hacer -->
+<section class="escena" id="r1" data-a="65" data-b="73">
+  <div class="tarjetas">
+    <div class="tarjeta" id="t1"><div class="img" style="background-image:url(asturias.png)"></div><div class="pie">✍️ Escribe tus entradas</div></div>
+    <div class="tarjeta" id="t2"><div class="img" style="background:linear-gradient(135deg,#a4471f,#d08a35 60%,#f2e3c6)"></div><div class="pie">🍂 Cambia los colores</div></div>
+    <div class="tarjeta" id="t3"><div class="img" style="background-image:url(perro.png)"></div><div class="pie">🖼️ Pone tu cabecera</div></div>
+    <div class="tarjeta" id="t4"><div class="img" style="background:#faf6ef;display:flex;align-items:center;justify-content:center;font-size:110px">💬</div><div class="pie">💛 Contesta comentarios</div></div>
+  </div>
+</section>
+
+<!-- Final -->
+<section class="escena" id="e9" data-a="73" data-b="80">
+  <img class="ilus" src="fin.png" style="top:30px;width:560px;height:560px">
+  <div style="position:absolute;left:0;right:0;top:600px">
+    <div class="grande" style="font-size:56px">Tu IA solo ve tu blog.</div>
+    <div class="medio">Y la desconectas cuando quieras.</div>
+  </div>
+</section>
+
+<div id="onda"></div><div id="dedo"></div>
+<div id="sub"></div>

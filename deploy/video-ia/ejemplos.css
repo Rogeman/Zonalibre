@@ -1,0 +1,27 @@
+/* ejemplos: lo que pides (bocadillo) y lo que pasa en el blog (antes → después) */
+.pide{position:absolute;left:90px;right:90px;top:46px;background:#fff;border-radius:26px;box-shadow:0 14px 40px rgba(60,40,20,.16);padding:22px 28px}
+.pide .quien{font-size:22px;color:#8a867c;font-weight:600;margin-bottom:8px}
+.pide .frase{font-size:36px;line-height:1.25;font-weight:650;min-height:46px}
+.adjuntos{display:flex;gap:12px;margin-top:14px}
+.adjuntos img{width:96px;height:96px;object-fit:cover;border-radius:12px;opacity:0}
+.herr2{position:absolute;left:90px;font-size:24px;color:#55524b;background:#fff;border-radius:999px;padding:8px 18px;box-shadow:0 6px 18px rgba(0,0,0,.08);opacity:0}
+.blogmini{position:absolute;left:90px;right:90px;bottom:220px;background:#fff;border-radius:22px;box-shadow:0 20px 50px rgba(60,40,20,.2);overflow:hidden}
+.blogmini .titulo{height:46px;font-size:20px}
+.blogmini .cab{height:150px;padding:28px 34px;color:#fff;position:relative;background-size:cover;background-position:center}
+.blogmini .cab h2{font-size:42px;position:relative}.blogmini .cab p{font-size:22px;opacity:.9;position:relative}
+.blogmini .cuerpo{padding:22px 34px}
+.etq{position:absolute;right:110px;font-size:24px;font-weight:800;padding:8px 18px;border-radius:999px;color:#fff;z-index:5}
+.etq.antes{background:#8a867c}.etq.despues{background:#2f7a3d}
+.post-t{font-size:32px;font-weight:700}.post-f{font-size:18px;color:#8a867c;margin:2px 0 12px}
+.fotos{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}.fotos img{width:100%;height:150px;object-fit:cover;border-radius:10px}
+.com{border:1px solid #e9e4d8;border-radius:14px;padding:12px 18px;margin-bottom:10px;font-size:22px;position:relative}
+.com b{font-size:20px}.com .est{position:absolute;right:14px;top:12px;font-size:17px;font-weight:700;padding:3px 12px;border-radius:999px;background:#f3d9a6;color:#7a5200}
+.com .est.ok{background:#cfe8d4;color:#22602f}
+.resp{margin:8px 0 0 24px;padding:8px 14px;border-left:4px solid #b2412e;background:#faf6ef;border-radius:0 10px 10px 0;font-size:20px;opacity:0;max-height:0;overflow:hidden}
+.tarjetas{position:absolute;left:90px;right:90px;top:70px;display:grid;grid-template-columns:1fr 1fr;gap:26px}
+.tarjeta{height:330px;background:#fff;border-radius:22px;box-shadow:0 14px 40px rgba(60,40,20,.16);overflow:hidden;opacity:0;display:flex;flex-direction:column}
+.tarjeta .img{flex:1;background-size:cover;background-position:center}
+.tarjeta .pie{padding:14px 20px;font-size:26px;font-weight:700}
+.blogmini .titulo{display:flex;align-items:center;gap:10px;padding:0 22px;background:#f4f1ea;border-bottom:1px solid #e4dfd3;font-weight:600;color:#55524b}
+.blogmini .titulo i{width:13px;height:13px;border-radius:50%;background:#e1dbcd;display:inline-block}
+.blogmini .titulo span{margin-left:10px}

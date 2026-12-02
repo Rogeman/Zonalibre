@@ -1,0 +1,83 @@
+<!-- 2. Panel: Mis blogs -->
+<section class="escena" id="e2" data-a="39" data-b="43.5">
+  <div class="ventana" id="e2v">
+    <div class="titulo"><i></i><i></i><i></i><span>panel.zonalibre.org</span></div>
+    <div class="zl-barra"><img src="marca-claro.png" alt=""><a>Mis blogs</a><a>+ Blog</a></div>
+    <div class="zl-cont">
+      <div class="zl-fila"><div class="zl-h1">Mis blogs</div><div class="pildora" id="b-ia">🤖 Conecta tu IA</div></div>
+      <div class="zl-tabla"><div><b>Mi blog de viajes</b></div><div><b>Recetas de la abuela</b></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3. Copiar la dirección -->
+<section class="escena" id="e3" data-a="43.5" data-b="47.5">
+  <div class="ventana">
+    <div class="titulo"><i></i><i></i><i></i><span>panel.zonalibre.org</span></div>
+    <div class="zl-cont">
+      <div class="zl-h1" style="margin-bottom:20px">🤖 Conecta tu IA</div>
+      <div class="zl-carta">
+        <div style="font-size:30px;font-weight:700;margin-bottom:8px">Tu dirección de zonalibre</div>
+        <div style="font-size:24px;color:#6b6c66;margin-bottom:20px">Tu IA la necesita para encontrarte.</div>
+        <div style="display:flex;gap:16px;align-items:center"><div class="url">https://panel.zonalibre.org/mcp</div></div>
+        <div style="margin-top:24px"><div class="boton" id="b-copiar" style="width:100%">Copiar</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. Claude: Conectores, + -->
+<section class="escena" id="e4" data-a="47.5" data-b="53">
+  <div class="ventana">
+    <div class="titulo"><i></i><i></i><i></i><span>Claude</span></div>
+    <div class="ia-lado"><div>Chats</div><div>Proyectos</div><div id="lado-con">Conectores</div></div>
+    <div class="ia-main">
+      <div class="miga">Personalizar ›</div>
+      <div class="zl-fila"><div class="ia-h">Conectores</div><div class="mas" id="b-mas">+</div></div>
+      <div class="vacio-lista">Aquí aparecen los servicios que conectas.</div>
+      <div class="menu" id="menu"><div>Buscar conectores</div><div id="m-perso">Añadir conector personalizado</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. Nombre y dirección -->
+<section class="escena" id="e5" data-a="53" data-b="58.5">
+  <div class="ventana">
+    <div class="titulo"><i></i><i></i><i></i><span>Claude</span></div>
+    <div class="ia-lado"><div>Chats</div><div>Proyectos</div><div class="sel">Conectores</div></div>
+  </div>
+  <div class="modal" id="modal">
+    <h3>Añadir conector personalizado</h3>
+    <div class="campo"><label>Nombre</label><div class="in" id="in-nombre"></div></div>
+    <div class="campo"><label>Dirección (URL)</label><div class="in" id="in-url" style="font-size:25px"></div></div>
+    <div class="pegar" id="pegar" style="left:300px;top:250px">Pegar</div>
+    <div style="display:flex;justify-content:flex-end;gap:16px;margin-top:10px"><div class="boton gris">Cancelar</div><div class="boton" id="b-anadir">Añadir</div></div>
+  </div>
+</section>
+
+<!-- 6. Conectar y Autorizar -->
+<section class="escena" id="e6" data-a="58.5" data-b="65">
+  <div class="ventana" id="e6a">
+    <div class="titulo"><i></i><i></i><i></i><span>Claude</span></div>
+    <div class="ia-lado"><div>Chats</div><div>Proyectos</div><div class="sel">Conectores</div></div>
+    <div class="ia-main">
+      <div class="miga">Personalizar ›</div>
+      <div class="ia-h">Conectores</div>
+      <div class="conector"><div>zonalibre <span class="chip">Personalizado</span><small>panel.zonalibre.org/mcp</small></div><div class="boton" id="b-conectar">Conectar</div></div>
+    </div>
+  </div>
+  <div class="ventana" id="e6b" style="opacity:0">
+    <div class="titulo"><i></i><i></i><i></i><span>panel.zonalibre.org</span></div>
+    <div class="zl-cont">
+      <div class="zl-carta">
+        <div style="font-size:38px;font-weight:700;margin-bottom:12px">Conectar «Claude»</div>
+        <div style="font-size:26px;color:#4a4a44;margin-bottom:22px">Claude quiere trabajar con uno de tus blogs.</div>
+        <div style="font-size:24px;font-weight:700;margin-bottom:8px">Blog</div>
+        <div class="campo"><div class="in" style="font-family:inherit">Mi blog de viajes ▾</div></div>
+        <div style="font-size:25px;line-height:1.7;color:#33332e">☑ Escribir y editar entradas<br>☑ Moderar y responder comentarios<br>☑ Cambiar el aspecto</div>
+        <div style="display:flex;gap:16px;margin-top:22px"><div class="boton" id="b-autorizar">Autorizar</div><div class="boton gris">Cancelar</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+

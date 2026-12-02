@@ -1,6 +1,6 @@
 # Colchón musical suave hecho a mano (senos con armónicos suaves): libre de derechos.
 import math, wave, struct, sys
-SR=32000; DUR=66.0
+SR=32000; DUR=80.0
 def f(n): return 440*2**((n-69)/12)
 # Do - La m - Fa - Sol, 4 s cada acorde, notas graves y suaves
 acordes=[[48,55,60,64],[45,52,57,60],[41,48,53,57],[43,50,55,59]]

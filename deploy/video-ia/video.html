@@ -79,19 +79,114 @@ html,body{width:1080px;height:1080px;overflow:hidden;background:#f3ecdf;font-fam
 .medio{font-size:38px;text-align:center;color:#6b4a3a;margin-top:18px;font-weight:600}
 .ilus{position:absolute;left:50%;transform:translateX(-50%);border-radius:40px}
 .confeti{position:absolute;width:16px;height:26px;border-radius:4px;opacity:0}
+/* ejemplos: lo que pides (bocadillo) y lo que pasa en el blog (antes → después) */
+.pide{position:absolute;left:90px;right:90px;top:46px;background:#fff;border-radius:26px;box-shadow:0 14px 40px rgba(60,40,20,.16);padding:22px 28px}
+.pide .quien{font-size:22px;color:#8a867c;font-weight:600;margin-bottom:8px}
+.pide .frase{font-size:36px;line-height:1.25;font-weight:650;min-height:46px}
+.adjuntos{display:flex;gap:12px;margin-top:14px}
+.adjuntos img{width:96px;height:96px;object-fit:cover;border-radius:12px;opacity:0}
+.herr2{position:absolute;left:90px;font-size:24px;color:#55524b;background:#fff;border-radius:999px;padding:8px 18px;box-shadow:0 6px 18px rgba(0,0,0,.08);opacity:0}
+.blogmini{position:absolute;left:90px;right:90px;bottom:220px;background:#fff;border-radius:22px;box-shadow:0 20px 50px rgba(60,40,20,.2);overflow:hidden}
+.blogmini .titulo{height:46px;font-size:20px}
+.blogmini .cab{height:150px;padding:28px 34px;color:#fff;position:relative;background-size:cover;background-position:center}
+.blogmini .cab h2{font-size:42px;position:relative}.blogmini .cab p{font-size:22px;opacity:.9;position:relative}
+.blogmini .cuerpo{padding:22px 34px}
+.etq{position:absolute;right:110px;font-size:24px;font-weight:800;padding:8px 18px;border-radius:999px;color:#fff;z-index:5}
+.etq.antes{background:#8a867c}.etq.despues{background:#2f7a3d}
+.post-t{font-size:32px;font-weight:700}.post-f{font-size:18px;color:#8a867c;margin:2px 0 12px}
+.fotos{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}.fotos img{width:100%;height:150px;object-fit:cover;border-radius:10px}
+.com{border:1px solid #e9e4d8;border-radius:14px;padding:12px 18px;margin-bottom:10px;font-size:22px;position:relative}
+.com b{font-size:20px}.com .est{position:absolute;right:14px;top:12px;font-size:17px;font-weight:700;padding:3px 12px;border-radius:999px;background:#f3d9a6;color:#7a5200}
+.com .est.ok{background:#cfe8d4;color:#22602f}
+.resp{margin:8px 0 0 24px;padding:8px 14px;border-left:4px solid #b2412e;background:#faf6ef;border-radius:0 10px 10px 0;font-size:20px;opacity:0;max-height:0;overflow:hidden}
+.tarjetas{position:absolute;left:90px;right:90px;top:70px;display:grid;grid-template-columns:1fr 1fr;gap:26px}
+.tarjeta{height:330px;background:#fff;border-radius:22px;box-shadow:0 14px 40px rgba(60,40,20,.16);overflow:hidden;opacity:0;display:flex;flex-direction:column}
+.tarjeta .img{flex:1;background-size:cover;background-position:center}
+.tarjeta .pie{padding:14px 20px;font-size:26px;font-weight:700}
+.blogmini .titulo{display:flex;align-items:center;gap:10px;padding:0 22px;background:#f4f1ea;border-bottom:1px solid #e4dfd3;font-weight:600;color:#55524b}
+.blogmini .titulo i{width:13px;height:13px;border-radius:50%;background:#e1dbcd;display:inline-block}
+.blogmini .titulo span{margin-left:10px}
 </style></head><body>
 <div id="fondo"></div>
 
-<!-- 1. Presentación -->
-<section class="escena" id="e1" data-a="0" data-b="5.6">
+<!-- 0. Presentación -->
+<section class="escena" id="e1" data-a="0" data-b="4.6">
   <img class="ilus" id="e1i" src="intro.png" style="top:36px;width:560px;height:560px">
   <div style="position:absolute;left:0;right:0;top:622px">
-    <div class="grande">Conecta tu IA<br>a tu blog</div>
+    <div class="grande">Tu IA,<br>trabajando en tu blog</div>
+  </div>
+</section>
+
+<!-- Ejemplo 1: entrada con fotos (crear_entrada + subir_imagen) -->
+<section class="escena" id="x1" data-a="4.6" data-b="13.5">
+  <div class="pide"><div class="quien">Tú, a tu IA:</div><div class="frase" id="x1f"></div>
+    <div class="adjuntos" id="x1adj"><img src="covadonga.png"><img src="sidra.png"><img src="asturias.png"></div></div>
+  <div class="herr2" id="x1h" style="top:330px">🔌 zonalibre: publicando la entrada…</div>
+  <div class="etq antes" id="x1ea" style="top:395px">Antes</div><div class="etq despues" id="x1ed" style="top:395px">Después</div>
+  <div class="blogmini" style="top:390px">
+    <div class="titulo"><i></i><i></i><i></i><span>miblogdeviajes.zonalibre.org</span></div>
+    <div class="cab" style="background:linear-gradient(135deg,#3e5a43,#6b8a5e);height:118px;padding:20px 34px"><h2 style="font-size:36px">Mi blog de viajes</h2></div>
+    <div class="cuerpo" style="position:relative;height:300px;overflow:hidden">
+      <div id="x1nuevo" style="position:absolute;left:34px;right:34px;top:22px">
+        <div class="post-t">Mi viaje a Asturias</div><div class="post-f">Hoy</div>
+        <div class="fotos"><img src="asturias.png"><img src="covadonga.png"><img src="sidra.png"></div>
+      </div>
+      <div id="x1viejo" style="position:absolute;left:34px;right:34px;top:22px">
+        <div class="post-t">Unos días en Cádiz</div><div class="post-f">Hace un mes</div>
+        <div class="linea"></div><div class="linea" style="width:90%"></div><div class="linea" style="width:70%"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Ejemplo 2: colores otoñales (cambiar_aspecto) -->
+<section class="escena" id="x2" data-a="13.5" data-b="22">
+  <div class="pide"><div class="quien">Tú, a tu IA:</div><div class="frase" id="x2f"></div></div>
+  <div class="herr2" id="x2h" style="top:230px">🔌 zonalibre: cambiando el aspecto…</div>
+  <div class="etq antes" id="x2ea" style="top:300px">Antes</div><div class="etq despues" id="x2ed" style="top:300px">Después</div>
+  <div class="blogmini" id="x2b" style="top:295px">
+    <div class="titulo"><i></i><i></i><i></i><span>miblogdeviajes.zonalibre.org</span></div>
+    <div class="cab" id="x2cab"><h2>Mi blog de viajes</h2><p>Lo que voy viendo por ahí</p></div>
+    <div class="cuerpo" id="x2cuerpo" style="height:330px">
+      <div class="post-t" id="x2t">Mi viaje a Asturias</div><div class="post-f">Hoy</div>
+      <div class="linea x2l"></div><div class="linea x2l" style="width:92%"></div><div class="linea x2l" style="width:80%"></div>
+      <div style="margin-top:22px;font-size:22px;font-weight:700" id="x2en">Seguir leyendo →</div>
+    </div>
+  </div>
+</section>
+
+<!-- Ejemplo 3: foto del perro de cabecera (subir_imagen + cambiar_aspecto cabecera_imagen) -->
+<section class="escena" id="x3" data-a="22" data-b="30.5">
+  <div class="pide"><div class="quien">Tú, a tu IA:</div><div class="frase" id="x3f"></div>
+    <div class="adjuntos" id="x3adj"><img src="perro.png" style="width:190px"></div></div>
+  <div class="herr2" id="x3h" style="top:330px">🔌 zonalibre: subiendo la foto y poniéndola de cabecera…</div>
+  <div class="etq antes" id="x3ea" style="top:395px">Antes</div><div class="etq despues" id="x3ed" style="top:395px">Después</div>
+  <div class="blogmini" style="top:390px">
+    <div class="titulo"><i></i><i></i><i></i><span>miblogdeviajes.zonalibre.org</span></div>
+    <div class="cab" style="height:230px;background:linear-gradient(135deg,#3e5a43,#6b8a5e);padding:0">
+      <div id="x3foto" style="position:absolute;inset:0;background:url(perro.png) center/cover;clip-path:inset(0 100% 0 0)"></div>
+      <div style="position:absolute;left:34px;top:34px;text-shadow:0 2px 10px rgba(0,0,0,.45)"><h2>Mi blog de viajes</h2><p>Lo que voy viendo por ahí</p></div>
+    </div>
+    <div class="cuerpo" style="height:200px"><div class="post-t">Mi viaje a Asturias</div><div class="linea"></div><div class="linea" style="width:85%"></div></div>
+  </div>
+</section>
+
+<!-- Ejemplo 4: responder comentarios (listar_comentarios + responder_comentario) -->
+<section class="escena" id="x4" data-a="30.5" data-b="39">
+  <div class="pide"><div class="quien">Tú, a tu IA:</div><div class="frase" id="x4f"></div></div>
+  <div class="herr2" id="x4h" style="top:230px">🔌 zonalibre: respondiendo comentarios…</div>
+  <div class="blogmini" style="top:295px">
+    <div class="titulo"><i></i><i></i><i></i><span>Comentarios de «Mi viaje a Asturias»</span></div>
+    <div class="cuerpo">
+      <div class="com"><b>Marisa</b><span class="est" id="c1e">Pendiente</span><br>¡Qué fotos más bonitas! Me han entrado ganas de ir.<div class="resp" id="c1r"><b>Tú:</b> ¡Gracias, Marisa! Ve en primavera, que está todo verde.</div></div>
+      <div class="com"><b>Antonio</b><span class="est" id="c2e">Pendiente</span><br>¿Qué sidrería nos recomiendas?<div class="resp" id="c2r"><b>Tú:</b> ¡Gracias por leerme, Antonio! Te paso el nombre en la próxima entrada.</div></div>
+      <div class="com"><b>Lucía</b><span class="est" id="c3e">Pendiente</span><br>Covadonga con niebla es precioso.<div class="resp" id="c3r"><b>Tú:</b> ¡Verdad que sí, Lucía! Un abrazo.</div></div>
+    </div>
   </div>
 </section>
 
 <!-- 2. Panel: Mis blogs -->
-<section class="escena" id="e2" data-a="5.6" data-b="12">
+<section class="escena" id="e2" data-a="39" data-b="43.5">
   <div class="ventana" id="e2v">
     <div class="titulo"><i></i><i></i><i></i><span>panel.zonalibre.org</span></div>
     <div class="zl-barra"><img src="marca-claro.png" alt=""><a>Mis blogs</a><a>+ Blog</a></div>
@@ -103,7 +198,7 @@ html,body{width:1080px;height:1080px;overflow:hidden;background:#f3ecdf;font-fam
 </section>
 
 <!-- 3. Copiar la dirección -->
-<section class="escena" id="e3" data-a="12" data-b="19">
+<section class="escena" id="e3" data-a="43.5" data-b="47.5">
   <div class="ventana">
     <div class="titulo"><i></i><i></i><i></i><span>panel.zonalibre.org</span></div>
     <div class="zl-cont">
@@ -119,7 +214,7 @@ html,body{width:1080px;height:1080px;overflow:hidden;background:#f3ecdf;font-fam
 </section>
 
 <!-- 4. Claude: Conectores, + -->
-<section class="escena" id="e4" data-a="19" data-b="26.5">
+<section class="escena" id="e4" data-a="47.5" data-b="53">
   <div class="ventana">
     <div class="titulo"><i></i><i></i><i></i><span>Claude</span></div>
     <div class="ia-lado"><div>Chats</div><div>Proyectos</div><div id="lado-con">Conectores</div></div>
@@ -133,7 +228,7 @@ html,body{width:1080px;height:1080px;overflow:hidden;background:#f3ecdf;font-fam
 </section>
 
 <!-- 5. Nombre y dirección -->
-<section class="escena" id="e5" data-a="26.5" data-b="34">
+<section class="escena" id="e5" data-a="53" data-b="58.5">
   <div class="ventana">
     <div class="titulo"><i></i><i></i><i></i><span>Claude</span></div>
     <div class="ia-lado"><div>Chats</div><div>Proyectos</div><div class="sel">Conectores</div></div>
@@ -148,7 +243,7 @@ html,body{width:1080px;height:1080px;overflow:hidden;background:#f3ecdf;font-fam
 </section>
 
 <!-- 6. Conectar y Autorizar -->
-<section class="escena" id="e6" data-a="34" data-b="43">
+<section class="escena" id="e6" data-a="58.5" data-b="65">
   <div class="ventana" id="e6a">
     <div class="titulo"><i></i><i></i><i></i><span>Claude</span></div>
     <div class="ia-lado"><div>Chats</div><div>Proyectos</div><div class="sel">Conectores</div></div>
@@ -173,36 +268,20 @@ html,body{width:1080px;height:1080px;overflow:hidden;background:#f3ecdf;font-fam
   </div>
 </section>
 
-<!-- 7. Pedirle algo -->
-<section class="escena" id="e7" data-a="43" data-b="52.5">
-  <div class="ventana">
-    <div class="titulo"><i></i><i></i><i></i><span>Claude</span></div>
-    <div class="chat">
-      <div class="burbuja yo" id="msg-yo">Escribe una entrada sobre mi viaje a Asturias con estas notas: Covadonga, sidra y el mar.</div>
-      <div class="herr" id="herr">🔌 zonalibre · crear entrada</div>
-      <div class="puntos" id="puntos">•••</div>
-      <div class="burbuja ia" id="msg-ia">¡Hecho! Ya está publicada en tu blog: «Mi viaje a Asturias».</div>
-      <div class="caja" id="caja"><span id="texto-caja"></span><span class="caret" id="caret2"></span><div class="enviar" id="b-enviar">↑</div></div>
-    </div>
+
+
+<!-- Repaso: todo lo que puede hacer -->
+<section class="escena" id="r1" data-a="65" data-b="73">
+  <div class="tarjetas">
+    <div class="tarjeta" id="t1"><div class="img" style="background-image:url(asturias.png)"></div><div class="pie">✍️ Escribe tus entradas</div></div>
+    <div class="tarjeta" id="t2"><div class="img" style="background:linear-gradient(135deg,#a4471f,#d08a35 60%,#f2e3c6)"></div><div class="pie">🍂 Cambia los colores</div></div>
+    <div class="tarjeta" id="t3"><div class="img" style="background-image:url(perro.png)"></div><div class="pie">🖼️ Pone tu cabecera</div></div>
+    <div class="tarjeta" id="t4"><div class="img" style="background:#faf6ef;display:flex;align-items:center;justify-content:center;font-size:110px">💬</div><div class="pie">💛 Contesta comentarios</div></div>
   </div>
 </section>
 
-<!-- 8. Aparece en el blog -->
-<section class="escena" id="e8" data-a="52.5" data-b="59">
-  <div class="ventana" id="e8v">
-    <div class="titulo"><i></i><i></i><i></i><span>miblogdeviajes.zonalibre.org</span></div>
-    <div class="blog-cab"><h2>Mi blog de viajes</h2><p>Lo que voy viendo por ahí</p></div>
-    <div class="entrada">
-      <h1>Mi viaje a Asturias</h1>
-      <div class="fecha">Hoy</div>
-      <img src="asturias.png" alt="">
-      <div class="linea"></div><div class="linea" style="width:85%"></div>
-    </div>
-  </div>
-</section>
-
-<!-- 9. Final -->
-<section class="escena" id="e9" data-a="59" data-b="66">
+<!-- Final -->
+<section class="escena" id="e9" data-a="73" data-b="80">
   <img class="ilus" src="fin.png" style="top:30px;width:560px;height:560px">
   <div style="position:absolute;left:0;right:0;top:600px">
     <div class="grande" style="font-size:56px">Tu IA solo ve tu blog.</div>
@@ -212,41 +291,40 @@ html,body{width:1080px;height:1080px;overflow:hidden;background:#f3ecdf;font-fam
 
 <div id="onda"></div><div id="dedo"></div>
 <div id="sub"></div>
-
 <script>
 // Subtítulos (los mismos que la pista VTT)
 const SUBS = [
-  [0.3, 5.4, "Tu IA puede escribir en tu blog.<br>Te enseñamos a conectarla."],
-  [5.8, 11.8, "<b>1.</b> Entra en el panel de zonalibre<br>y pulsa <b>«Conecta tu IA»</b>."],
-  [12.2, 18.8, "<b>2.</b> Pulsa <b>«Copiar»</b>.<br>Ya tienes tu dirección."],
-  [19.2, 26.3, "<b>3.</b> En Claude, ve a <b>Conectores</b>.<br>Pulsa <b>+</b> y <b>«Añadir conector personalizado»</b>."],
-  [26.7, 33.8, "<b>4.</b> Escribe <b>zonalibre</b>, pega la dirección<br>y pulsa <b>«Añadir»</b>."],
-  [34.2, 42.8, "<b>5.</b> Pulsa <b>«Conectar»</b>.<br>Elige tu blog y pulsa <b>«Autorizar»</b>."],
-  [43.2, 52.3, "<b>6.</b> ¡Listo! Ahora pídele lo que quieras."],
-  [52.7, 58.8, "Y la entrada aparece en tu blog."],
-  [59.2, 65.8, "Pruébalo: en el panel, <b>«Conecta tu IA»</b>."],
+  [0.3, 4.4, "Tu IA puede trabajar en tu blog.<br>Mira lo que puede hacer."],
+  [4.8, 13.3, "Le pides una entrada con tus fotos…<br><b>y aparece publicada.</b>"],
+  [13.7, 21.8, "Le pides colores otoñales…<br><b>y tu blog cambia de aspecto.</b>"],
+  [22.2, 30.3, "Le das una foto de tu perro…<br><b>y la pone de cabecera.</b>"],
+  [30.7, 38.8, "Le pides que conteste los comentarios…<br><b>y quedan respondidos.</b>"],
+  [39.2, 43.3, "Conectarla es fácil. <b>1.</b> En el panel,<br>pulsa <b>«Conecta tu IA»</b>."],
+  [43.6, 47.3, "<b>2.</b> Pulsa <b>«Copiar»</b>."],
+  [47.6, 52.8, "<b>3.</b> En Claude, ve a <b>Conectores</b>.<br>Pulsa <b>+</b> y <b>«Añadir conector personalizado»</b>."],
+  [53.1, 58.3, "<b>4.</b> Escribe <b>zonalibre</b>, pega la dirección<br>y pulsa <b>«Añadir»</b>."],
+  [58.6, 64.8, "<b>5.</b> Pulsa <b>«Conectar»</b>.<br>Elige tu blog y pulsa <b>«Autorizar»</b>."],
+  [65.2, 72.8, "<b>6.</b> ¡Listo! Ahora pídele lo que quieras."],
+  [73.2, 79.8, "Pruébalo: en el panel, <b>«Conecta tu IA»</b>."],
 ];
 window.SUBS = SUBS;
-const DUR = 66;
+const DUR = 80;
 const $ = s => document.querySelector(s);
 const cl = (x,a=0,b=1) => Math.max(a, Math.min(b, x));
 const seg = (t,a,b) => cl((t-a)/(b-a));
 const ease = x => x<.5 ? 2*x*x : 1-Math.pow(-2*x+2,2)/2;
-const pop = x => { // 0→1 con un pequeño rebote
-  const c1=1.70158, c3=c1+1; return x<=0?0:x>=1?1:1+c3*Math.pow(x-1,3)+c1*Math.pow(x-1,2); };
-
-function centroDe(sel){
-  const r = $(sel).getBoundingClientRect(); return [r.left + r.width/2, r.top + r.height/2];
-}
-// un toque: el dedo llega (0.6 s antes), pulsa en tToque y se va
+const pop = x => { const c1=1.70158, c3=c1+1; return x<=0?0:x>=1?1:1+c3*Math.pow(x-1,3)+c1*Math.pow(x-1,2); };
+const mezcla = (a,b,x) => { // dos colores #rrggbb
+  const p = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
+  const A=p(a), B=p(b); return 'rgb(' + A.map((v,i)=>Math.round(v+(B[i]-v)*x)).join(',') + ')'; };
+function centroDe(sel){ const r = $(sel).getBoundingClientRect(); return [r.left + r.width/2, r.top + r.height/2]; }
 function toque(t, sel, tToque){
   const d = $('#dedo'), o = $('#onda');
   const llega = seg(t, tToque-0.7, tToque-0.15), va = seg(t, tToque+0.35, tToque+0.7);
   if (t < tToque-0.7 || t > tToque+0.7) return false;
   const [x,y] = centroDe(sel);
   d.style.left = (x + 60*(1-ease(llega))) + 'px'; d.style.top = (y + 90*(1-ease(llega))) + 'px';
-  const presion = t>tToque-0.08 && t<tToque+0.15 ? 0.82 : 1;
-  d.style.transform = `scale(${presion})`;
+  d.style.transform = `scale(${t>tToque-0.08 && t<tToque+0.15 ? 0.82 : 1})`;
   d.style.opacity = ease(llega)*(1-va);
   const on = seg(t, tToque, tToque+0.55);
   o.style.left = x+'px'; o.style.top = y+'px';
@@ -255,6 +333,54 @@ function toque(t, sel, tToque){
 }
 function escribir(t, a, b, texto){ return texto.slice(0, Math.round(seg(t,a,b)*texto.length)); }
 
+// un ejemplo: frase escrita (a+0.5 → a+2.6), herramienta (a+3), cambio antes→después (a+3.8 → a+4.8)
+function ejemplo(t, id, a, frase){
+  $('#'+id+'f').textContent = escribir(t, a+0.5, a+2.6, frase);
+  const adj = document.querySelectorAll('#'+id+'adj img');
+  adj.forEach((im,i) => { const x = seg(t, a+2.7+i*0.15, a+3.0+i*0.15); im.style.opacity = x; im.style.transform = `scale(${0.7+0.3*pop(x)})`; });
+  const h = $('#'+id+'h'); h.style.opacity = t>=a+3 && t<a+5.2 ? Math.min(seg(t,a+3,a+3.3), 1-seg(t,a+4.9,a+5.2)) : 0;
+  const c = ease(seg(t, a+3.8, a+4.8));
+  const ea = $('#'+id+'ea'), ed = $('#'+id+'ed');
+  if (ea){ ea.style.opacity = 1-c; ed.style.opacity = c; ed.style.transform = `scale(${0.8+0.2*pop(seg(t,a+3.8,a+4.4))})`; }
+  return c;
+}
+
+function pasos(T){ // la animación de los pasos, en el tiempo de la primera versión (5.6 → 43)
+  let dedo = false;
+  const late = T>6.5 && T<9.3 ? 1+0.06*Math.sin((T-6.5)*6) : 1;
+  $('#b-ia').style.transform = `scale(${late * (T>9.32&&T<9.55?0.92:1)})`;
+  $('#b-ia').style.boxShadow = T>6.5 && T<11.6 ? `0 0 0 ${8+6*Math.sin(T*5)}px rgba(178,65,46,.25)` : 'none';
+  dedo = toque(T,'#b-ia',9.4) || dedo;
+  dedo = toque(T,'#b-copiar',15.2) || dedo;
+  const cp = T>=15.25; $('#b-copiar').textContent = cp ? '✓ ¡Copiado!' : 'Copiar'; $('#b-copiar').classList.toggle('verde', cp);
+  dedo = toque(T,'#lado-con',21) || dedo;
+  $('#lado-con').classList.toggle('sel', T>=21.05);
+  dedo = toque(T,'#b-mas',23) || dedo;
+  const m = $('#menu'); m.style.opacity = T>=23.1 ? seg(T,23.1,23.4) : 0;
+  m.style.transform = `translateY(${(1-seg(T,23.1,23.4))*-12}px)`;
+  $('#m-perso').classList.toggle('hl', T>=24.3);
+  dedo = toque(T,'#m-perso',24.9) || dedo;
+  $('#modal').style.transform = `scale(${0.92+0.08*pop(seg(T,26.5,27.1))})`;
+  const nom = escribir(T,27.4,29,'zonalibre');
+  $('#in-nombre').innerHTML = nom + (T>27.2 && T<29.6 && Math.floor(T*2.5)%2==0 ? '<span class="caret"></span>' : '');
+  $('#in-nombre').classList.toggle('foco', T>27.2 && T<29.6);
+  $('#in-url').classList.toggle('foco', T>29.6 && T<32.2);
+  $('#pegar').style.opacity = T>29.8 && T<30.7 ? 1 : 0;
+  dedo = toque(T,'#pegar',30.5) || dedo;
+  $('#in-url').textContent = T>=30.55 ? 'https://panel.zonalibre.org/mcp' : '';
+  dedo = toque(T,'#b-anadir',32.6) || dedo;
+  const cambio = seg(T,37,37.5);
+  $('#e6a').style.opacity = 1-cambio; $('#e6b').style.opacity = cambio;
+  $('#e6b').style.transform = `translateX(${(1-ease(cambio))*80}px)`;
+  dedo = toque(T,'#b-conectar',36.3) || dedo;
+  dedo = toque(T,'#b-autorizar',40.6) || dedo;
+  const aut = T>=40.65; $('#b-autorizar').textContent = aut ? '✓ Autorizado' : 'Autorizar'; $('#b-autorizar').classList.toggle('verde', aut);
+  return dedo;
+}
+// tiempos de los pasos: [nuevo inicio, nuevo fin, viejo inicio, viejo fin]
+const TRAMOS = [[39,43.5,5.6,12],[43.5,47.5,12,19],[47.5,53,19,26.5],[53,58.5,26.5,34],[58.5,65,34,43]];
+function aViejo(t){ for (const [na,nb,oa,ob] of TRAMOS) if (t>=na && t<nb) return oa + (t-na)*(ob-oa)/(nb-na); return -1; }
+
 function render(t){
   document.querySelectorAll('.escena').forEach(e => {
     const a=+e.dataset.a, b=+e.dataset.b;
@@ -262,66 +388,44 @@ function render(t){
     e.style.opacity = (t>=a && t<b) ? op : 0;
     e.style.transform = `translateY(${(1-ease(seg(t,a,a+0.5)))*24}px)`;
   });
-  // subtítulos
   const s = SUBS.find(x => t>=x[0] && t<x[1]), sub=$('#sub');
   if (s){ sub.innerHTML = '<div>'+s[2]+'</div>'; sub.style.opacity = Math.min(seg(t,s[0],s[0]+0.25), 1-seg(t,s[1]-0.2,s[1])); } else sub.style.opacity = 0;
 
-  // 1. la ilustración respira un poco
-  $('#e1i').style.transform = `translateX(-50%) scale(${1+0.03*seg(t,0,5.6)})`;
-  // 2. botón Conecta tu IA: late y se pulsa en 9.4
-  let dedo = false;
-  const late = t>6.5 && t<9.3 ? 1+0.06*Math.sin((t-6.5)*6) : 1;
-  $('#b-ia').style.transform = `scale(${late * (t>9.32&&t<9.55?0.92:1)})`;
-  $('#b-ia').style.boxShadow = t>6.5 && t<11.6 ? `0 0 0 ${8+6*Math.sin(t*5)}px rgba(178,65,46,.25)` : 'none';
-  dedo = toque(t,'#b-ia',9.4) || dedo;
-  // 3. Copiar en 15.2
-  dedo = toque(t,'#b-copiar',15.2) || dedo;
-  const cp = t>=15.25; $('#b-copiar').textContent = cp ? '✓ ¡Copiado!' : 'Copiar'; $('#b-copiar').classList.toggle('verde', cp);
-  // 4. Conectores (21), + (23), menú, Añadir conector personalizado (24.9)
-  dedo = toque(t,'#lado-con',21) || dedo;
-  $('#lado-con').classList.toggle('sel', t>=21.05);
-  dedo = toque(t,'#b-mas',23) || dedo;
-  const m = $('#menu'); m.style.opacity = t>=23.1 ? seg(t,23.1,23.4) : 0;
-  m.style.transform = `translateY(${(1-seg(t,23.1,23.4))*-12}px)`;
-  $('#m-perso').classList.toggle('hl', t>=24.3);
-  dedo = toque(t,'#m-perso',24.9) || dedo;
-  // 5. formulario: modal aparece, escribe «zonalibre», pega la dirección (30.6), Añadir (32.6)
-  $('#modal').style.transform = `scale(${0.92+0.08*pop(seg(t,26.5,27.1))})`;
-  const nom = escribir(t,27.4,29,'zonalibre');
-  $('#in-nombre').innerHTML = nom + (t>27.2 && t<29.6 && Math.floor(t*2.5)%2==0 ? '<span class="caret"></span>' : '');
-  $('#in-nombre').classList.toggle('foco', t>27.2 && t<29.6);
-  $('#in-url').classList.toggle('foco', t>29.6 && t<32.2);
-  const pg = $('#pegar'); pg.style.opacity = t>29.8 && t<30.7 ? 1 : 0;
-  dedo = toque(t,'#pegar',30.5) || dedo;
-  $('#in-url').textContent = t>=30.55 ? 'https://panel.zonalibre.org/mcp' : '';
-  dedo = toque(t,'#b-anadir',32.6) || dedo;
-  // 6. Conectar (36.3) → pantalla de zonalibre → Autorizar (40.6)
-  const cambio = seg(t,37,37.5);
-  $('#e6a').style.opacity = 1-cambio; $('#e6b').style.opacity = cambio;
-  $('#e6b').style.transform = `translateX(${(1-ease(cambio))*80}px)`;
-  dedo = toque(t,'#b-conectar',36.3) || dedo;
-  dedo = toque(t,'#b-autorizar',40.6) || dedo;
-  const aut = t>=40.65; $('#b-autorizar').textContent = aut ? '✓ Autorizado' : 'Autorizar'; $('#b-autorizar').classList.toggle('verde', aut);
-  // 7. chat: escribe (43.8→47.4), envía (47.9), herramienta, puntos, respuesta (50)
-  const msg = 'Escribe una entrada sobre mi viaje a Asturias con estas notas: Covadonga, sidra y el mar.';
-  const enviado = t>=47.95;
-  $('#texto-caja').textContent = enviado ? '' : escribir(t,43.8,47.4,msg);
-  $('#caret2').style.opacity = (!enviado && Math.floor(t*2.5)%2==0) ? 1 : 0;
-  dedo = toque(t,'#b-enviar',47.9) || dedo;
-  $('#msg-yo').style.opacity = enviado ? seg(t,47.95,48.3) : 0;
-  $('#msg-yo').style.transform = `translateY(${(1-ease(seg(t,47.95,48.4)))*40}px)`;
-  $('#herr').style.opacity = t>=48.5 ? seg(t,48.5,48.8) : 0;
-  $('#puntos').style.opacity = t>=48.6 && t<50 ? 0.4+0.6*Math.abs(Math.sin(t*4)) : 0;
-  $('#puntos').style.display = t>=50 ? 'none' : 'block';
-  $('#msg-ia').style.opacity = t>=50 ? seg(t,50,50.4) : 0;
-  $('#msg-ia').style.transform = `translateY(${(1-ease(seg(t,50,50.5)))*30}px)`;
-  // 8. la entrada sube a su sitio
-  $('#e8v').style.transform = `translateY(${(1-ease(seg(t,52.5,53.6)))*120}px)`;
+  $('#e1i').style.transform = `translateX(-50%) scale(${1+0.03*seg(t,0,4.6)})`;
+
+  // ejemplo 1: la entrada nueva entra por arriba y empuja a la vieja
+  let c = ejemplo(t,'x1',4.6,'«Escribe una entrada sobre mi viaje a Asturias con estas notas y estas fotos»');
+  $('#x1nuevo').style.transform = `translateY(${(1-c)*-330}px)`; $('#x1nuevo').style.opacity = c;
+  $('#x1viejo').style.transform = `translateY(${c*330}px)`;
+  // ejemplo 2: de azul y blanco a otoño
+  c = ejemplo(t,'x2',13.5,'«Pon mi blog con colores otoñales»');
+  $('#x2cab').style.background = `linear-gradient(135deg, ${mezcla('#2f5f8a','#a4471f',c)}, ${mezcla('#5b8fbf','#d08a35',c)})`;
+  $('#x2cuerpo').style.background = mezcla('#ffffff','#f6ead8',c);
+  $('#x2t').style.color = mezcla('#22231f','#6b3416',c);
+  $('#x2en').style.color = mezcla('#2f5f8a','#a4471f',c);
+  document.querySelectorAll('.x2l').forEach(l => l.style.background = mezcla('#ece8de','#ead2ae',c));
+  // ejemplo 3: la foto del perro entra en la cabecera de izquierda a derecha
+  c = ejemplo(t,'x3',22,'«Pon esta foto de mi perro como cabecera de mi blog»');
+  $('#x3foto').style.clipPath = `inset(0 ${100-100*c}% 0 0)`;
+  // ejemplo 4: las respuestas aparecen una a una
+  ejemplo(t,'x4',30.5,'«Responde con cariño a los comentarios pendientes»');
+  [1,2,3].forEach(i => {
+    const x = ease(seg(t, 34.2+i*0.7, 34.8+i*0.7));
+    const r = $('#c'+i+'r'); r.style.opacity = x; r.style.maxHeight = (x*90)+'px';
+    const e = $('#c'+i+'e'); const ok = x>0.5; e.textContent = ok ? 'Respondido ✓' : 'Pendiente'; e.classList.toggle('ok', ok);
+  });
+
+  // pasos
+  const T = aViejo(t);
+  const dedo = T >= 0 ? pasos(T) : false;
+
+  // repaso: las cuatro tarjetas entran una a una
+  [1,2,3,4].forEach(i => { const x = seg(t, 65.3+i*0.45, 65.8+i*0.45); const el=$('#t'+i);
+    el.style.opacity = x; el.style.transform = `scale(${0.85+0.15*pop(x)})`; });
 
   if (!dedo){ $('#dedo').style.opacity = 0; $('#onda').style.opacity = 0; }
 }
 window.render = render; window.DUR = DUR;
-// vista previa en el navegador: ?t=segundos o reproducción
 const q = new URLSearchParams(location.search);
 if (q.has('t')) render(+q.get('t'));
 else if (!q.has('grabar')) { const t0 = performance.now(); (function f(){ render(((performance.now()-t0)/1000)%DUR); requestAnimationFrame(f); })(); }
