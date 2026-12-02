@@ -192,3 +192,21 @@ mod tests {
         assert_eq!(super::patron(""), "%%");
     }
 }
+
+#[derive(Deserialize)]
+pub struct ProgramadasF {
+    csrf: String,
+    /// hora de Madrid «AAAA-MM-DD HH:MM» como si fuera ya (solo en desarrollo, para las pruebas)
+    #[serde(default)]
+    reloj: String,
+}
+
+/// POST /admin/programadas: publica ya las entradas programadas a las que les llegó la hora (lo mismo
+/// que hace sola la tarea de cada minuto, ver programadas.rs). `reloj` solo vale en desarrollo.
+pub async fn publicar_programadas(State(st): State<AppState>, Auth(s): Auth, headers: HeaderMap, Form(f): Form<ProgramadasF>) -> R {
+    solo_admin(&s)?;
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let reloj = if st.cfg.dev { crate::programadas::leer(&f.reloj).map_err(AppError::BadRequest)? } else { None };
+    let n = crate::programadas::publicar_las_que_tocan(&st.cfg, &st.db, reloj).await?;
+    Ok(axum::response::IntoResponse::into_response(format!("{n} entradas programadas publicadas\n")))
+}

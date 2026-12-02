@@ -1179,7 +1179,8 @@ ok "spam: apuntado en la actividad y fuera de la lista" 'm=$(curl -s $R -b $J1 "
 ok "spam: el de lola sigue en pie" '[ -f data/sites/diariodelola/index.html ]'
 # 23. Fecha de publicación: pasada (en su sitio), futura (programada) y cambiarla (redirección)
 PB=http://prueba.localhost:8080
-ZLBIN=${ZL_BIN:-target/debug/zonalibre}
+# forzar la tarea de las programadas (con --reloj: como si ya fuera esa hora) desde el propio servidor
+programadas(){ curl -s $R -b $J1 -X POST $P/admin/programadas -d csrf=$T --data-urlencode "reloj=$1"; }
 nueva(){ curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T --data-urlencode "titulo=$1" -d formato=markdown --data-urlencode "texto=$2" --data-urlencode "fecha=$3" -d accion=publicar; }
 ok "editor: campo de fecha en Opciones" 'curl -s $R -b $J1 $P/b/prueba/post/nuevo | grep -q "<input id=\"fecha\" type=\"datetime-local\" name=\"fecha\" value=\"\""'
 loc=$(nueva "Entrada del pasado" "Escrita hace mucho." "2004-03-15T18:30")
@@ -1204,9 +1205,10 @@ ok "programada: su URL da 404, no 410" '[ "$(code $PB/$FY/$FM/entrada-del-futuro
 ok "programada: en la lista del panel con su etiqueta y sin «Compartir en X»" 'l=$(curl -s $R -b $J1 $P/b/prueba); echo "$l" | grep -q "etiqueta programada\">Programada · [0-9]*/[0-9]*/$FY [0-9][0-9]:00<" && ! echo "$l" | grep -q "entrada-del-futuro.html"'
 ok "programada: el botón dice «Programar»" 'curl -s $R -b $J1 $P/b/prueba/post/$FUTURA | grep -q "id=\"boton-publicar\"[^>]*>Programar</button>"'
 ok "programada: no se puede comentar todavía" '[ "$(code $P/comentar/$FUTURA)" = 404 ]'
-$ZLBIN publicar-programadas >/dev/null 2>&1
+ok "forzar la tarea: sin sesión de admin no se puede" '[ "$(code -X POST $P/admin/programadas -d csrf=x)" != 200 ]'
+programadas >/dev/null
 ok "programada: antes de su hora la tarea no la publica" '[ "$(code $PB/$FY/$FM/entrada-del-futuro.html)" = 404 ]'
-$ZLBIN publicar-programadas --reloj "$(date -u -d "+4 days" +%Y-%m-%d 2>/dev/null || date -u -v+4d +%Y-%m-%d)" >/dev/null 2>&1
+ok "forzar la tarea con el reloj adelantado: la publica" 'programadas "$(date -u -d "+4 days" +%Y-%m-%d 2>/dev/null || date -u -v+4d +%Y-%m-%d)" | grep -q "^1 entradas"'
 ok "programada: al llegar su hora se publica sola (blog y feed)" '[ "$(code $PB/$FY/$FM/entrada-del-futuro.html)" = 200 ] && curl -s $R $PB/feed.xml | grep -q "entrada-del-futuro"'
 ok "programada: en el panel ya figura como publicada" 'curl -s $R -b $J1 $P/b/prueba | grep -q "entrada-del-futuro.html" && ! curl -s $R -b $J1 $P/b/prueba | grep -q "etiqueta programada"'
 # cambiar la fecha de una publicada: cambia la URL y la vieja lleva a la nueva
