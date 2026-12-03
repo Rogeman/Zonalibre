@@ -4,6 +4,7 @@ mod admin;
 mod agentes;
 mod bajas;
 mod comments;
+pub(crate) mod editar;
 mod editor;
 pub(crate) mod espacio;
 mod estadisticas;
@@ -146,6 +147,10 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/static/lectores.js", get(|| async { static_file("application/javascript", lectores::JS) }))
         // en los blogs, <blog>.zonalibre.org/_lectores.json (Apache lo pasa aquí)
         .route("/_lectores/{blog}", get(lectores::lectores))
+        // «Editar / Borrar» en las páginas de los blogs (ver editar.rs)
+        .route("/static/editar.js", get(|| async { static_file("application/javascript", editar::JS) }))
+        .route("/api/puedo-editar", get(editar::puedo_editar))
+        .route("/api/borrar-entrada", post(editar::borrar))
         .route("/static/scroll-continuo.js", get(|| async { static_file("application/javascript", crate::generator::SCROLL_JS) }))
         .route("/static/conecta.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/conecta.js")) }))
         .route("/static/conecta-tu-ia.vtt", get(|| async { static_file("text/vtt; charset=utf-8", include_str!("../../templates/panel/conecta-tu-ia.vtt")) }))

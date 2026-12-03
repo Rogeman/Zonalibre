@@ -278,8 +278,11 @@
     var primera = anterior(document, location.href);
     if (!primera) return null;
 
-    // Copia de la página tal y como llegó: con ella se compara la primera entrada traída
+    // Copia de la página tal y como llegó: con ella se compara la primera entrada traída (sin la
+    // barra «Editar / Borrar» de editar.js, que no está en las páginas traídas)
     var original = document.cloneNode(true);
+    var barras = original.querySelectorAll(".zl-editar");
+    for (var q = 0; q < barras.length; q++) barras[q].parentNode.removeChild(barras[q]);
     var ultimo = original;
     var contenedor = null; // dónde van las entradas traídas (la zona que cambia de esta página)
 
@@ -294,11 +297,21 @@
         var n = el.childNodes[i];
         if (n.nodeType === 3) { if (n.nodeValue.trim()) r.push(n); continue; }
         if (n.nodeType !== 1 || FUERA.test(n.tagName)) continue;
-        if (n.classList.contains("zl-scroll")) continue;
+        if (n.classList.contains("zl-scroll") || n.classList.contains("zl-editar")) continue;
         if ((n.tagName === "PICTURE" || n.tagName === "IMG") && /zl-visita/.test(n.outerHTML)) continue;
         r.push(n);
       }
       return r;
+    }
+    // el hijo i de un elemento de la página viva, sin contar la barra de editar.js
+    function hijoVivo(el, i) {
+      var k = -1;
+      for (var j = 0; j < el.childNodes.length; j++) {
+        var n = el.childNodes[j];
+        if (n.nodeType === 1 && n.classList.contains("zl-editar")) continue;
+        if (++k === i) return n;
+      }
+      return null;
     }
     function huella(n) { return n.nodeType === 3 ? "#" + n.nodeValue.trim() : n.outerHTML; }
     function firma(n) { return n.tagName + "#" + n.id + "." + (typeof n.className === "string" ? n.className : ""); }
@@ -355,7 +368,7 @@
         if (!contenedor) {
           // el mismo sitio en la página viva (lo de este script va al final de <body>)
           var c = document.body;
-          for (var i = 0; i < z.camino.length && c; i++) c = c.childNodes[z.camino[i]];
+          for (var i = 0; i < z.camino.length && c; i++) c = hijoVivo(c, z.camino[i]);
           if (!c || c.nodeType !== 1 || c.tagName !== z.a.tagName) return false;
           contenedor = c;
           contenedor.appendChild(document.querySelector(".scroll-centinela.zl-scroll"));
@@ -365,6 +378,9 @@
         var envoltorio = document.createElement("div");
         envoltorio.className = "entrada-cargada zl-entrada-cargada";
         envoltorio.setAttribute("data-ruta", ruta);
+        // el id de la entrada traída (lo lleva el <script> de editar.js de su página)
+        var ed = doc.querySelector("script[data-post]");
+        if (ed && /^[0-9]+$/.test(ed.getAttribute("data-post"))) envoltorio.setAttribute("data-post-id", ed.getAttribute("data-post"));
         z.nodos.forEach(function (n) { envoltorio.appendChild(document.importNode(n, true)); });
         prepara(envoltorio, ruta, sufijo);
         contenedor.insertBefore(envoltorio, contenedor.querySelector(".scroll-centinela.zl-scroll"));

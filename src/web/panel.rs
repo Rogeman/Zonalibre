@@ -776,9 +776,20 @@ pub struct PostForm {
     #[serde(default)]
     fecha: Option<String>,
     accion: String, // "borrador" | "publicar"
+    /// "1": se llegó desde «Editar» en la página del blog; al guardar publicada, se vuelve a ella
+    #[serde(default)]
+    volver: String,
 }
 
-async fn post_form_page(st: &AppState, s: &Session, blog: &Blog, role: &str, post: Option<&Post>, error: Option<String>, ok: &str) -> R {
+#[derive(Deserialize, Default)]
+pub struct EditarQ {
+    #[serde(default)]
+    ok: String,
+    #[serde(default)]
+    volver: String,
+}
+
+async fn post_form_page(st: &AppState, s: &Session, blog: &Blog, role: &str, post: Option<&Post>, error: Option<String>, ok: &str, volver: bool) -> R {
     let url = post.filter(|p| p.status == "published").map(|p| format!("{}{}", st.cfg.blog_url(&blog.name), generator::post_path(p)));
     let compartir_x = post.zip(url.as_deref()).map(|(p, u)| generator::enlace_compartir_x(&p.title, u));
     // el aviso grande, solo justo después de publicar (o guardar ya publicada) y si el blog lo quiere
@@ -801,7 +812,7 @@ async fn post_form_page(st: &AppState, s: &Session, blog: &Blog, role: &str, pos
     };
     page("post_form.html", context! {
         blog => Serde(blog), role => role, post => Serde(post), error => error, post_url => url, ok => ok,
-        compartir_x => compartir_x, ofrecer_x => ofrecer_x,
+        compartir_x => compartir_x, ofrecer_x => ofrecer_x, volver => volver,
         categorias_entrada => categorias_entrada, categorias_blog => Serde(categorias_blog),
         contenido_visual => contenido_visual, contenido_html => contenido_html,
         comments_default => blog.comments_default,
@@ -813,16 +824,16 @@ async fn post_form_page(st: &AppState, s: &Session, blog: &Blog, role: &str, pos
 
 pub async fn new_post_form(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>) -> R {
     let (blog, role) = access(&st, &s, &name).await?;
-    post_form_page(&st, &s, &blog, &role, None, None, "").await
+    post_form_page(&st, &s, &blog, &role, None, None, "", false).await
 }
 
-pub async fn edit_post_form(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, Query(f): Query<Flash>) -> R {
+pub async fn edit_post_form(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, Query(f): Query<EditarQ>) -> R {
     let (blog, role) = access(&st, &s, &name).await?;
     let post = editable_post(&st, &s, &blog, &role, id).await?;
-    post_form_page(&st, &s, &blog, &role, Some(&post), None, &f.ok).await
+    post_form_page(&st, &s, &blog, &role, Some(&post), None, &f.ok, f.volver == "1").await
 }
 
-async fn editable_post(st: &AppState, s: &Session, blog: &Blog, role: &str, id: i64) -> Result<Post, AppError> {
+pub(super) async fn editable_post(st: &AppState, s: &Session, blog: &Blog, role: &str, id: i64) -> Result<Post, AppError> {
     let post = db::post_by_id(&st.db, id).await?.filter(|p| p.blog_id == blog.id).ok_or(AppError::NotFound)?;
     if role != "owner" && post.author_id != Some(s.user.id) {
         return Err(AppError::Forbidden);
@@ -846,8 +857,9 @@ pub async fn save_post(State(st): State<AppState>, Auth(s): Auth, Path((name, id
 async fn store_post(st: &AppState, s: &Session, blog: &Blog, role: &str, existing: Option<Post>, f: PostForm) -> R {
     let fecha = match crate::programadas::leer(f.fecha.as_deref().unwrap_or("")) {
         Ok(d) => d,
-        Err(msg) => return post_form_page(st, s, blog, role, existing.as_ref(), Some(msg), "").await,
+        Err(msg) => return post_form_page(st, s, blog, role, existing.as_ref(), Some(msg), "", f.volver == "1").await,
     };
+    let volver = f.volver == "1";
     let datos = DatosEntrada {
         fecha,
         titulo: f.titulo,
@@ -859,8 +871,16 @@ async fn store_post(st: &AppState, s: &Session, blog: &Blog, role: &str, existin
         publicar: f.accion == "publicar",
     };
     match guardar_entrada(st, s.user.id, blog, role, existing.as_ref(), datos, "").await? {
-        Ok((id, ok)) => Ok(Redirect::to(&format!("/b/{}/post/{id}?ok={ok}", blog.name)).into_response()),
-        Err(msg) => post_form_page(st, s, blog, role, existing.as_ref(), Some(msg), "").await,
+        Ok((id, ok)) => {
+            // desde «Editar» en el blog: de vuelta a la entrada, si está publicada
+            if volver {
+                if let Some(p) = db::post_by_id(&st.db, id).await?.filter(|p| p.status == "published") {
+                    return Ok(Redirect::to(&format!("{}{}", st.cfg.blog_url(&blog.name), generator::post_path(&p))).into_response());
+                }
+            }
+            Ok(Redirect::to(&format!("/b/{}/post/{id}?ok={ok}", blog.name)).into_response())
+        }
+        Err(msg) => post_form_page(st, s, blog, role, existing.as_ref(), Some(msg), "", volver).await,
     }
 }
 
@@ -1080,6 +1100,13 @@ pub async fn delete_post(State(st): State<AppState>, Auth(s): Auth, Path((name, 
     check_csrf(&st, &s, &headers, &f.csrf)?;
     let (blog, role) = access(&st, &s, &name).await?;
     let post = editable_post(&st, &s, &blog, &role, id).await?;
+    borrar_entrada(&st, s.user.id, &blog, &post).await?;
+    Ok(Redirect::to(&format!("/b/{}?ok=borrado", blog.name)).into_response())
+}
+
+/// Borra una entrada (ya comprobados los permisos): sus direcciones dan 410 y se regenera el blog.
+/// La usan el panel y «Borrar» en la página del blog (ver editar.rs).
+pub(super) async fn borrar_entrada(st: &AppState, user_id: i64, blog: &Blog, post: &Post) -> Result<(), AppError> {
     if let Some(lp) = &post.legacy_path {
         sqlx::query("INSERT IGNORE INTO tombstones (blog_id, path) VALUES (?, ?)").bind(blog.id).bind(lp).execute(&st.db).await?;
     }
@@ -1087,9 +1114,9 @@ pub async fn delete_post(State(st): State<AppState>, Auth(s): Auth, Path((name, 
     sqlx::query("INSERT IGNORE INTO tombstones (blog_id, path) SELECT blog_id, path FROM post_redirects WHERE post_id = ?")
         .bind(post.id).execute(&st.db).await?;
     sqlx::query("DELETE FROM posts WHERE id = ?").bind(post.id).execute(&st.db).await?;
-    rebuild(&st, blog.id).await?;
-    crate::actividad::registrar(&st.db, "entrada_borrada", Some(s.user.id), Some(blog.id), &post.title).await;
-    Ok(Redirect::to(&format!("/b/{}?ok=borrado", blog.name)).into_response())
+    rebuild(st, blog.id).await?;
+    crate::actividad::registrar(&st.db, "entrada_borrada", Some(user_id), Some(blog.id), &post.title).await;
+    Ok(())
 }
 
 // ===================== aspecto =====================

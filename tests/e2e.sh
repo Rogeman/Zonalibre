@@ -81,7 +81,7 @@ done
 ok "pestañas: la de la página actual va marcada" 'curl -s $R -b $J1 $P/b/prueba/comentarios | grep -q "<a class=\"activo\" href=\"/b/prueba/comentarios\">Comentarios</a>"'
 page=$(curl -s $R http://prueba.localhost:8080$url)
 ok "página del post tiene el texto" 'echo "$page" | grep -q "<strong>mundo</strong>"'
-ok "sin <script>" '! echo "$page" | grep -q "<script"'
+ok "sin <script> (salvo los del panel: editar.js...)" '! echo "$page" | grep -o "<script[^>]*>" | grep -vq "^<script src=\"$P/static/[a-z-]*\.js?v=[0-9a-f]*\""'
 ok "sin onerror" '! echo "$page" | grep -q "onerror"'
 ok "sin javascript:" '! echo "$page" | grep -q "javascript:"'
 ok "enlace para comentar en el panel" 'echo "$page" | grep -q "href=\"$P/comentar/$PID\"" && ! echo "$page" | grep -q "<form"'
@@ -416,7 +416,7 @@ code -b $J1 -X POST $P/b/prueba/post/nuevo -d csrf=$T --data-urlencode 'titulo=T
 u2=$(curl -s $R http://prueba.localhost:8080/ | grep -o 'href="/[0-9]\{4\}/[0-9]\{2\}/titulo[^"]*\.html"' | head -1 | sed 's/href="//;s/"//')
 page=$(curl -s $R http://prueba.localhost:8080$u2)
 ok "título con <b> aplicado" 'echo "$page" | grep -q "<h1 class=\"entrada-titulo\">Título <u><b>5603</b></u>"'
-ok "título sin <script>" '! echo "$page" | grep -q "<script" && echo "$page" | grep -q "&lt;script&gt;"'
+ok "título sin <script>" '! echo "$page" | grep -o "<script[^>]*>" | grep -vq "^<script src=\"$P/static/[a-z-]*\.js?v=[0-9a-f]*\"" && echo "$page" | grep -q "&lt;script&gt;"'
 ok "<title> sin etiquetas" 'echo "$page" | grep -q "<title>Título 5603 x() ·"'
 # 12. agentes de IA: tokens y servidor MCP
 T=$(csrf $J1)
@@ -1336,6 +1336,39 @@ ok "lista: «Ver más» sin JS abre la página siguiente entera" 'h=$(curl -s $R
 ok "lista: otro usuario recibe 403 en el endpoint" '[ "$(code -b $J4 "$P/b/muchas/entradas/mas?despues=0_20010101120000_999999")" = 403 ]'
 ok "lista: sin sesión no entra y un cursor roto da 400" '[ "$(code "$P/b/muchas/entradas/mas?despues=0_20010101120000_9")" != 200 ] && [ "$(code -b $J1 "$P/b/muchas/entradas/mas?despues=basura")" = 400 ]'
 ok "lista: lista.js se sirve" '[ "$(code $P/static/lista.js)" = 200 ]'
+# 26. «Editar / Borrar» en las páginas del blog (editar.js, ver src/web/editar.rs): las páginas son
+# iguales para todos; el panel dice, con CORS solo para el propio blog, qué puede editar quien mira
+BO="Origin: http://prueba.localhost:8080"
+api(){ curl -s $R "$@"; }
+hdr(){ curl -s $R -D - -o /dev/null "$@" | tr -d '\r'; }
+loc=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T -d titulo="Para editar desde el blog" -d formato=markdown -d texto=hola -d accion=publicar)
+EID=$(echo "$loc" | grep -o 'post/[0-9]*' | cut -d/ -f2)
+loc=$(curl -s $R -b $J2 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T2 -d titulo="De Ana desde el blog" -d formato=markdown -d texto=hola -d accion=publicar)
+AID=$(echo "$loc" | grep -o 'post/[0-9]*' | cut -d/ -f2)
+EURL=$(curl -s $R -b $J1 $P/b/prueba/post/$EID | grep -o 'href="http://prueba.localhost:8080/[0-9]*/[0-9]*/[^"]*\.html"' | head -1 | sed 's/href="//;s/"//')
+EP=$(curl -s $R "$EURL")
+ok "editar: la entrada lleva editar.js con el blog y su id, y el <article> su data-post-id" '[ -n "$EID" ] && echo "$EP" | grep -q "<script src=\"$P/static/editar.js?v=[0-9a-f]*\" data-blog=\"prueba\" data-post=\"$EID\" defer></script>" && echo "$EP" | grep -q "<article class=\"entrada\" data-post-id=\"$EID\">"'
+ok "editar: la portada también lleva editar.js (sin data-post) y el archivo igual" 'curl -s $R http://prueba.localhost:8080/ | grep -q "/static/editar.js?v=[0-9a-f]*\" data-blog=\"prueba\" defer>" && curl -s $R http://prueba.localhost:8080/archivo/ | grep -q "/static/editar.js"'
+ok "editar: editar.js se sirve" '[ "$(code $P/static/editar.js)" = 200 ] && curl -s $R $P/static/editar.js | grep -q "puedo-editar"'
+ok "editar: sin sesión no hay botones ({} con CORS del blog, sin token)" 'h=$(hdr -H "$BO" "$P/api/puedo-editar?blog=prueba&posts=$EID"); [ "$(api -H "$BO" "$P/api/puedo-editar?blog=prueba&posts=$EID")" = "{}" ] && echo "$h" | grep -qi "^access-control-allow-origin: http://prueba.localhost:8080$" && echo "$h" | grep -qi "^cache-control: private, no-store$"'
+J=$(api -b $J1 -H "$BO" "$P/api/puedo-editar?blog=prueba&posts=$EID,$AID,abc")
+ok "editar: el dueño los ve (todas, con token)" 'echo "$J" | grep -q "\"todos\":true" && echo "$J" | grep -q "\"ids\":\[\($EID,$AID\|$AID,$EID\)\]" && echo "$J" | grep -q "\"token\":\"[0-9a-f]\{64\}\""'
+ok "editar: con CORS para el blog, credenciales, Vary: Origin y sin caché" 'h=$(hdr -b $J1 -H "$BO" "$P/api/puedo-editar?blog=prueba&posts=$EID"); echo "$h" | grep -qi "^access-control-allow-origin: http://prueba.localhost:8080$" && echo "$h" | grep -qi "^access-control-allow-credentials: true$" && echo "$h" | grep -qi "^vary: .*origin" && echo "$h" | grep -qi "^cache-control: private, no-store$"'
+ok "editar: un Origin ajeno no obtiene CORS ni sabe si hay sesión" '(for o in "Origin: http://evil.localhost:8080" "Origin: http://diariodelola.localhost:8080" "Origin: http://prueba.localhost:8080.evil.com" "Origin: null"; do h=$(hdr -b $J1 -H "$o" "$P/api/puedo-editar?blog=prueba&posts=$EID"); ! echo "$h" | grep -qi "^access-control-allow" || exit 1; [ "$(api -b $J1 -H "$o" "$P/api/puedo-editar?blog=prueba&posts=$EID")" = "{}" ] || exit 1; done) && [ "$(api -b $J1 "$P/api/puedo-editar?blog=prueba&posts=$EID")" = "{}" ]'
+ok "editar: la autora solo ve los suyos" 'j=$(api -b $J2 -H "$BO" "$P/api/puedo-editar?blog=prueba&posts=$EID,$AID"); echo "$j" | grep -q "\"todos\":false" && echo "$j" | grep -q "\"ids\":\[$AID\]"'
+ok "editar: otro usuario (sin permiso en el blog) no ve nada" '[ "$(api -b $J4 -H "$BO" "$P/api/puedo-editar?blog=prueba&posts=$EID")" = "{}" ]'
+TK=$(echo "$J" | sed 's/.*"token":"\([0-9a-f]*\)".*/\1/')
+TKA=$(api -b $J2 -H "$BO" "$P/api/puedo-editar?blog=prueba&posts=$AID" | sed 's/.*"token":"\([0-9a-f]*\)".*/\1/')
+ok "editar: «Editar» abre el editor con vuelta a la entrada" 'e=$(curl -s $R -b $J1 "$P/b/prueba/post/$EID?volver=1"); echo "$e" | grep -q "name=\"volver\" value=\"1\"" && echo "$e" | grep -q "← Volver a la entrada" && ! curl -s $R -b $J1 "$P/b/prueba/post/$EID" | grep -q "name=\"volver\""'
+ok "editar: al guardar, vuelve a la URL de la entrada" '[ "$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/$EID -d csrf=$T -d titulo="Para editar desde el blog" -d formato=markdown -d texto=editada -d volver=1 -d accion=publicar)" = "$EURL" ] && curl -s $R "$EURL" | grep -q "editada"'
+ok "editar: guardar en borrador con vuelta se queda en el panel" 'curl -s $R -b $J2 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/$AID -d csrf=$T2 -d titulo="De Ana desde el blog" -d formato=markdown -d texto=hola -d volver=1 -d accion=borrador | grep -q "/b/prueba/post/$AID?ok="'
+ok "borrar: otro usuario recibe 403" '[ "$(code -b $J4 -H "$BO" -X POST $P/api/borrar-entrada -d blog=prueba -d id=$EID -d token=$TK)" = 403 ]'
+ok "borrar: la autora no borra la entrada del dueño (403)" '[ "$(code -b $J2 -H "$BO" -X POST $P/api/borrar-entrada -d blog=prueba -d id=$EID -d token=$TKA)" = 403 ]'
+ok "borrar: sin sesión, sin token o con el token de otra sesión, 403" '[ "$(code -H "$BO" -X POST $P/api/borrar-entrada -d blog=prueba -d id=$EID -d token=$TK)" = 403 ] && [ "$(code -b $J1 -H "$BO" -X POST $P/api/borrar-entrada -d blog=prueba -d id=$EID -d token=x)" = 403 ] && [ "$(code -b $J1 -H "$BO" -X POST $P/api/borrar-entrada -d blog=prueba -d id=$EID -d token=$TKA)" = 403 ]'
+ok "borrar: desde otro origen (o sin Origin) no vale ni da CORS" '[ "$(code -b $J1 -H "Origin: http://evil.localhost:8080" -X POST $P/api/borrar-entrada -d blog=prueba -d id=$EID -d token=$TK)" = 403 ] && [ "$(code -b $J1 -X POST $P/api/borrar-entrada -d blog=prueba -d id=$EID -d token=$TK)" = 403 ] && ! hdr -b $J1 -H "Origin: http://evil.localhost:8080" -X POST $P/api/borrar-entrada -d blog=prueba -d id=$EID -d token=$TK | grep -qi "^access-control-allow"'
+ok "borrar: la entrada sigue ahí" '[ "$(code "$EURL")" = 200 ]'
+ok "borrar: el dueño la borra desde el blog y vuelve a la portada" 'r=$(api -b $J1 -H "$BO" -X POST $P/api/borrar-entrada -d blog=prueba -d id=$EID -d token=$TK); echo "$r" | grep -q "\"ok\":true" && echo "$r" | grep -q "\"portada\":\"http://prueba.localhost:8080/\"" && [ "$(code "$EURL")" != 200 ] && ! curl -s $R http://prueba.localhost:8080/ | grep -q "Para editar desde el blog"'
+ok "borrar: la autora borra la suya" 'api -b $J2 -H "$BO" -X POST $P/api/borrar-entrada -d blog=prueba -d id=$AID -d token=$TKA | grep -q "\"ok\":true"'
 # 27. Imágenes y comentarios del panel: también por tandas de 100 con cursor (lista.js)
 # imágenes: ana (autora) y roge suben 110 a prueba (el límite es de 100 por persona y hora)
 for i in $(seq 1 70); do curl -s $R -b $J2 -o /dev/null -F csrf=$T2 -F archivo=@$S/peque.png $P/b/prueba/imagenes; done

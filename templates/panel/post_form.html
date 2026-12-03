@@ -3,7 +3,7 @@
 {% block main %}
 <div class="cabecera-blog">
   <h1>{% if post %}Editar entrada{% else %}Nueva entrada{% endif %}</h1>
-  <span><a href="/b/{{ blog.name }}">← {{ blog.title }}</a>{% if post_url %} · <a href="{{ post_url }}" target="_blank" rel="noopener">Ver publicada ↗</a>{% endif %}{% if compartir_x %} · <a class="compartir-x" href="{{ compartir_x }}" target="_blank" rel="noopener">Compartir en X ↗</a>{% endif %}</span>
+  <span><a href="/b/{{ blog.name }}">← {{ blog.title }}</a>{% if post_url and volver %} · <a href="{{ post_url }}">← Volver a la entrada</a>{% elif post_url %} · <a href="{{ post_url }}" target="_blank" rel="noopener">Ver publicada ↗</a>{% endif %}{% if compartir_x %} · <a class="compartir-x" href="{{ compartir_x }}" target="_blank" rel="noopener">Compartir en X ↗</a>{% endif %}</span>
 </div>
 {% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "entradas", cabecera=false) }}
 {% if ofrecer_x %}
@@ -15,6 +15,7 @@
 {% set formato = post.format if post else "html" %}
 <form method="post" action="{% if post %}/b/{{ blog.name }}/post/{{ post.id }}{% else %}/b/{{ blog.name }}/post/nuevo{% endif %}" id="form-post" data-blog="{{ blog.name }}" data-csrf="{{ csrf }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if volver %}<input type="hidden" name="volver" value="1">{% endif %}
   <div class="carta">
     <label for="titulo">Título</label>
     <input id="titulo" type="text" name="titulo" value="{{ post.title }}" required maxlength="200">

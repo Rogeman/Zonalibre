@@ -151,7 +151,13 @@ fn write_og(root: &Path, url_path: &str, content: &str, og: Option<&crate::og::B
             Some(og) => og.en_pagina(url_path, content),
             None => content.to_string(),
         };
-        std::borrow::Cow::Owned(crate::visitas::con_baliza(&c, url_path))
+        let c = crate::visitas::con_baliza(&c, url_path);
+        // «Editar / Borrar» para quien puede (lo decide el panel, ver web/editar.rs): igual para todos
+        let c = match og {
+            Some(og) => crate::web::editar::con_script(&c, &og.cfg.panel_url, &og.nombre, og.entradas.get(url_path).map(|e| e.id)),
+            None => c,
+        };
+        std::borrow::Cow::Owned(c)
     } else {
         std::borrow::Cow::Borrowed(content)
     };
@@ -484,7 +490,7 @@ async fn og_del_blog(cfg: &Config, blog: &Blog, settings: &Settings, posts: &[Po
                     }
                     i
                 });
-                (ruta, og::Entrada { titulo: p.title.clone(), resumen: excerpt(&p.body_html), publicada: p.published_at.as_ref().map(rfc3339), imagen })
+                (ruta, og::Entrada { id: p.id, titulo: p.title.clone(), resumen: excerpt(&p.body_html), publicada: p.published_at.as_ref().map(rfc3339), imagen })
             })
             .collect(),
         posteres,

@@ -5,7 +5,7 @@
 {% if settings.listado == "resumen" and posts %}
 <div class="tarjetas">
 {% for p in posts %}
-<article class="tarjeta">
+<article class="tarjeta" data-post-id="{{ p.id }}">
   {% if p.imagen %}<a class="tarjeta-imagen" href="{{ p.url }}" tabindex="-1">{% if p.video_crudo %}<video src="{{ p.imagen }}" muted playsinline preload="metadata" aria-hidden="true"></video>{% else %}<img src="{{ p.imagen }}" alt="" loading="lazy"{% if p.imagen_estilo %} style="{{ p.imagen_estilo }}"{% endif %}>{% endif %}{% if p.imagen_video %}<span class="tarjeta-play" aria-hidden="true">▶</span>{% endif %}</a>{% endif %}
   <div class="tarjeta-dentro">
     <h2 class="entrada-titulo"><a href="{{ p.url }}">{{ p.title|titulo }}</a></h2>
@@ -24,7 +24,7 @@
 </ul>
 {% else %}
 {% for p in posts %}
-<article class="entrada">
+<article class="entrada" data-post-id="{{ p.id }}">
   <h2 class="entrada-titulo"><a href="{{ p.url }}">{{ p.title|titulo }}</a></h2>
   <p class="fecha"><time datetime="{{ p.fecha_iso }}" title="{{ p.date }}">{{ p.fecha_num }}</time>{% if p.author %} · {{ p.author }}{% endif %}{% if lectores_js %}<span class="lectores" data-ruta="{{ p.url }}"></span>{% endif %}{% if p.categorias %} · {% for c in p.categorias %}<a class="categoria" href="{{ c.url }}">{{ c.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p>
   <div class="cuerpo">{{ p.html|safe }}</div>

@@ -55,6 +55,8 @@ pub fn www_url(cfg: &Config) -> String {
 
 /// Lo que se sabe de una entrada para su vista previa
 pub struct Entrada {
+    /// id de la entrada (lo lleva el script de «Editar / Borrar» de la página, ver web/editar.rs)
+    pub id: i64,
     pub titulo: String,
     pub resumen: String,
     /// AAAA-MM-DDTHH:MM:SSZ
@@ -954,7 +956,7 @@ mod tests {
         let mut entradas = HashMap::new();
         entradas.insert(
             "/2026/11/a.html".to_string(),
-            Entrada { titulo: "Hola <b>&amp;</b> \"adiós\"".into(), resumen: "Resumen".into(), publicada: Some("2026-11-30T10:00:00Z".into()), imagen: None },
+            Entrada { id: 1, titulo: "Hola <b>&amp;</b> \"adiós\"".into(), resumen: "Resumen".into(), publicada: Some("2026-11-30T10:00:00Z".into()), imagen: None },
         );
         let b = Blog { url: "https://roge.zonalibre.org".into(), titulo: "Roge".into(), descripcion: "El blog".into(), imagen: imagen_zl(&c), entradas, posteres: Posteres::new(), cfg: c.clone(), nombre: "roge".into() };
         let html = b.en_pagina("/2026/11/a.html", "<html><head><title>x</title><meta name=\"description\" content=\"Lo de la página\"></head><body></body></html>");
