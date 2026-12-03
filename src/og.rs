@@ -25,8 +25,15 @@ pub const IMAGEN_ZL_ALTO: u32 = 630;
 pub const CARPETA: &str = "compartir";
 const MAX_LADO: u32 = 1200;
 const MAX_BYTES: usize = 300 * 1024;
-/// Facebook y WhatsApp no usan imágenes de menos de 200 px de lado: se busca otra
+/// Facebook y WhatsApp no usan imágenes de menos de 200 px de lado: las más pequeñas (que
+/// sirvan) se agrandan en la copia hasta ese lado corto y, si se puede, 600 px de ancho (X pide
+/// unos 300×157 para la tarjeta grande; Facebook, 1200 de ancho ideal)
 const MIN_LADO: u32 = 200;
+const ANCHO_BUENO: u32 = 600;
+/// Menos que esto de lado, o más alargada: icono, emoji, píxel de seguimiento, botón o banner;
+/// no se usa (se busca otra)
+const MIN_UTIL: u32 = 100;
+const MAX_PROPORCION: u32 = 4;
 /// Imágenes de una entrada que se miran como mucho (las primeras suelen ser iconos en los blogs viejos)
 const MAX_CANDIDATAS: usize = 6;
 
@@ -422,6 +429,24 @@ pub fn fichero_local(cfg: &Config, nombre: &str, ruta: &str, www: bool) -> Optio
     raices.into_iter().map(|r| r.join(rel)).find(|f| f.is_file())
 }
 
+/// Si una imagen de w×h sirve para compartir (no es un icono, un píxel ni un banner)
+pub fn sirve(w: u32, h: u32) -> bool {
+    let (corto, largo) = (w.min(h), w.max(h));
+    corto >= MIN_UTIL && largo <= corto * MAX_PROPORCION
+}
+
+/// El tamaño al que se agranda una imagen pequeña que sirve: lado corto ≥ 200 y ancho ≥ 600
+/// (si cabe), sin pasar de 1200 de lado. None si no hace falta (o no sirve).
+pub fn agrandar_a(w: u32, h: u32) -> Option<(u32, u32)> {
+    if !sirve(w, h) {
+        return None;
+    }
+    let (wf, hf) = (w as f64, h as f64);
+    let f = (MIN_LADO as f64 / wf.min(hf)).max(ANCHO_BUENO as f64 / wf).min(MAX_LADO as f64 / wf.max(hf));
+    // un 2 %: que el redondeo no haga rehacer la copia en cada regeneración
+    (f > 1.02).then(|| (((wf * f).round() as u32).min(MAX_LADO), ((hf * f).round() as u32).min(MAX_LADO)))
+}
+
 /// Hace (si no está ya, o la original es más nueva) la copia reducida de `origen` en `destino`
 /// y devuelve su tamaño. Error si no es una imagen que se pueda leer.
 pub fn copia_reducida(origen: &Path, destino: &Path) -> Result<(u32, u32)> {
@@ -429,7 +454,12 @@ pub fn copia_reducida(origen: &Path, destino: &Path) -> Result<(u32, u32)> {
     if let (Some(d), Some(o)) = (fecha(destino), fecha(origen)) {
         if d >= o {
             if let Ok(t) = image::image_dimensions(destino) {
-                return Ok(t);
+                // las copias de antes de agrandar las pequeñas se rehacen (solo esas: si la
+                // original es más grande, la copia ya es una reducción)
+                let vieja = agrandar_a(t.0, t.1).is_some() && image::image_dimensions(origen).is_ok_and(|(ow, oh)| ow <= t.0 && oh <= t.1);
+                if !vieja {
+                    return Ok(t);
+                }
             }
         }
     }
@@ -447,7 +477,8 @@ pub fn copia_reducida(origen: &Path, destino: &Path) -> Result<(u32, u32)> {
     Ok((w, h))
 }
 
-/// JPEG de calidad media, de 1200 px de lado como mucho y menos de 300 KB
+/// JPEG de calidad media, de 1200 px de lado como mucho y menos de 300 KB (las pequeñas que
+/// sirven, agrandadas: ver `agrandar_a`)
 pub fn reducir(datos: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
     let mut reader = ImageReader::new(std::io::Cursor::new(datos)).with_guessed_format()?;
     let mut limits = Limits::default();
@@ -464,6 +495,10 @@ pub fn reducir(datos: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
         DynamicImage::ImageRgba8(fondo)
     } else {
         img
+    };
+    let img = match agrandar_a(img.width(), img.height()) {
+        Some((w, h)) => img.resize_exact(w, h, image::imageops::FilterType::Lanczos3),
+        None => img,
     };
     let mut lado = MAX_LADO;
     loop {
@@ -690,7 +725,7 @@ pub fn resolver(cfg: &Config, nombre: &str, pedidos: Vec<Pedido>) -> HashMap<Str
                             }
                         }
                     });
-                    tam.filter(|&(w, h)| w >= MIN_LADO && h >= MIN_LADO).map(|t| Imagen { url: format!("{blog_url}{copia}"), tam: Some(t), alt })
+                    tam.filter(|&(w, h)| sirve(w, h)).map(|t| Imagen { url: format!("{blog_url}{copia}"), tam: Some(t), alt })
                 }
             };
             if let Some(i) = img {
@@ -788,6 +823,65 @@ mod tests {
         assert_eq!(a.tam, Some((1200, 675)));
         assert!(c.uploads_dir.join("b/compartir/imagenes/foto-png.jpg").is_file());
         assert!(!r.contains_key("/b.html"), "un icono no vale");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agranda_las_pequenas_y_descarta_iconos() {
+        // 512×192 (el GIF de «Hasta aquí»): sirve, se agranda a 600×225 (lado corto ≥ 200, ancho ≥ 600)
+        assert!(sirve(512, 192));
+        assert_eq!(agrandar_a(512, 192), Some((600, 225)));
+        let mut gif = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(512, 192).write_to(&mut gif, image::ImageFormat::Gif).unwrap();
+        let (bytes, w, h) = reducir(&gif.into_inner()).unwrap();
+        assert_eq!((w, h), (600, 225));
+        assert!(bytes.len() < MAX_BYTES);
+        assert_eq!(agrandar_a(w, h), None, "la copia agrandada ya no se rehace");
+        // las que ya valen, igual
+        assert_eq!(agrandar_a(1200, 675), None);
+        assert_eq!(agrandar_a(800, 600), None);
+        // alta y estrecha: hasta 1200 de alto como mucho
+        assert_eq!(agrandar_a(150, 600), Some((300, 1200)));
+        // píxel de seguimiento, iconos, emojis y banners: fuera
+        for (w, h) in [(1, 1), (32, 32), (16, 16), (88, 31), (468, 60), (99, 400), (900, 200)] {
+            assert!(!sirve(w, h), "{w}x{h}");
+            assert_eq!(agrandar_a(w, h), None);
+        }
+        let mut px = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(1, 1).write_to(&mut px, image::ImageFormat::Gif).unwrap();
+        let (_, w, h) = reducir(&px.into_inner()).unwrap();
+        assert_eq!((w, h), (1, 1));
+        assert!(!sirve(w, h));
+    }
+
+    #[test]
+    fn pequena_agrandada_en_la_eleccion() {
+        let dir = std::env::temp_dir().join(format!("zl-og-peq-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = cfg();
+        c.uploads_dir = dir.join("uploads");
+        c.sites_dir = dir.join("sites");
+        c.legacy_blogs_dir = dir.join("antiguo/blog");
+        let raiz = c.uploads_dir.join("b");
+        std::fs::create_dir_all(raiz.join("imagenes")).unwrap();
+        DynamicImage::new_rgb8(512, 192).save(raiz.join("imagenes/hasta-aqui.gif")).unwrap();
+        DynamicImage::new_rgb8(1, 1).save(raiz.join("zl-visita.gif")).unwrap();
+        // copia de antes del arreglo (sin agrandar, más nueva que la original): se rehace
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let vieja = raiz.join("compartir/imagenes/hasta-aqui-gif.jpg");
+        std::fs::create_dir_all(vieja.parent().unwrap()).unwrap();
+        DynamicImage::new_rgb8(512, 192).save(&vieja).unwrap();
+        let l = |r: &str| (Origen::Local { ruta: r.into(), www: false }, String::new());
+        let pedidos = vec![
+            Pedido { clave: "/a.html".into(), candidatas: vec![l("/zl-visita.gif"), l("/imagenes/hasta-aqui.gif")] },
+            Pedido { clave: "/b.html".into(), candidatas: vec![l("/zl-visita.gif")] },
+        ];
+        let r = resolver(&c, "b", pedidos);
+        let a = &r["/a.html"];
+        assert_eq!(a.url, "https://b.zonalibre.org/compartir/imagenes/hasta-aqui-gif.jpg");
+        assert_eq!(a.tam, Some((600, 225)));
+        assert_eq!(image::image_dimensions(&vieja).unwrap(), (600, 225));
+        assert!(!r.contains_key("/b.html"), "un píxel no vale");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
