@@ -31,6 +31,7 @@
 .zl-clave-t{font-family:Verdana,Arial,sans-serif;font-weight:bold;font-size:15px;color:#333;margin:0 0 4px;line-height:1.3}
 .zl-clave-t span{display:inline-block;min-width:20px;height:20px;line-height:20px;text-align:center;border-radius:50%;background:#c66900;color:#fff;font-size:12px;margin-right:4px;vertical-align:1px}
 .zl-clave p.cuerpo{margin:0}
+.zl-video{display:block;width:100%;max-width:480px;height:auto;aspect-ratio:1/1;margin:8px 0 10px;background:#000;border-radius:6px}
 .zl-pasos{padding-left:1.6em}
 .zl-pasos li{margin:.35em 0}
 .zl-historia ul.cuerpo li,.zl-historia ol.cuerpo li{line-height:1.5}
@@ -173,13 +174,20 @@ html body .zl-movil nav a.zl-entra,html body .zl-movil-cab nav a.zl-entra{flex:1
  <div class="zl-clave" id="publicidad"><p class="zl-clave-t"><span>2</span> Sin publicidad.</p>
   <p class="cuerpo">Zonalibre no pone anuncios en tu blog ni rastreadores de Google, Facebook o similares. Los vídeos de YouTube se ven en su modo sin cookies.</p></div>
  <div class="zl-clave"><p class="zl-clave-t"><span>3</span> Si tienes una IA, úsala para tunear tu blog.</p>
-  <p class="cuerpo">Conecta Claude, ChatGPT u otra IA y pídele que escriba entradas, cambie el diseño o modere los comentarios. <a href="https://panel.zonalibre.org/ia" class="cuerpo">Conéctala en un minuto, con vídeo</a> · <a href="#ia" class="cuerpo">Qué puede hacer</a></p></div>
+  <p class="cuerpo">Conecta Claude, ChatGPT u otra IA y pídele que escriba entradas, cambie el diseño o modere los comentarios. <a href="#ia-video" class="cuerpo">Mira el vídeo</a> · <a href="https://panel.zonalibre.org/ia" class="cuerpo">Conéctala en un minuto</a> · <a href="#ia" class="cuerpo">Qué puede hacer</a></p></div>
  <div class="zl-clave"><p class="zl-clave-t"><span>4</span> Trae todo lo que ya has escrito.</p>
   <p class="cuerpo">Importa tus entradas de WordPress, X, Facebook o LinkedIn, con sus fotos y su fecha original. <a href="#importar" class="cuerpo">Qué archivo necesitas</a></p></div>
 </div>
 
 <h3 class="cuerpo zl-seccion" id="ia">Tu IA trabajando en tu blog</h3>
-<p class="cuerpo">En el panel hay un botón <a href="https://panel.zonalibre.org/ia" class="cuerpo"><strong>«🤖 Conecta tu IA»</strong></a> con un vídeo de un minuto y los pasos uno a uno. Funciona con <strong>Claude</strong> (también en su plan gratuito) y con <strong>ChatGPT</strong> en sus planes de empresa (Business, Enterprise y Edu).</p>
+<p class="cuerpo zl-p" id="ia-video">¿Puedo usar Claude o ChatGPT con mi blog?</p>
+<p class="cuerpo">Sí. Mira en este vídeo lo que puede hacer y cómo se conecta (dura un minuto y pico, con subtítulos):</p>
+<video class="zl-video" controls playsinline preload="metadata" poster="video/conecta-tu-ia.jpg?v=2" width="1080" height="1080">
+ <source src="video/conecta-tu-ia.mp4?v=2" type="video/mp4">
+ <track kind="subtitles" srclang="es" label="Español" src="video/conecta-tu-ia.vtt?v=2">
+ <a href="video/conecta-tu-ia.mp4?v=2" class="cuerpo">Ver el vídeo</a>
+</video>
+<p class="cuerpo">Si ya tienes blog, ve al panel y pulsa <a href="https://panel.zonalibre.org/ia" class="cuerpo"><strong>«🤖 Conecta tu IA»</strong></a>: tiene los pasos uno a uno y un botón para copiar la dirección. Funciona con <strong>Claude</strong> (también en su plan gratuito) y con <strong>ChatGPT</strong> en sus planes de empresa (Business, Enterprise y Edu).</p>
 <ol class="cuerpo zl-pasos">
  <li>En <a href="https://panel.zonalibre.org/ia" class="cuerpo">Conecta tu IA</a>, pulsa <strong>«Copiar»</strong>: copia la dirección <code>https://panel.zonalibre.org/mcp</code>.</li>
  <li>En Claude, ve a <strong>Conectores</strong>, pulsa <strong>+</strong> → <strong>«Añadir conector personalizado»</strong>, pega la dirección, pulsa <strong>«Añadir»</strong> y luego <strong>«Conectar»</strong>.</li>
