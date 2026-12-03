@@ -353,3 +353,5 @@ a.compartir-x{font-size:.85em;white-space:nowrap}
 .avanzado-ia summary{cursor:pointer;font-weight:600;font-size:17px}
 .avanzado-ia[open] summary{margin-bottom:12px}
 @media (max-width:480px){.conecta-ia{padding:16px}.conecta-ia h1{font-size:24px}.pestanas-ia>label{padding:10px 16px}.panel-ia{padding:4px 12px 12px}.boton-copiar{flex:1 1 100%}}
+/* lista de entradas: «Ver más» / «Cargando…» del scroll infinito (entradas.js) */
+.mas-entradas{text-align:center;margin:16px 0;color:var(--suave);font-size:14px}

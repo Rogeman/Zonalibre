@@ -648,24 +648,70 @@ struct PostRow {
     legacy_path: Option<String>,
 }
 
-pub async fn blog_home(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<Flash>) -> R {
-    let (blog, role) = access(&st, &s, &name).await?;
-    let posts = sqlx::query_as::<_, PostRow>(
+/// Entradas por tanda en la lista del panel (luego, scroll infinito: ver entradas.js).
+const ENTRADAS_TANDA: i64 = 100;
+
+#[derive(Deserialize, Default)]
+pub struct ListaQuery {
+    #[serde(default)]
+    ok: String,
+    /// cursor de la última fila ya vista: `<no publicada 0|1>_<AAAAMMDDhhmmss>_<id>`
+    #[serde(default)]
+    despues: String,
+}
+
+/// Cursor de la lista: los mismos campos del ORDER BY (grupo «no publicada», fecha, id).
+/// Las fechas vacías van como la más antigua posible, que es donde las deja el ORDER BY.
+type Cursor = (i64, chrono::NaiveDateTime, i64);
+
+fn fecha_cursor(f: Option<chrono::NaiveDateTime>) -> chrono::NaiveDateTime {
+    f.unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(1000, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap())
+}
+
+fn leer_cursor(c: &str) -> Option<Cursor> {
+    let mut it = c.trim().splitn(3, '_');
+    let g: i64 = it.next()?.parse().ok()?;
+    let f = chrono::NaiveDateTime::parse_from_str(it.next()?, "%Y%m%d%H%M%S").ok()?;
+    let id: i64 = it.next()?.parse().ok()?;
+    (g == 0 || g == 1).then_some((g, f, id))
+}
+
+fn escribir_cursor(p: &PostRow) -> String {
+    format!("{}_{}_{}", (p.status != "published") as i64, fecha_cursor(p.published_at).format("%Y%m%d%H%M%S"), p.id)
+}
+
+/// Una tanda de entradas del blog (las no publicadas arriba, luego de la más nueva a la más antigua),
+/// ya preparada para la plantilla, y el cursor de la siguiente si quedan más.
+async fn tanda_entradas(st: &AppState, s: &Session, blog: &Blog, role: &str, despues: Option<Cursor>) -> Result<(Vec<Value>, Option<String>), AppError> {
+    // keyset, no OFFSET: hay blogs con miles de entradas
+    let (g, f, id) = despues.unwrap_or((2, fecha_cursor(None), 0));
+    let mut posts = sqlx::query_as::<_, PostRow>(
         "SELECT p.id, p.title, p.status, p.published_at, p.updated_at, u.display_name AS author, p.author_id, p.comments_enabled,
                 p.slug, p.legacy_path
          FROM posts p LEFT JOIN users u ON u.id = p.author_id
-         WHERE p.blog_id = ? ORDER BY (p.status != 'published') DESC, p.published_at DESC, p.id DESC LIMIT 500",
+         WHERE p.blog_id = ?
+           AND (? OR (p.status != 'published') < ?
+                OR ((p.status != 'published') = ? AND (COALESCE(p.published_at, TIMESTAMP '1000-01-01 00:00:00') < ?
+                    OR (COALESCE(p.published_at, TIMESTAMP '1000-01-01 00:00:00') = ? AND p.id < ?))))
+         ORDER BY (p.status != 'published') DESC, COALESCE(p.published_at, TIMESTAMP '1000-01-01 00:00:00') DESC, p.id DESC LIMIT ?",
     )
     .bind(blog.id)
+    .bind(despues.is_none())
+    .bind(g)
+    .bind(g)
+    .bind(f)
+    .bind(f)
+    .bind(id)
+    .bind(ENTRADAS_TANDA + 1)
     .fetch_all(&st.db)
     .await?;
-    let pending: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.blog_id = ? AND c.status = 'pending'",
-    )
-    .bind(blog.id)
-    .fetch_one(&st.db)
-    .await?;
-    let posts: Vec<Value> = posts
+    let siguiente = if posts.len() as i64 > ENTRADAS_TANDA {
+        posts.truncate(ENTRADAS_TANDA as usize);
+        posts.last().map(escribir_cursor)
+    } else {
+        None
+    };
+    let filas = posts
         .into_iter()
         .map(|p| {
             let date = p.published_at.as_ref().map(generator::fecha_larga).unwrap_or_default();
@@ -679,13 +725,36 @@ pub async fn blog_home(State(st): State<AppState>, Auth(s): Auth, Path(name): Pa
             context! { can_edit, date, compartir_x, programada, ..Value::from(Serde(&p)) }
         })
         .collect();
+    Ok((filas, siguiente))
+}
+
+pub async fn blog_home(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<ListaQuery>) -> R {
+    let (blog, role) = access(&st, &s, &name).await?;
+    // ?despues=: la página siguiente entera, para «Ver más» sin JS
+    let despues = leer_cursor(&f.despues);
+    let (posts, siguiente) = tanda_entradas(&st, &s, &blog, &role, despues).await?;
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.blog_id = ? AND c.status = 'pending'",
+    )
+    .bind(blog.id)
+    .fetch_one(&st.db)
+    .await?;
     let cuarentena = crate::cuarentena::en_cuarentena(&st.db, blog.id).await?;
     page("blog_home.html", context! {
         blog => Serde(&blog), role => role, posts => posts, pending => pending, ok => f.ok, cuarentena => cuarentena,
         cuarentena_dias => crate::cuarentena::DIAS, cuarentena_entradas => crate::cuarentena::ENTRADAS,
-        blog_url => st.cfg.blog_url(&blog.name),
+        blog_url => st.cfg.blog_url(&blog.name), siguiente => siguiente, continuacion => despues.is_some(),
         ..base(&st, &s).await?
     })
+}
+
+/// GET /b/{blog}/entradas/mas?despues=<cursor>: las filas siguientes de la lista, como fragmento
+/// HTML (`<tbody data-siguiente>`), para el scroll infinito de entradas.js.
+pub async fn mas_entradas(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<ListaQuery>) -> R {
+    let (blog, role) = access(&st, &s, &name).await?;
+    let despues = leer_cursor(&f.despues).ok_or_else(|| AppError::BadRequest("Falta el cursor".into()))?;
+    let (posts, siguiente) = tanda_entradas(&st, &s, &blog, &role, Some(despues)).await?;
+    page("entradas_filas.html", context! { blog => Serde(&blog), posts => posts, siguiente => siguiente, fragmento => true })
 }
 
 // ===================== entradas =====================

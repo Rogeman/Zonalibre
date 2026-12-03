@@ -1309,4 +1309,31 @@ ok "admin usuarios: por su último post (lola, roge, ana)" '[ "$(echo "$AU" | he
 ok "admin usuarios: sin posts, al final y del alta más nueva a la más vieja" 'antes "$AU" "^ana$" "^pepe$" && { ! echo "$AU" | grep -q "^qbitsenergy$" || antes "$AU" "^pepe$" "^qbitsenergy$"; }'
 ok "admin usuarios: columna «Último post» con la fecha y el título" 'u=$(curl -s $R -b $J1 $P/admin/usuarios); echo "$u" | grep -q "<th>Último post</th>" && echo "$u" | grep -q ">Lo último de Lola</a>" && echo "$u" | grep -q "data-et=\"Último post\">—</td>"'
 ok "admin: en el móvil, cada fila es una tarjeta" 'grep -q "\.admin-lista td\[data-et\]::before" templates/panel/panel.css'
+# 25. Lista de entradas del panel: tandas de 100 con cursor y scroll infinito (entradas.js);
+# un blog con más de una tanda llega hasta la más antigua, sin duplicados
+curl -s $R -b $J1 -o /dev/null -X POST $P/blogs/nuevo -d csrf=$T -d nombre=muchas -d titulo=Muchas
+curl -s $R -b $J1 -o /dev/null -X POST $P/b/muchas/post/nuevo -d csrf=$T -d titulo="La más antigua" -d formato=markdown -d texto=x -d fecha=1999-01-01T10:00 -d accion=publicar
+# 200 con la misma fecha (el cursor tiene que desempatar por id) y 30 en fechas distintas
+for i in $(seq 1 200); do curl -s $R -b $J1 -o /dev/null -X POST $P/b/muchas/post/nuevo -d csrf=$T -d titulo="Igual $i" -d formato=markdown -d texto=x -d fecha=2001-01-01T12:00 -d accion=publicar; done
+for i in $(seq 1 30); do curl -s $R -b $J1 -o /dev/null -X POST $P/b/muchas/post/nuevo -d csrf=$T -d titulo="Suelta $i" -d formato=markdown -d texto=x -d fecha=2002-01-$(printf %02d $(( (i % 28) + 1 )))T09:00 -d accion=publicar; done
+for i in 1 2; do curl -s $R -b $J1 -o /dev/null -X POST $P/b/muchas/post/nuevo -d csrf=$T -d titulo="Borrador $i" -d formato=markdown -d texto=x -d accion=borrador; done
+L1=$(curl -s $R -b $J1 $P/b/muchas)
+ok "lista: la primera tanda trae 100 filas, con los borradores arriba" '[ "$(echo "$L1" | grep -c "<tr data-id=")" = 100 ] && [ "$(echo "$L1" | grep -o "class=\"etiqueta[^\"]*\">\(borrador\|publicada\)<" | head -2 | grep -c ">borrador<")" = 2 ]'
+ok "lista: «Ver más» (sin JS) y entradas.js" 'echo "$L1" | grep -q "href=\"/b/muchas?despues=0_[0-9]\{14\}_[0-9]*\" data-fragmento=\"/b/muchas/entradas/mas?despues=0_" && echo "$L1" | grep -q "src=\"/static/entradas.js?v="'
+ok "lista: las publicadas llevan «Compartir en X»" 'echo "$L1" | grep -q "Compartir en X ↗"'
+IDS=$(echo "$L1" | grep -o '<tr data-id="[0-9]*"' | grep -o '[0-9]*'); CUR=$(echo "$L1" | grep -o 'data-fragmento="[^"]*"' | sed 's/.*despues=//;s/"//'); TANDAS=1; ULT=""
+while [ -n "$CUR" ] && [ $TANDAS -lt 10 ]; do
+  F=$(curl -s $R -b $J1 "$P/b/muchas/entradas/mas?despues=$CUR"); TANDAS=$((TANDAS+1)); ULT="$F"
+  IDS="$IDS
+$(echo "$F" | grep -o '<tr data-id="[0-9]*"' | grep -o '[0-9]*')"
+  CUR=$(echo "$F" | grep -o 'data-siguiente="[^"]*"' | sed 's/data-siguiente="//;s/"//')
+done
+ok "lista: siguiendo el cursor se ven las 233, sin duplicados, en 3 tandas" '[ "$(echo "$IDS" | grep -c .)" = 233 ] && [ "$(echo "$IDS" | sort -u | grep -c .)" = 233 ] && [ $TANDAS = 3 ]'
+ok "lista: la última tanda acaba en la más antigua y sin cursor" 'echo "$ULT" | grep -o "<a href=\"/b/muchas/post/[0-9]*\">[^<]*</a>" | tail -1 | grep -q "La más antigua" && echo "$ULT" | grep -q "<tbody data-siguiente=\"\">"'
+ok "lista: el fragmento trae «Compartir en X»" 'echo "$ULT" | grep -q "Compartir en X ↗"'
+C2=$(echo "$L1" | grep -o 'href="/b/muchas?despues=[^"]*"' | sed 's/href="//;s/"//')
+ok "lista: «Ver más» sin JS abre la página siguiente entera" 'h=$(curl -s $R -b $J1 "$P$C2"); [ "$(echo "$h" | grep -c "<tr data-id=")" = 100 ] && echo "$h" | grep -q "Volver a las más recientes"'
+ok "lista: otro usuario recibe 403 en el endpoint" '[ "$(code -b $J4 "$P/b/muchas/entradas/mas?despues=0_20010101120000_999999")" = 403 ]'
+ok "lista: sin sesión no entra y un cursor roto da 400" '[ "$(code "$P/b/muchas/entradas/mas?despues=0_20010101120000_9")" != 200 ] && [ "$(code -b $J1 "$P/b/muchas/entradas/mas?despues=basura")" = 400 ]'
+ok "lista: entradas.js se sirve" '[ "$(code $P/static/entradas.js)" = 200 ]'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

@@ -61,6 +61,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/cuenta", get(panel::account_form).post(panel::account))
         .route("/blogs/nuevo", get(panel::new_blog_form).post(panel::new_blog))
         .route("/b/{blog}", get(panel::blog_home))
+        .route("/b/{blog}/entradas/mas", get(panel::mas_entradas))
         .route("/b/{blog}/post/nuevo", get(panel::new_post_form).post(panel::save_new_post))
         .route("/b/{blog}/post/{id}", get(panel::edit_post_form).post(panel::save_post))
         .route("/b/{blog}/post/{id}/borrar", post(panel::delete_post))
@@ -134,6 +135,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/static/comentar.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/comentar.js")) }))
         .route("/static/editor.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/editor.js")) }))
         .route("/static/fecha.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/fecha.js")) }))
+        .route("/static/entradas.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/entradas.js")) }))
         .route("/static/fuentes.css", get(|| async { static_file("text/css", fuentes_css()) }))
         .route("/static/marca-claro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-claro.png")) }))
         .route("/static/marca-oscuro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-oscuro.png")) }))
@@ -211,7 +213,7 @@ async fn host_router(State(st): State<AppState>, req: Request, next: axum::middl
     if host == st.cfg.panel_host() || !st.cfg.dev {
         // estáticos con versión (?v=asset_v, que sale de su contenido, ver panel_env): cambian de URL al
         // cambiar, se pueden guardar para siempre
-        const CON_VERSION: [&str; 8] = ["/static/panel.css", "/static/editor.js", "/static/fecha.js", "/static/comentar.js", "/static/aspecto.js", "/static/importar.js", "/static/conecta.js", "/static/conecta-tu-ia.vtt"];
+        const CON_VERSION: [&str; 9] = ["/static/panel.css", "/static/entradas.js", "/static/editor.js", "/static/fecha.js", "/static/comentar.js", "/static/aspecto.js", "/static/importar.js", "/static/conecta.js", "/static/conecta-tu-ia.vtt"];
         let versionado = CON_VERSION.contains(&req.uri().path()) && req.uri().query().is_some_and(|q| q.split('&').any(|p| p.starts_with("v=")));
         let mut res = next.run(req).await;
         let ok = res.status().is_success();
@@ -309,7 +311,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         // en formularios vacíos `form.x` no debe romper la página
         e.set_undefined_behavior(minijinja::UndefinedBehavior::Chainable);
         // versión de los ficheros estáticos: cambia cuando cambia su contenido (evita cachés viejas)
-        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/fecha.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js"), include_str!("../../templates/panel/importar.js"), include_str!("../../templates/panel/conecta.js"), include_str!("../../templates/panel/conecta-tu-ia.vtt")));
+        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/fecha.js"), include_str!("../../templates/panel/entradas.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js"), include_str!("../../templates/panel/importar.js"), include_str!("../../templates/panel/conecta.js"), include_str!("../../templates/panel/conecta-tu-ia.vtt")));
         e.add_global("asset_v", v[..10].to_string());
         e.add_global("www_url", WWW_URL.get().cloned().unwrap_or_else(|| "https://www.zonalibre.org/".into()));
         // dirección pública de un blog (la usa la barra de pestañas, pestanas.html)
@@ -324,7 +326,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         }
         t!(
             "layout.html", "pestanas.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
-            "reset.html", "account.html", "new_blog.html", "blog_home.html", "post_form.html",
+            "reset.html", "account.html", "new_blog.html", "blog_home.html", "entradas_filas.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html", "importar.html", "importar_inicio.html", "importar_ayuda.html",
             "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "conecta_ia.html", "ia.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html", "espacio.html"
         );
