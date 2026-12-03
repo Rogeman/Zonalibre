@@ -4,10 +4,10 @@
   "use strict";
 
   // Confirmación en formularios peligrosos (borrar entrada, blog...)
-  document.querySelectorAll("form[data-confirmar]").forEach(function (f) {
-    f.addEventListener("submit", function (e) {
-      if (!confirm(f.getAttribute("data-confirmar"))) e.preventDefault();
-    });
+  // (delegado en el documento: vale también para lo que llega luego con el scroll infinito, lista.js)
+  document.addEventListener("submit", function (e) {
+    var f = e.target;
+    if (f.matches && f.matches("form[data-confirmar]") && !confirm(f.getAttribute("data-confirmar"))) e.preventDefault();
   });
 
   // Formularios que se envían solos al cambiar (la casilla «Ocultar robots» del monitor).
@@ -55,11 +55,11 @@
       });
     });
   }
-  document.querySelectorAll(".copiar").forEach(function (i) {
-    i.addEventListener("click", function () {
-      i.select();
-      if (navigator.clipboard) navigator.clipboard.writeText(i.value);
-    });
+  document.addEventListener("click", function (e) {
+    var i = e.target;
+    if (!i.matches || !i.matches(".copiar")) return;
+    i.select();
+    if (navigator.clipboard) navigator.clipboard.writeText(i.value);
   });
 
   var form = document.getElementById("form-post");

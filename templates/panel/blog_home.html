@@ -12,9 +12,9 @@
   <tbody>{{ filas(blog, posts) }}</tbody>
 </table>
 {% if siguiente %}
-{#- sin JS, o si falla la carga, «Ver más» abre la página siguiente; con JS, entradas.js la trae debajo al llegar al final -#}
-<p class="mas-entradas" id="mas-entradas" aria-live="polite"><a href="/b/{{ blog.name }}?despues={{ siguiente }}" data-fragmento="/b/{{ blog.name }}/entradas/mas?despues={{ siguiente }}">Ver más</a></p>
-<script src="/static/entradas.js?v={{ asset_v }}"></script>
+{#- sin JS, o si falla la carga, «Ver más» abre la página siguiente; con JS, lista.js la trae debajo al llegar al final -#}
+<p class="mas-lista" data-lista="entradas" data-fin="No hay más entradas" aria-live="polite"><a href="/b/{{ blog.name }}?despues={{ siguiente }}" data-fragmento="/b/{{ blog.name }}/entradas/mas?despues={{ siguiente }}">Ver más</a></p>
+<script src="/static/lista.js?v={{ asset_v }}"></script>
 {% endif %}
 {% else %}
 <p class="vacio">Este blog todavía no tiene entradas.</p>

@@ -8,23 +8,15 @@
   <p class="ayuda">JPG, PNG, GIF o WebP de hasta 15 MB. Las más grandes de 2000 px se reducen y se les quitan los datos ocultos (como la ubicación GPS de las fotos del móvil).</p>
   <p id="estado-subida" class="ayuda"></p>
 </div>
+{% if continuacion %}<p class="ayuda"><a href="/b/{{ blog.name }}/imagenes">← Volver a las más recientes</a></p>{% endif %}
 {% if images %}
-<div class="galeria">
-  {% for i in images %}
-  <figure class="carta">
-    <a href="{{ i.url }}" target="_blank" rel="noopener">{% if i.video and i.poster %}<img src="{{ i.poster }}" alt="" loading="lazy">{% elif i.video %}<video src="{{ i.url }}#t=0.1" muted playsinline preload="metadata"></video><span class="es-video">▶ vídeo</span>{% else %}<img src="{{ i.url }}" alt="" loading="lazy">{% endif %}</a>
-    <figcaption>
-      <input type="text" value="{{ i.url }}" readonly class="copiar" title="Pulsa para copiar la dirección">
-      <span class="ayuda">{% if i.width %}{{ i.width }}×{{ i.height }} · {% endif %}{{ i.kb }} KB{% if i.uploader %} · {{ i.uploader }}{% endif %}</span>
-      {% if i.can_delete %}
-      <form method="post" action="/b/{{ blog.name }}/imagenes/{{ i.id }}/borrar" data-confirmar="¿Borrar esta imagen? Si alguna entrada la usa, dejará de verse.">
-        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Borrar</button>
-      </form>
-      {% endif %}
-    </figcaption>
-  </figure>
-  {% endfor %}
-</div>
+{% from "imagenes_items.html" import fichas %}
+<div class="galeria" id="imagenes">{{ fichas(blog, images, csrf) }}</div>
+{% if siguiente %}
+{#- sin JS, o si falla la carga, «Ver más» abre la página siguiente; con JS, lista.js la trae debajo -#}
+<p class="mas-lista" data-lista="imagenes" data-fin="No hay más imágenes" aria-live="polite"><a href="/b/{{ blog.name }}/imagenes?despues={{ siguiente }}" data-fragmento="/b/{{ blog.name }}/imagenes/mas?despues={{ siguiente }}">Ver más</a></p>
+<script src="/static/lista.js?v={{ asset_v }}"></script>
+{% endif %}
 {% else %}
 <p class="vacio">Todavía no has subido imágenes a este blog.</p>
 {% endif %}

@@ -1309,7 +1309,7 @@ ok "admin usuarios: por su último post (lola, roge, ana)" '[ "$(echo "$AU" | he
 ok "admin usuarios: sin posts, al final y del alta más nueva a la más vieja" 'antes "$AU" "^ana$" "^pepe$" && { ! echo "$AU" | grep -q "^qbitsenergy$" || antes "$AU" "^pepe$" "^qbitsenergy$"; }'
 ok "admin usuarios: columna «Último post» con la fecha y el título" 'u=$(curl -s $R -b $J1 $P/admin/usuarios); echo "$u" | grep -q "<th>Último post</th>" && echo "$u" | grep -q ">Lo último de Lola</a>" && echo "$u" | grep -q "data-et=\"Último post\">—</td>"'
 ok "admin: en el móvil, cada fila es una tarjeta" 'grep -q "\.admin-lista td\[data-et\]::before" templates/panel/panel.css'
-# 25. Lista de entradas del panel: tandas de 100 con cursor y scroll infinito (entradas.js);
+# 25. Lista de entradas del panel: tandas de 100 con cursor y scroll infinito (lista.js);
 # un blog con más de una tanda llega hasta la más antigua, sin duplicados
 curl -s $R -b $J1 -o /dev/null -X POST $P/blogs/nuevo -d csrf=$T -d nombre=muchas -d titulo=Muchas
 curl -s $R -b $J1 -o /dev/null -X POST $P/b/muchas/post/nuevo -d csrf=$T -d titulo="La más antigua" -d formato=markdown -d texto=x -d fecha=1999-01-01T10:00 -d accion=publicar
@@ -1319,7 +1319,7 @@ for i in $(seq 1 30); do curl -s $R -b $J1 -o /dev/null -X POST $P/b/muchas/post
 for i in 1 2; do curl -s $R -b $J1 -o /dev/null -X POST $P/b/muchas/post/nuevo -d csrf=$T -d titulo="Borrador $i" -d formato=markdown -d texto=x -d accion=borrador; done
 L1=$(curl -s $R -b $J1 $P/b/muchas)
 ok "lista: la primera tanda trae 100 filas, con los borradores arriba" '[ "$(echo "$L1" | grep -c "<tr data-id=")" = 100 ] && [ "$(echo "$L1" | grep -o "class=\"etiqueta[^\"]*\">\(borrador\|publicada\)<" | head -2 | grep -c ">borrador<")" = 2 ]'
-ok "lista: «Ver más» (sin JS) y entradas.js" 'echo "$L1" | grep -q "href=\"/b/muchas?despues=0_[0-9]\{14\}_[0-9]*\" data-fragmento=\"/b/muchas/entradas/mas?despues=0_" && echo "$L1" | grep -q "src=\"/static/entradas.js?v="'
+ok "lista: «Ver más» (sin JS) y lista.js" 'echo "$L1" | grep -q "href=\"/b/muchas?despues=0_[0-9]\{14\}_[0-9]*\" data-fragmento=\"/b/muchas/entradas/mas?despues=0_" && echo "$L1" | grep -q "src=\"/static/lista.js?v="'
 ok "lista: las publicadas llevan «Compartir en X»" 'echo "$L1" | grep -q "Compartir en X ↗"'
 IDS=$(echo "$L1" | grep -o '<tr data-id="[0-9]*"' | grep -o '[0-9]*'); CUR=$(echo "$L1" | grep -o 'data-fragmento="[^"]*"' | sed 's/.*despues=//;s/"//'); TANDAS=1; ULT=""
 while [ -n "$CUR" ] && [ $TANDAS -lt 10 ]; do
@@ -1335,5 +1335,47 @@ C2=$(echo "$L1" | grep -o 'href="/b/muchas?despues=[^"]*"' | sed 's/href="//;s/"
 ok "lista: «Ver más» sin JS abre la página siguiente entera" 'h=$(curl -s $R -b $J1 "$P$C2"); [ "$(echo "$h" | grep -c "<tr data-id=")" = 100 ] && echo "$h" | grep -q "Volver a las más recientes"'
 ok "lista: otro usuario recibe 403 en el endpoint" '[ "$(code -b $J4 "$P/b/muchas/entradas/mas?despues=0_20010101120000_999999")" = 403 ]'
 ok "lista: sin sesión no entra y un cursor roto da 400" '[ "$(code "$P/b/muchas/entradas/mas?despues=0_20010101120000_9")" != 200 ] && [ "$(code -b $J1 "$P/b/muchas/entradas/mas?despues=basura")" = 400 ]'
-ok "lista: entradas.js se sirve" '[ "$(code $P/static/entradas.js)" = 200 ]'
+ok "lista: lista.js se sirve" '[ "$(code $P/static/lista.js)" = 200 ]'
+# 27. Imágenes y comentarios del panel: también por tandas de 100 con cursor (lista.js)
+# imágenes: ana (autora) y roge suben 110 a prueba (el límite es de 100 por persona y hora)
+for i in $(seq 1 70); do curl -s $R -b $J2 -o /dev/null -F csrf=$T2 -F archivo=@$S/peque.png $P/b/prueba/imagenes; done
+for i in $(seq 1 40); do curl -s $R -b $J1 -o /dev/null -F csrf=$T -F archivo=@$S/peque.png $P/b/prueba/imagenes; done
+I1=$(curl -s $R -b $J1 $P/b/prueba/imagenes)
+ok "imágenes: la primera tanda trae 100, con «Ver más» y lista.js" '[ "$(echo "$I1" | grep -c "<figure class=\"carta\" data-id=")" = 100 ] && echo "$I1" | grep -q "href=\"/b/prueba/imagenes?despues=[0-9]*\" data-fragmento=\"/b/prueba/imagenes/mas?despues=[0-9]*\"" && echo "$I1" | grep -q "src=\"/static/lista.js?v="'
+IIDS=$(echo "$I1" | grep -o '<figure class="carta" data-id="[0-9]*"' | grep -o '[0-9]*'); CUR=$(echo "$I1" | grep -o 'data-fragmento="[^"]*"' | sed 's/.*despues=//;s/"//'); ICUR0=$CUR; TANDAS=1; ULT=""
+while [ -n "$CUR" ] && [ $TANDAS -lt 10 ]; do
+  F=$(curl -s $R -b $J1 "$P/b/prueba/imagenes/mas?despues=$CUR"); TANDAS=$((TANDAS+1)); ULT="$F"
+  IIDS="$IIDS
+$(echo "$F" | grep -o '<figure class="carta" data-id="[0-9]*"' | grep -o '[0-9]*')"
+  CUR=$(echo "$F" | grep -o 'data-siguiente="[^"]*"' | sed 's/data-siguiente="//;s/"//')
+done
+ok "imágenes: siguiendo el cursor salen todas (más de 110), sin duplicados" 'n=$(echo "$IIDS" | grep -c .); [ $n -gt 110 ] && [ "$(echo "$IIDS" | sort -u | grep -c .)" = $n ] && [ $TANDAS -ge 2 ]'
+ok "imágenes: la última tanda acaba en la más antigua, sin cursor, con su «Borrar» y su dirección" '[ "$(echo "$ULT" | grep -o "data-id=\"[0-9]*\"" | grep -o "[0-9]*" | tail -1)" = "$(echo "$IIDS" | sort -n | head -1)" ] && echo "$ULT" | grep -q "value=\"http://prueba.localhost:8080/imagenes/[^\"]*\" readonly" && echo "$ULT" | grep -q "<div data-siguiente=\"\">" && echo "$ULT" | grep -q "data-confirmar=\"¿Borrar esta imagen?" && echo "$ULT" | grep -q "name=\"csrf\" value=\"$T\""'
+ok "imágenes: «Ver más» sin JS abre la página siguiente entera" 'h=$(curl -s $R -b $J1 "$P/b/prueba/imagenes?despues=$ICUR0"); echo "$h" | grep -q "<figure class=\"carta\" data-id=" && echo "$h" | grep -q "Volver a las más recientes"'
+ok "imágenes: otro usuario recibe 403 y un cursor roto 400" '[ "$(code -b $J4 "$P/b/prueba/imagenes/mas?despues=$ICUR0")" = 403 ] && [ "$(code -b $J1 "$P/b/prueba/imagenes/mas?despues=basura")" = 400 ]'
+ok "imágenes: «Borrar» y «copiar» delegados (valen para lo que llega luego)" 'grep -q "document.addEventListener(\"submit\"" templates/panel/editor.js && grep -q "matches(\".copiar\")" templates/panel/editor.js'
+# comentarios: 105 aprobados (5 a la misma hora: el cursor desempata por id) importados de WordPress a muchas
+python3 -I - "$S/wpc.xml" <<'PYEOF'
+import sys
+c = ''.join(f"""<wp:comment><wp:comment_author>Lector {i}</wp:comment_author><wp:comment_date_gmt>2010-{(i % 12) + 1:02d}-{(i % 27) + 1:02d} {10 if i < 100 else 23}:{0 if i >= 100 else i % 60:02d}:00</wp:comment_date_gmt><wp:comment_content>COMENTARIO-{i}</wp:comment_content><wp:comment_approved>1</wp:comment_approved></wp:comment>""" for i in range(105))
+open(sys.argv[1], 'w').write(f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wp="http://wordpress.org/export/1.2/">
+<channel><title>Muchos comentarios</title><link>https://muchos.example</link><wp:wxr_version>1.2</wp:wxr_version>
+<item><title>Entrada comentada</title><link>https://muchos.example/?p=1</link><content:encoded><![CDATA[<p>Hola</p>]]></content:encoded>
+<wp:post_id>1</wp:post_id><wp:post_date>2010-01-01 10:00:00</wp:post_date><wp:post_date_gmt>2010-01-01 10:00:00</wp:post_date_gmt>
+<wp:post_name>entrada-comentada</wp:post_name><wp:status>publish</wp:status><wp:post_type>post</wp:post_type>{c}</item>
+</channel></rss>""")
+PYEOF
+code -b $J1 -F csrf=$T -F archivo=@$S/wpc.xml $P/b/muchas/importar/wordpress/subir >/dev/null
+WCK=$(curl -s $R -b $J1 $P/b/muchas/importar/wordpress | grep -o "value=\"wp-[0-9a-f]*\" id=\"p-[0-9]*\" checked" | sed 's/value="//;s/".*//' | sed 's/^/-d p=/' | tr '\n' ' ')
+code -b $J1 -X POST $P/b/muchas/importar/wordpress/importar -d csrf=$T -d estado=original $WCK >/dev/null
+for i in $(seq 1 60); do curl -s $R -b $J1 $P/b/muchas/importar/wordpress | grep -q "Importación terminada" && break; sleep 0.5; done
+C1=$(curl -s $R -b $J1 "$P/b/muchas/comentarios?estado=approved")
+ok "comentarios: la primera tanda trae 100, con «Ver más» (con el estado) y lista.js" '[ "$(echo "$C1" | grep -c "<div class=\"comentario\" data-id=")" = 100 ] && echo "$C1" | grep -q "href=\"/b/muchas/comentarios?estado=approved&amp;despues=[0-9]\{14\}_[0-9]*\" data-fragmento=\"/b/muchas/comentarios/mas?estado=approved&amp;despues=" && echo "$C1" | grep -q "src=\"/static/lista.js?v="'
+CCUR=$(echo "$C1" | grep -o 'data-fragmento="[^"]*"' | sed 's/.*despues=//;s/"//')
+CF=$(curl -s $R -b $J1 "$P/b/muchas/comentarios/mas?estado=approved&despues=$CCUR")
+ok "comentarios: la segunda tanda trae las 5 que faltan, sin cursor ni duplicados, con sus botones" 'ids=$( (echo "$C1"; echo "$CF") | grep -o "<div class=\"comentario\" data-id=\"[0-9]*\"" | grep -o "[0-9]*"); [ "$(echo "$ids" | grep -c .)" = 105 ] && [ "$(echo "$ids" | sort -u | grep -c .)" = 105 ] && echo "$CF" | grep -q "<div data-siguiente=\"\">" && echo "$CF" | grep -q "/comentarios/[0-9]*/spam\"><input type=\"hidden\" name=\"csrf\" value=\"$T\"" && ! echo "$CF" | grep -q "/aprobar\""'
+ok "comentarios: salen todos los importados" '[ "$( (echo "$C1"; echo "$CF") | grep -o "COMENTARIO-[0-9]*" | sort -u | grep -c .)" = 105 ]'
+ok "comentarios: «Ver más» sin JS abre la página siguiente del mismo estado" 'h=$(curl -s $R -b $J1 "$P/b/muchas/comentarios?estado=approved&despues=$CCUR"); [ "$(echo "$h" | grep -c "<div class=\"comentario\" data-id=")" = 5 ] && echo "$h" | grep -q "Volver a los más recientes"'
+ok "comentarios: otro usuario recibe 403 y un cursor roto 400" '[ "$(code -b $J4 "$P/b/muchas/comentarios/mas?estado=approved&despues=$CCUR")" = 403 ] && [ "$(code -b $J1 "$P/b/muchas/comentarios/mas?estado=approved&despues=basura")" = 400 ]'
 echo; echo "RESULTADO: $pass OK, $fail fallos"

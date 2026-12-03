@@ -116,7 +116,13 @@ struct MediaRow {
 pub struct Flash {
     #[serde(default)]
     ok: String,
+    /// id de la última imagen ya vista (scroll infinito, ver lista.js)
+    #[serde(default)]
+    despues: Option<i64>,
 }
+
+/// Imágenes por tanda en la página de imágenes (antes, solo las 500 más nuevas).
+const IMAGENES_TANDA: i64 = 100;
 
 /// ¿Es un vídeo, por la extensión del fichero?
 fn es_video(path: &str) -> bool {
@@ -124,17 +130,26 @@ fn es_video(path: &str) -> bool {
     [".mp4", ".m4v", ".webm", ".mov", ".ogv"].iter().any(|e| p.ends_with(e))
 }
 
-pub async fn list(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<Flash>) -> R {
-    let (blog, role) = access(&st, &s, &name).await?;
-    let rows = sqlx::query_as::<_, MediaRow>(
+/// Una tanda de imágenes del blog, de la más nueva a la más vieja, después del id `despues`
+/// (keyset por id), y el cursor de la siguiente si quedan más.
+async fn tanda_imagenes(st: &AppState, s: &crate::auth::Session, blog: &crate::db::Blog, role: &str, despues: Option<i64>) -> Result<(Vec<minijinja::Value>, Option<i64>), AppError> {
+    let mut rows = sqlx::query_as::<_, MediaRow>(
         "SELECT m.id, m.user_id, m.path, m.width, m.height, m.bytes, u.display_name AS uploader
-         FROM media m LEFT JOIN users u ON u.id = m.user_id WHERE m.blog_id = ? ORDER BY m.id DESC LIMIT 500",
+         FROM media m LEFT JOIN users u ON u.id = m.user_id WHERE m.blog_id = ? AND m.id < ? ORDER BY m.id DESC LIMIT ?",
     )
     .bind(blog.id)
+    .bind(despues.unwrap_or(i64::MAX))
+    .bind(IMAGENES_TANDA + 1)
     .fetch_all(&st.db)
     .await?;
+    let siguiente = if rows.len() as i64 > IMAGENES_TANDA {
+        rows.truncate(IMAGENES_TANDA as usize);
+        rows.last().map(|m| m.id)
+    } else {
+        None
+    };
     let blog_url = st.cfg.blog_url(&blog.name);
-    let items: Vec<minijinja::Value> = rows
+    let items = rows
         .iter()
         .map(|m| {
             context! {
@@ -149,7 +164,23 @@ pub async fn list(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<St
             }
         })
         .collect();
-    page("images.html", context! { blog => Serde(&blog), role => role, images => items, ok => f.ok, ..base(&st, &s).await? })
+    Ok((items, siguiente))
+}
+
+pub async fn list(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<Flash>) -> R {
+    let (blog, role) = access(&st, &s, &name).await?;
+    // ?despues=: la página siguiente entera, para «Ver más» sin JS
+    let (items, siguiente) = tanda_imagenes(&st, &s, &blog, &role, f.despues).await?;
+    page("images.html", context! { blog => Serde(&blog), role => role, images => items, ok => f.ok, siguiente => siguiente, continuacion => f.despues.is_some(), ..base(&st, &s).await? })
+}
+
+/// GET /b/{blog}/imagenes/mas?despues=<id>: las imágenes siguientes, como fragmento HTML
+/// (`<div data-siguiente>`), para el scroll infinito de lista.js.
+pub async fn mas(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<Flash>) -> R {
+    let (blog, role) = access(&st, &s, &name).await?;
+    let despues = f.despues.ok_or_else(|| AppError::BadRequest("Falta el cursor".into()))?;
+    let (items, siguiente) = tanda_imagenes(&st, &s, &blog, &role, Some(despues)).await?;
+    page("imagenes_items.html", context! { blog => Serde(&blog), images => items, siguiente => siguiente, fragmento => true, ..base(&st, &s).await? })
 }
 
 pub async fn delete(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {

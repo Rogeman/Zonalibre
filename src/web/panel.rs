@@ -648,7 +648,7 @@ struct PostRow {
     legacy_path: Option<String>,
 }
 
-/// Entradas por tanda en la lista del panel (luego, scroll infinito: ver entradas.js).
+/// Entradas por tanda en la lista del panel (luego, scroll infinito: ver lista.js).
 const ENTRADAS_TANDA: i64 = 100;
 
 #[derive(Deserialize, Default)]
@@ -749,7 +749,7 @@ pub async fn blog_home(State(st): State<AppState>, Auth(s): Auth, Path(name): Pa
 }
 
 /// GET /b/{blog}/entradas/mas?despues=<cursor>: las filas siguientes de la lista, como fragmento
-/// HTML (`<tbody data-siguiente>`), para el scroll infinito de entradas.js.
+/// HTML (`<tbody data-siguiente>`), para el scroll infinito de lista.js.
 pub async fn mas_entradas(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(f): Query<ListaQuery>) -> R {
     let (blog, role) = access(&st, &s, &name).await?;
     let despues = leer_cursor(&f.despues).ok_or_else(|| AppError::BadRequest("Falta el cursor".into()))?;
@@ -1460,32 +1460,79 @@ pub struct CommentsQ {
     estado: String,
     #[serde(default)]
     ok: String,
+    /// cursor del último comentario ya visto: `<AAAAMMDDhhmmss>_<id>`
+    #[serde(default)]
+    despues: String,
+}
+
+/// Comentarios por tanda en la moderación (antes, solo los 200 más nuevos de cada estado).
+const COMENTARIOS_TANDA: i64 = 100;
+
+/// Una tanda de comentarios del blog en un estado, del más nuevo al más viejo, después del cursor
+/// `<AAAAMMDDhhmmss>_<id>` (keyset por fecha e id), y el cursor de la siguiente si quedan más.
+async fn tanda_comentarios(st: &AppState, blog: &Blog, estado: &str, despues: Option<(chrono::NaiveDateTime, i64)>) -> Result<(Vec<Value>, Option<String>), AppError> {
+    let (f, id) = despues.unwrap_or((fecha_cursor(None), 0));
+    let mut rows = sqlx::query_as::<_, CommentRow>(
+        "SELECT c.id, c.author_name, c.author_email, c.author_url, c.body, c.status, c.created_at, c.ip, c.country, c.city, p.id AS post_id, p.title AS post_title
+         FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.blog_id = ? AND c.status = ?
+           AND (? OR c.created_at < ? OR (c.created_at = ? AND c.id < ?))
+         ORDER BY c.created_at DESC, c.id DESC LIMIT ?",
+    )
+    .bind(blog.id)
+    .bind(estado)
+    .bind(despues.is_none())
+    .bind(f)
+    .bind(f)
+    .bind(id)
+    .bind(COMENTARIOS_TANDA + 1)
+    .fetch_all(&st.db)
+    .await?;
+    let siguiente = if rows.len() as i64 > COMENTARIOS_TANDA {
+        rows.truncate(COMENTARIOS_TANDA as usize);
+        rows.last().map(|c| format!("{}_{}", c.created_at.format("%Y%m%d%H%M%S"), c.id))
+    } else {
+        None
+    };
+    let rows = rows
+        .into_iter()
+        .map(|c| context! { date => generator::fecha_larga(&c.created_at), ..Value::from(Serde(&c)) })
+        .collect();
+    Ok((rows, siguiente))
+}
+
+fn leer_cursor_comentarios(c: &str) -> Option<(chrono::NaiveDateTime, i64)> {
+    let (f, id) = c.trim().split_once('_')?;
+    Some((chrono::NaiveDateTime::parse_from_str(f, "%Y%m%d%H%M%S").ok()?, id.parse().ok()?))
+}
+
+fn estado_comentarios(e: &str) -> String {
+    match e {
+        "approved" | "spam" => e.to_string(),
+        _ => "pending".to_string(),
+    }
 }
 
 pub async fn comments_list(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(q): Query<CommentsQ>) -> R {
     let blog = owner_access(&st, &s, &name).await?;
-    let estado = match q.estado.as_str() {
-        "approved" | "spam" => q.estado.clone(),
-        _ => "pending".to_string(),
-    };
-    let rows = sqlx::query_as::<_, CommentRow>(
-        "SELECT c.id, c.author_name, c.author_email, c.author_url, c.body, c.status, c.created_at, c.ip, c.country, c.city, p.id AS post_id, p.title AS post_title
-         FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.blog_id = ? AND c.status = ?
-         ORDER BY c.created_at DESC LIMIT 200",
-    )
-    .bind(blog.id)
-    .bind(&estado)
-    .fetch_all(&st.db)
-    .await?;
-    let rows: Vec<Value> = rows
-        .into_iter()
-        .map(|c| context! { date => generator::fecha_larga(&c.created_at), ..Value::from(Serde(&c)) })
-        .collect();
+    let estado = estado_comentarios(&q.estado);
+    // ?despues=: la página siguiente entera, para «Ver más» sin JS
+    let despues = leer_cursor_comentarios(&q.despues);
+    let (rows, siguiente) = tanda_comentarios(&st, &blog, &estado, despues).await?;
     let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.blog_id = ? AND c.status = 'pending'")
         .bind(blog.id)
         .fetch_one(&st.db)
         .await?;
-    page("comments.html", context! { blog => Serde(&blog), role => "owner", comments => rows, estado => estado, ok => q.ok, pending => pending, ..base(&st, &s).await? })
+    page("comments.html", context! { blog => Serde(&blog), role => "owner", comments => rows, estado => estado, ok => q.ok, pending => pending, siguiente => siguiente, continuacion => despues.is_some(), ..base(&st, &s).await? })
+}
+
+/// GET /b/{blog}/comentarios/mas?estado=…&despues=<cursor>: los comentarios siguientes, como
+/// fragmento HTML (`<div data-siguiente>`), para el scroll infinito de lista.js.
+pub async fn mas_comentarios(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(q): Query<CommentsQ>) -> R {
+    let blog = owner_access(&st, &s, &name).await?;
+    let estado = estado_comentarios(&q.estado);
+    let despues = leer_cursor_comentarios(&q.despues).ok_or_else(|| AppError::BadRequest("Falta el cursor".into()))?;
+    let (rows, siguiente) = tanda_comentarios(&st, &blog, &estado, Some(despues)).await?;
+    page("comentarios_items.html", context! { blog => Serde(&blog), comments => rows, estado => estado, siguiente => siguiente, fragmento => true, ..base(&st, &s).await? })
 }
 
 pub async fn moderate_comment(

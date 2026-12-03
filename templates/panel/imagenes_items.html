@@ -1,0 +1,19 @@
+{#- Fichas de la página de imágenes (images.html). Con `fragmento`, solo el <div> que pide lista.js
+    para el scroll infinito (GET /b/<blog>/imagenes/mas?despues=<id>). -#}
+{% macro fichas(blog, images, csrf) -%}
+  {% for i in images %}
+  <figure class="carta" data-id="{{ i.id }}">
+    <a href="{{ i.url }}" target="_blank" rel="noopener">{% if i.video and i.poster %}<img src="{{ i.poster }}" alt="" loading="lazy">{% elif i.video %}<video src="{{ i.url }}#t=0.1" muted playsinline preload="metadata"></video><span class="es-video">▶ vídeo</span>{% else %}<img src="{{ i.url }}" alt="" loading="lazy">{% endif %}</a>
+    <figcaption>
+      <input type="text" value="{{ i.url }}" readonly class="copiar" title="Pulsa para copiar la dirección">
+      <span class="ayuda">{% if i.width %}{{ i.width }}×{{ i.height }} · {% endif %}{{ i.kb }} KB{% if i.uploader %} · {{ i.uploader }}{% endif %}</span>
+      {% if i.can_delete %}
+      <form method="post" action="/b/{{ blog.name }}/imagenes/{{ i.id }}/borrar" data-confirmar="¿Borrar esta imagen? Si alguna entrada la usa, dejará de verse.">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="enlace">Borrar</button>
+      </form>
+      {% endif %}
+    </figcaption>
+  </figure>
+  {% endfor %}
+{%- endmacro %}
+{% if fragmento %}<div data-siguiente="{{ siguiente or '' }}">{{ fichas(blog, images, csrf) }}</div>{% endif %}

@@ -101,8 +101,10 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/mcp/subir/{enlace}", post(mcp::subir_con_enlace).put(mcp::subir_con_enlace).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD)))
         .route("/mcp/subir/{enlace}/{nombre}", post(mcp::subir_con_enlace_y_nombre).put(mcp::subir_con_enlace_y_nombre).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD)))
         .route("/b/{blog}/comentarios", get(panel::comments_list))
+        .route("/b/{blog}/comentarios/mas", get(panel::mas_comentarios))
         .route("/b/{blog}/comentarios/{id}/{accion}", post(panel::moderate_comment))
         .route("/b/{blog}/imagenes", get(images::list).post(images::upload).layer(axum::extract::DefaultBodyLimit::max(crate::media::MAX_UPLOAD + 64 * 1024)))
+        .route("/b/{blog}/imagenes/mas", get(images::mas))
         .route("/b/{blog}/imagenes/{id}/borrar", post(images::delete))
         .route("/b/{blog}/medios/trozo", post(medios::trozo).layer(axum::extract::DefaultBodyLimit::max(medios::MAX_TROZO + 1024)))
         .route("/b/{blog}/medios/listo", post(medios::listo))
@@ -135,7 +137,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/static/comentar.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/comentar.js")) }))
         .route("/static/editor.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/editor.js")) }))
         .route("/static/fecha.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/fecha.js")) }))
-        .route("/static/entradas.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/entradas.js")) }))
+        .route("/static/lista.js", get(|| async { static_file("application/javascript", include_str!("../../templates/panel/lista.js")) }))
         .route("/static/fuentes.css", get(|| async { static_file("text/css", fuentes_css()) }))
         .route("/static/marca-claro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-claro.png")) }))
         .route("/static/marca-oscuro.png", get(|| async { imagen_estatica(include_bytes!("../../templates/panel/marca-oscuro.png")) }))
@@ -213,7 +215,7 @@ async fn host_router(State(st): State<AppState>, req: Request, next: axum::middl
     if host == st.cfg.panel_host() || !st.cfg.dev {
         // estáticos con versión (?v=asset_v, que sale de su contenido, ver panel_env): cambian de URL al
         // cambiar, se pueden guardar para siempre
-        const CON_VERSION: [&str; 9] = ["/static/panel.css", "/static/entradas.js", "/static/editor.js", "/static/fecha.js", "/static/comentar.js", "/static/aspecto.js", "/static/importar.js", "/static/conecta.js", "/static/conecta-tu-ia.vtt"];
+        const CON_VERSION: [&str; 9] = ["/static/panel.css", "/static/lista.js", "/static/editor.js", "/static/fecha.js", "/static/comentar.js", "/static/aspecto.js", "/static/importar.js", "/static/conecta.js", "/static/conecta-tu-ia.vtt"];
         let versionado = CON_VERSION.contains(&req.uri().path()) && req.uri().query().is_some_and(|q| q.split('&').any(|p| p.starts_with("v=")));
         let mut res = next.run(req).await;
         let ok = res.status().is_success();
@@ -311,7 +313,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         // en formularios vacíos `form.x` no debe romper la página
         e.set_undefined_behavior(minijinja::UndefinedBehavior::Chainable);
         // versión de los ficheros estáticos: cambia cuando cambia su contenido (evita cachés viejas)
-        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/fecha.js"), include_str!("../../templates/panel/entradas.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js"), include_str!("../../templates/panel/importar.js"), include_str!("../../templates/panel/conecta.js"), include_str!("../../templates/panel/conecta-tu-ia.vtt")));
+        let v = crate::auth::sha(concat!(include_str!("../../templates/panel/panel.css"), include_str!("../../templates/panel/editor.js"), include_str!("../../templates/panel/fecha.js"), include_str!("../../templates/panel/lista.js"), include_str!("../../templates/panel/comentar.js"), include_str!("../../templates/panel/aspecto.js"), include_str!("../../templates/panel/importar.js"), include_str!("../../templates/panel/conecta.js"), include_str!("../../templates/panel/conecta-tu-ia.vtt")));
         e.add_global("asset_v", v[..10].to_string());
         e.add_global("www_url", WWW_URL.get().cloned().unwrap_or_else(|| "https://www.zonalibre.org/".into()));
         // dirección pública de un blog (la usa la barra de pestañas, pestanas.html)
@@ -326,7 +328,7 @@ pub fn panel_env() -> &'static Environment<'static> {
         }
         t!(
             "layout.html", "pestanas.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
-            "reset.html", "account.html", "new_blog.html", "blog_home.html", "entradas_filas.html", "post_form.html",
+            "reset.html", "account.html", "new_blog.html", "blog_home.html", "entradas_filas.html", "imagenes_items.html", "comentarios_items.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html", "importar.html", "importar_inicio.html", "importar_ayuda.html",
             "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "comentar.html", "agentes.html", "conecta_ia.html", "ia.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html", "espacio.html"
         );
