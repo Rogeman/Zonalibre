@@ -4,7 +4,7 @@ use super::panel::base;
 use super::{page, AppError, AppState, Auth};
 use crate::db;
 use axum::extract::{Query, State};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use chrono::{Duration, NaiveDate, NaiveDateTime, Timelike};
 use minijinja::{context, value::{merge_maps, Serde}, Value};
 use serde::{Deserialize, Serialize};
@@ -320,6 +320,10 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     if !s.user.is_admin {
         return Err(AppError::Forbidden);
     }
+    // los enlaces viejos a la actividad del monitor (?tipo=...) van a su página
+    if !q.tipo.is_empty() {
+        return Ok(axum::response::Redirect::to(&format!("/admin/actividad{}", tipo_q(&q.tipo))).into_response());
+    }
     // Por defecto se ocultan; se ven con ?robots=1 o al desmarcar la casilla (filtro=1 sin robots).
     let sin_robots = !(q.robots == "1" || (q.filtro == "1" && q.robots != "0"));
     // sin copia todavía (recién arrancado y sin fichero): se calcula ahora
@@ -330,21 +334,6 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     let vista = Value::from(Serde(if sin_robots { copia_monitor.sin.clone() } else { copia_monitor.con.clone() }));
     let dbp = &st.db;
 
-    // la actividad (las últimas 100 por id) es barata: siempre al momento
-    let filtro = match q.tipo.as_str() {
-        "editores" => "AND e.kind NOT LIKE 'comentario%' AND e.kind NOT IN ('login', 'login_fallido', 'registro', 'email_confirmado', 'reseteo_pedido', 'clave_cambiada')",
-        "comentarios" => "AND e.kind LIKE 'comentario%'",
-        "accesos" => "AND e.kind IN ('login', 'login_fallido', 'registro', 'email_confirmado', 'reseteo_pedido', 'clave_cambiada', 'admin_enlace_clave')",
-        _ => "",
-    };
-    let eventos = sqlx::query_as::<_, Evento>(sqlx::AssertSqlSafe(format!(
-        "SELECT e.created_at, e.kind, u.username, b.name AS blog, e.detail, e.ip_hash, e.country, e.city FROM events e
-         LEFT JOIN users u ON u.id = e.user_id LEFT JOIN blogs b ON b.id = e.blog_id
-         WHERE 1=1 {filtro} ORDER BY e.id DESC LIMIT 100"
-    )))
-    .fetch_all(dbp)
-    .await?;
-
     // blogs en cuarentena (pocos): al momento, con su puntuación de sospecha
     let (sospechosos, en_cuarentena): (Vec<_>, Vec<_>) = crate::cuarentena::en_cuarentena_todos(&st.cfg, dbp).await?.into_iter().partition(|f| f.sospechoso);
 
@@ -353,8 +342,7 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
             sospechosos => Serde(sospechosos), en_cuarentena => Serde(en_cuarentena), umbral => crate::cuarentena::UMBRAL,
             cuarentena_dias => crate::cuarentena::DIAS, cuarentena_entradas => crate::cuarentena::ENTRADAS,
             ok => &q.ok, ok_blog => &q.blog,
-            eventos => Serde(eventos.iter().map(|e| context! { cuando => e.created_at.format("%d/%m %H:%M").to_string(), ..Value::from(Serde(e)) }).collect::<Vec<_>>()),
-            tipo => &q.tipo, sin_robots => sin_robots, discos => Serde(super::espacio::para_monitor(st.cfg.clone()).await), copia => Serde(super::espacio::ultima_copia(&st.cfg)),
+            sin_robots => sin_robots, discos => Serde(super::espacio::para_monitor(st.cfg.clone()).await), copia => Serde(super::espacio::ultima_copia(&st.cfg)),
             disfraz_blogs => crate::visitas::DISFRAZ_BLOGS, disfraz_paginas => crate::visitas::DISFRAZ_PAGINAS, base_domain => &st.cfg.base_domain,
             actualizado => super::espacio::hace(copia_monitor.hecha), tardo => format!("{:.1}", copia_monitor.tardo_ms as f64 / 1000.0).replace('.', ","),
             recalculando => CALCULANDO.try_lock().is_err(), volver => q_volver(&q),
@@ -364,16 +352,49 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     ]))
 }
 
+/// «?tipo=...» si es uno de los filtros de la actividad
+fn tipo_q(t: &str) -> String {
+    if matches!(t, "editores" | "comentarios" | "accesos") { format!("?tipo={t}") } else { String::new() }
+}
+
+#[derive(Deserialize, Default)]
+pub struct ActividadQ {
+    #[serde(default)]
+    tipo: String,
+}
+
+/// GET /admin/actividad: lo último que ha pasado (las últimas 100 por id, al momento), con
+/// filtros Todo · Editores · Comentarios · Accesos y cuentas. Solo administradores.
+pub async fn actividad(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<ActividadQ>) -> R {
+    if !s.user.is_admin {
+        return Err(AppError::Forbidden);
+    }
+    let filtro = match q.tipo.as_str() {
+        "editores" => "AND e.kind NOT LIKE 'comentario%' AND e.kind NOT IN ('login', 'login_fallido', 'registro', 'email_confirmado', 'reseteo_pedido', 'clave_cambiada')",
+        "comentarios" => "AND e.kind LIKE 'comentario%'",
+        "accesos" => "AND e.kind IN ('login', 'login_fallido', 'registro', 'email_confirmado', 'reseteo_pedido', 'clave_cambiada', 'admin_enlace_clave')",
+        _ => "",
+    };
+    let tipo = if filtro.is_empty() { "" } else { q.tipo.as_str() };
+    let eventos = sqlx::query_as::<_, Evento>(sqlx::AssertSqlSafe(format!(
+        "SELECT e.created_at, e.kind, u.username, b.name AS blog, e.detail, e.ip_hash, e.country, e.city FROM events e
+         LEFT JOIN users u ON u.id = e.user_id LEFT JOIN blogs b ON b.id = e.blog_id
+         WHERE 1=1 {filtro} ORDER BY e.id DESC LIMIT 100"
+    )))
+    .fetch_all(&st.db)
+    .await?;
+    page("actividad.html", merge_maps([
+        context! {
+            eventos => Serde(eventos.iter().map(|e| context! { cuando => e.created_at.format("%d/%m %H:%M").to_string(), ..Value::from(Serde(e)) }).collect::<Vec<_>>()),
+            tipo => tipo,
+        },
+        base(&st, &s).await?,
+    ]))
+}
+
 /// La misma vista al volver de «Recalcular ahora»
 fn q_volver(q: &MonitorQ) -> String {
-    let mut v = Vec::new();
-    if matches!(q.tipo.as_str(), "editores" | "comentarios" | "accesos") {
-        v.push(format!("tipo={}", q.tipo));
-    }
-    if q.robots == "1" || (q.filtro == "1" && q.robots != "0") {
-        v.push("robots=1".into());
-    }
-    v.join("&")
+    if q.robots == "1" || (q.filtro == "1" && q.robots != "0") { "robots=1".into() } else { String::new() }
 }
 
 #[derive(Deserialize)]

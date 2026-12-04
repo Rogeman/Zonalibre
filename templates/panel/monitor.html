@@ -6,34 +6,20 @@
   <a href="/admin">Blogs</a>
   <a href="/admin/usuarios">Usuarios</a>
   <a class="activo" href="/admin/monitor">Monitor</a>
+  <a href="/admin/actividad">Actividad</a>
   <a href="/admin/espacio">Espacio</a>
 </nav>
-{% set tipos = {
-  "login": "Entra en el panel", "login_fallido": "Intento de entrada fallido", "registro": "Nueva cuenta",
-  "email_confirmado": "Confirma su email", "reseteo_pedido": "Pide cambiar la contraseña", "clave_cambiada": "Cambia la contraseña",
-  "blog_creado": "Crea un blog", "blog_borrado": "Borra un blog", "entrada_publicada": "Publica una entrada",
-  "entrada_actualizada": "Actualiza una entrada", "entrada_despublicada": "Despublica una entrada", "borrador_guardado": "Guarda un borrador",
-  "entrada_borrada": "Borra una entrada", "aspecto_cambiado": "Cambia el aspecto", "ajustes_cambiados": "Cambia los ajustes",
-  "autor_anadido": "Añade un autor", "imagen_subida": "Sube una imagen", "plantilla-guardada": "Edita una plantilla",
-  "plantilla-restaurada": "Restaura una plantilla", "diseno_cambiado": "Cambia el diseño",
-  "comentario_approved": "Comentario publicado", "comentario_pending": "Comentario pendiente", "comentario_spam": "Comentario a spam",
-  "comentario_aprobar": "Aprueba un comentario", "comentario_spam_": "Marca spam", "comentario_borrar": "Borra un comentario",
-  "comentario_pendiente": "Devuelve a pendientes", "admin_enlace_clave": "Admin: enlace de contraseña",
-  "blog_aprobado": "Blog sale de la cuarentena", "blog_spam": "Admin: blog borrado como spam"
-} %}
-{% set rq = "" if sin_robots else "&robots=1" %}
 {% set nd %}{% if sin_robots %} <span class="ayuda" title="Aquí no se puede saber si quien lo hizo era un robot">· incluye robots</span>{% endif %}{% endset %}
 {% set ndd %}{% if sin_robots %} <span class="ayuda" title="Estos datos no se guardan por visitante: los robots disfrazados de navegador siguen dentro">· incluye robots disfrazados</span>{% endif %}{% endset %}
 
 <form method="post" action="/admin/monitor/recalcular" class="actualizado">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if volver %}<input type="hidden" name="volver" value="{{ volver }}">{% endif %}
-  <span class="ayuda">Actualizado {{ actualizado }} (se calcula cada 5 minutos; tardó {{ tardo }} s){% if recalculando %} · recalculando…{% endif %}. La actividad de abajo, al momento.</span>
+  <span class="ayuda">Actualizado {{ actualizado }} (se calcula cada 5 minutos; tardó {{ tardo }} s){% if recalculando %} · recalculando…{% endif %}. La <a href="/admin/actividad">actividad</a>, al momento.</span>
   <button type="submit" class="secundario">Recalcular ahora</button>
 </form>
 
 <form method="get" class="filtro-robots" data-auto>
-  {% if tipo %}<input type="hidden" name="tipo" value="{{ tipo }}">{% endif %}
   <input type="hidden" name="filtro" value="1">
   <label><input type="checkbox" name="robots" value="0" {% if sin_robots %}checked{% endif %}> Ocultar robots</label>
   <noscript><button type="submit">Aplicar</button></noscript>
@@ -160,28 +146,6 @@
 </div>
 {% endif %}
 
-<div class="carta">
-  <h2 style="margin-top:0">Actividad{{ nd }}</h2>
-  <nav class="subnav">
-    <a {% if not tipo %}class="activo"{% endif %} href="?{{ rq[1:] }}">Todo</a>
-    <a {% if tipo == "editores" %}class="activo"{% endif %} href="?tipo=editores{{ rq }}">Editores</a>
-    <a {% if tipo == "comentarios" %}class="activo"{% endif %} href="?tipo=comentarios{{ rq }}">Comentarios</a>
-    <a {% if tipo == "accesos" %}class="activo"{% endif %} href="?tipo=accesos{{ rq }}">Accesos y cuentas</a>
-  </nav>
-  <table class="mini actividad">
-    {% for e in eventos %}
-    <tr>
-      <td class="ayuda">{{ e.cuando }}</td>
-      <td>{{ tipos[e.kind] or e.kind }}</td>
-      <td>{% if e.username %}<b>{{ e.username }}</b>{% endif %}{% if e.blog %} · <a href="/b/{{ e.blog }}">{{ e.blog }}</a>{% endif %}</td>
-      <td class="corta">{{ e.detail }}</td>
-      <td class="ayuda">{% if e.city or e.country %}{{ e.city }}{% if e.country %} ({{ e.country }}){% endif %} · {% endif %}{% if e.ip_hash %}<code>{{ e.ip_hash }}</code>{% endif %}</td>
-    </tr>
-    {% else %}
-    <tr><td class="vacio">Todavía no hay actividad registrada.</td></tr>
-    {% endfor %}
-  </table>
-</div>
 <script src="/static/editor.js?v={{ asset_v }}"></script>
 <p class="ayuda">No se guardan IPs: cada visitante se identifica por una huella (HMAC de la IP con una clave del servidor) y su localización aproximada. IP Geolocation by <a href="https://db-ip.com" target="_blank" rel="noopener">DB-IP</a>.</p>
 {% endblock %}
