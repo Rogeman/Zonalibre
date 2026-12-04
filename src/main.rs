@@ -1,5 +1,6 @@
 mod actividad;
 mod antispam;
+mod archivar;
 mod auth;
 mod aviso;
 mod bajas;

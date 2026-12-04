@@ -314,7 +314,16 @@ a.compartir-x{font-size:.85em;white-space:nowrap}
 .admin-lista td.ultima a{overflow-wrap:anywhere}
 .admin-lista .fecha{white-space:nowrap;font-variant-numeric:tabular-nums}
 .admin-lista td.email{overflow-wrap:anywhere}
+.admin-lista td.acciones-blog{white-space:nowrap}
+.admin-lista details.archivar{margin-top:6px}
+.admin-lista details.archivar summary{cursor:pointer;color:var(--suave);font-size:14px}
+.admin-lista details.archivar[open]{white-space:normal;min-width:220px}
+.admin-lista details.archivar form{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.admin-lista details.archivar input{font-size:16px;max-width:240px}
+.admin-lista details.archivar button{align-self:flex-start}
 @media (max-width:640px){
+  .admin-lista details.archivar summary{padding:6px 0}
+  .admin-lista details.archivar input{max-width:none}
   .admin-lista,.admin-lista tbody,.admin-lista tr,.admin-lista td{display:block;width:auto}
   .admin-lista tr:first-child{display:none}
   .admin-lista tr{padding:8px 0;border-bottom:1px solid var(--linea)}

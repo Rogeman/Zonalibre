@@ -6,7 +6,7 @@ use crate::auth::{self, Session};
 use crate::generator;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::Form;
 use minijinja::{context, value::Serde, Value};
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,11 @@ pub struct ListaQ {
     orden: String,
     #[serde(default)]
     pagina: i64,
+    /// aviso tras «Archivar» (ver archivar.rs)
+    #[serde(default)]
+    ok: String,
+    #[serde(default)]
+    blog: String,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -113,6 +118,7 @@ pub async fn blogs(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<Li
     let paginas = (total + POR_PAGINA - 1) / POR_PAGINA;
     page("admin_blogs.html", context! {
         filas => filas, total => total, q => q.q, orden => q.orden, pagina => pagina, paginas => paginas,
+        ok => q.ok, ok_blog => q.blog,
         ..base(&st, &s).await?
     })
 }
@@ -227,6 +233,29 @@ pub async fn enlace_clave(State(st): State<AppState>, Auth(s): Auth, Path(id): P
     let enlace = format!("{}/restablecer?t={t}", st.cfg.panel_url);
     let q = UsuariosQ { q: username.clone(), pagina: 1 };
     usuarios_pagina(&st, &s, &q, Some((username, enlace))).await
+}
+
+#[derive(Deserialize)]
+pub struct ArchivarF {
+    csrf: String,
+    #[serde(default)]
+    confirmar: String,
+}
+
+/// POST /admin/blogs/{blog}/archivar: guarda copia y quita el blog (410); hay que escribir su
+/// nombre para confirmar. No toca la cuenta del dueño. Ver archivar.rs.
+pub async fn archivar(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<ArchivarF>) -> R {
+    solo_admin(&s)?;
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let blog = crate::db::blog_by_name(&st.db, &name).await?.ok_or(AppError::NotFound)?;
+    if f.confirmar.trim() != blog.name {
+        return Err(AppError::BadRequest("Para archivarlo escribe el nombre exacto del blog.".into()));
+    }
+    let nombre = blog.name.clone();
+    crate::archivar::lanzar(st.cfg.clone(), st.db.clone(), blog, s.user.id, s.user.username.clone())
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    tracing::info!("admin {} archiva el blog {nombre}", s.user.username);
+    Ok(axum::response::Redirect::to(&format!("/admin?ok=archivando&blog={nombre}")).into_response())
 }
 
 #[cfg(test)]

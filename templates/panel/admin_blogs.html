@@ -9,6 +9,7 @@
   <a href="/admin/actividad">Actividad</a>
   <a href="/admin/espacio">Espacio</a>
 </nav>
+{% if ok == "archivando" %}<p class="flash">Archivando <b>{{ ok_blog }}</b>: primero se hace la copia (un par de minutos) y luego desaparece (410). Lo verás en la <a href="/admin/actividad">Actividad</a>.</p>{% endif %}
 <form method="get" action="/admin" class="acciones" style="margin:0 0 16px">
   <input type="text" name="q" value="{{ q }}" placeholder="Buscar por nombre o título" style="max-width:320px" autofocus>
   <select name="orden" style="max-width:220px">
@@ -29,7 +30,17 @@
     <td class="ultima" data-et="Última entrada">{% if b.ultima_entrada %}<span class="fecha">{{ b.ultima_entrada.fecha }}</span>{% if b.ultima_entrada.url %}<br><a href="{{ b.ultima_entrada.url }}" target="_blank" rel="noopener">{{ b.ultima_entrada.titulo }}</a>{% endif %}{% else %}—{% endif %}</td>
     <td data-et="Entradas">{{ b.entradas }}</td>
     <td data-et="Dueño">{{ b.duenos or "—" }}</td>
-    <td><a href="{{ b.url }}/" target="_blank" rel="noopener">Ver ↗</a></td>
+    <td class="acciones-blog"><a href="{{ b.url }}/" target="_blank" rel="noopener">Ver ↗</a>
+      <details class="archivar">
+        <summary>Archivar…</summary>
+        <form method="post" action="/admin/blogs/{{ b.name }}/archivar" onsubmit="return confirm('¿Archivar {{ b.name }}? Tiene {{ b.entradas }} entrada{% if b.entradas != 1 %}s{% endif %} publicada{% if b.entradas != 1 %}s{% endif %}. Se guarda una copia completa y el blog deja de verse (410). La cuenta del dueño no se toca.')">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <p class="ayuda">{{ b.entradas }} entrada{% if b.entradas != 1 %}s{% endif %} publicada{% if b.entradas != 1 %}s{% endif %}. Se guarda una copia y el blog deja de verse. El dueño conserva su cuenta.</p>
+          <input type="text" name="confirmar" required placeholder="escribe {{ b.name }}" pattern="{{ b.name }}" aria-label="Escribe {{ b.name }} para confirmar" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button type="submit" class="peligro">Archivar</button>
+        </form>
+      </details>
+    </td>
   </tr>
   {% endfor %}
 </table>

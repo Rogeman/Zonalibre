@@ -127,6 +127,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/admin/programadas", post(admin::publicar_programadas))
         .route("/admin/blogs/{blog}/aprobar", post(spam::aprobar))
         .route("/admin/blogs/{blog}/spam", post(spam::borrar))
+        .route("/admin/blogs/{blog}/archivar", post(admin::archivar))
         .route("/admin/espacio", get(espacio::pagina))
         .route("/admin/espacio/recalcular", post(espacio::recalcular))
         .route("/b/{blog}/estadisticas", get(estadisticas::estadisticas))
