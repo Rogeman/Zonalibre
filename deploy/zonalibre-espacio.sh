@@ -9,7 +9,7 @@ TMP=$(mktemp)
 mide() { [ -e "$2" ] && printf '%s\t%s\n' "$1" "$(du -sB1 --one-file-system "$2" 2>/dev/null | cut -f1)" >> "$TMP"; }
 mide copias /root
 mide mtzl37 /opt/zonalibre/mtzl37
-mide mtzl38 /opt/zonalibre/mtzl38
+# mtzl38 (segunda copia de MT) se borró el 2026-12-04; está en claudiobox:~/zonalibre-archivo/
 mide opt_home /opt/zonalibre/home
 install -m 644 -o zonalibre -g zonalibre "$TMP" "$OUT"
 rm -f "$TMP"
