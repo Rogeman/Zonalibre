@@ -159,6 +159,35 @@
     el.addEventListener("input", function () { sucio = true; });
   });
   form.addEventListener("submit", function () { sucio = false; });
+
+  // Un solo envío: un doble toque en Publicar mandaba la entrada dos veces seguidas. Los botones se
+  // desactivan (el pulsado deja su «accion» en un campo oculto: un botón desactivado no se envía).
+  var enviando = false;
+  form.addEventListener("submit", function (e) {
+    if (e.defaultPrevented) return;
+    if (enviando) { e.preventDefault(); return; }
+    enviando = true;
+    var b = e.submitter;
+    if (b && b.name) {
+      var h = document.createElement("input");
+      h.type = "hidden"; h.name = b.name; h.value = b.value; h.className = "envio-accion";
+      form.appendChild(h);
+    }
+    setTimeout(function () {
+      form.querySelectorAll("button[name=accion]").forEach(function (x) { x.disabled = true; });
+      if (b) { b.dataset.antes = b.textContent; b.textContent = "Guardando…"; }
+    }, 0);
+  });
+  // al volver atrás (página guardada en el navegador), los botones otra vez útiles
+  window.addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    enviando = false;
+    form.querySelectorAll(".envio-accion").forEach(function (h) { h.remove(); });
+    form.querySelectorAll("button[name=accion]").forEach(function (x) {
+      x.disabled = false;
+      if (x.dataset.antes) { x.textContent = x.dataset.antes; delete x.dataset.antes; }
+    });
+  });
   window.addEventListener("beforeunload", function (e) {
     if (sucio) { e.preventDefault(); e.returnValue = ""; }
   });

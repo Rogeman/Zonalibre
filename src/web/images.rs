@@ -186,18 +186,22 @@ pub async fn mas(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<Str
 pub async fn delete(State(st): State<AppState>, Auth(s): Auth, Path((name, id)): Path<(String, i64)>, headers: HeaderMap, Form(f): Form<CsrfOnly>) -> R {
     check_csrf(&st, &s, &headers, &f.csrf)?;
     let (blog, role) = access(&st, &s, &name).await?;
-    let row: Option<(String, Option<i64>)> = sqlx::query_as("SELECT path, user_id FROM media WHERE id = ? AND blog_id = ?")
+    let row: Option<(String, Option<i64>, Option<String>)> = sqlx::query_as("SELECT path, user_id, prev_path FROM media WHERE id = ? AND blog_id = ?")
         .bind(id)
         .bind(blog.id)
         .fetch_optional(&st.db)
         .await?;
-    let (rel, owner) = row.ok_or(AppError::NotFound)?;
+    let (rel, owner, antes) = row.ok_or(AppError::NotFound)?;
     if role != "owner" && owner != Some(s.user.id) {
         return Err(AppError::Forbidden);
     }
     let rel_path = media::safe_rel(&rel)?;
     for root in [&st.cfg.uploads_dir, &st.cfg.sites_dir] {
         let _ = std::fs::remove_file(root.join(&blog.name).join(rel_path));
+    }
+    // y la dirección que tenía antes de pasar a la carpeta de su entrada
+    if let Some(a) = antes.as_deref().and_then(|a| media::safe_rel(a).ok()) {
+        let _ = std::fs::remove_file(st.cfg.sites_dir.join(&blog.name).join(a));
     }
     sqlx::query("DELETE FROM media WHERE id = ?").bind(id).execute(&st.db).await?;
     crate::cdn::url_cambiada(&format!("{}/{rel}", st.cfg.blog_url(&blog.name)));
@@ -208,13 +212,41 @@ pub async fn delete(State(st): State<AppState>, Auth(s): Auth, Path((name, id)):
 pub(crate) async fn ruta_libre(st: &AppState, blog: &crate::db::Blog, carpeta: &str, nombre: &str, ext: &str) -> anyhow::Result<String> {
     for i in 1..1000 {
         let rel = if i == 1 { format!("{carpeta}/{nombre}.{ext}") } else { format!("{carpeta}/{nombre}-{i}.{ext}") };
-        let en_base: Option<i64> = sqlx::query_scalar("SELECT id FROM media WHERE blog_id = ? AND path = ?").bind(blog.id).bind(&rel).fetch_optional(&st.db).await?;
+        // tampoco la ruta anterior de una imagen movida: esa sigue llevando a la imagen (prev_path)
+        let en_base: Option<i64> = sqlx::query_scalar("SELECT id FROM media WHERE blog_id = ? AND (path = ? OR prev_path = ?) LIMIT 1").bind(blog.id).bind(&rel).bind(&rel).fetch_optional(&st.db).await?;
         let en_disco = [&st.cfg.uploads_dir, &st.cfg.sites_dir].iter().any(|r| r.join(&blog.name).join(&rel).exists());
         if en_base.is_none() && !en_disco {
             return Ok(rel);
         }
     }
     anyhow::bail!("no hay nombre libre para {carpeta}/{nombre}.{ext}")
+}
+
+/// Imágenes ya movidas a la carpeta de una entrada cuyo texto aún trae su ruta vieja (un segundo
+/// guardado con el texto de antes, un agente con una copia vieja...): se corrige a la actual.
+/// No si otra imagen ocupa ya esa ruta (no debería: ruta_libre no la reutiliza).
+pub async fn corregir_movidas(st: &AppState, blog: &crate::db::Blog, texto: &str) -> anyhow::Result<String> {
+    let mut texto = texto.to_string();
+    if !texto.contains("/imagenes/") {
+        return Ok(texto);
+    }
+    let movidas_antes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT m.prev_path, m.path FROM media m WHERE m.blog_id = ? AND m.prev_path IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM media o WHERE o.blog_id = m.blog_id AND o.path = m.prev_path)",
+    )
+    .bind(blog.id)
+    .fetch_all(&st.db)
+    .await?;
+    for (antes, ahora) in movidas_antes {
+        let viejo = format!("/{antes}");
+        if texto.contains(&viejo) {
+            if es_video(&antes) {
+                texto = texto.replace(&crate::poster::ruta(&viejo), &crate::poster::ruta(&format!("/{ahora}")));
+            }
+            texto = texto.replace(&viejo, &format!("/{ahora}"));
+        }
+    }
+    Ok(texto)
 }
 
 /// Ordena las imágenes de una entrada al guardarla: las imágenes sueltas del blog (sin entrada)
@@ -228,6 +260,7 @@ pub async fn ordenar_en_entrada(st: &AppState, blog: &crate::db::Blog, post_id: 
     if !texto.contains("/imagenes/") {
         return Ok((texto, movidas));
     }
+    texto = corregir_movidas(st, blog, &texto).await?;
     let sueltas: Vec<(i64, String)> = sqlx::query_as("SELECT id, path FROM media WHERE blog_id = ? AND post_id IS NULL").bind(blog.id).fetch_all(&st.db).await?;
     for (id, rel) in sueltas {
         let viejo = format!("/{rel}");
@@ -255,14 +288,17 @@ pub async fn ordenar_en_entrada(st: &AppState, blog: &crate::db::Blog, post_id: 
         std::fs::rename(&origen, &destino)?;
         let sitio = st.cfg.sites_dir.join(&blog.name);
         if sitio.exists() {
+            // la dirección vieja sigue sirviendo la imagen (ver generator: prev_path)
             let _ = std::fs::remove_file(sitio.join(&rel));
-            let vivo = sitio.join(&nuevo);
-            std::fs::create_dir_all(vivo.parent().unwrap())?;
-            if std::fs::hard_link(&destino, &vivo).is_err() {
-                std::fs::copy(&destino, &vivo)?;
+            for r in [&nuevo, &rel] {
+                let vivo = sitio.join(r);
+                std::fs::create_dir_all(vivo.parent().unwrap())?;
+                if std::fs::hard_link(&destino, &vivo).is_err() {
+                    std::fs::copy(&destino, &vivo)?;
+                }
             }
         }
-        sqlx::query("UPDATE media SET path = ? WHERE id = ?").bind(&nuevo).bind(id).execute(&st.db).await?;
+        sqlx::query("UPDATE media SET path = ?, prev_path = ? WHERE id = ?").bind(&nuevo).bind(&rel).bind(id).execute(&st.db).await?;
         // el póster de un vídeo (compartir/…/v-mp4.jpg) va con él, también en el texto (poster="…")
         if es_video(&rel) {
             let (pv, pn) = (crate::poster::ruta(&viejo), crate::poster::ruta(&format!("/{nuevo}")));

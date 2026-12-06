@@ -906,6 +906,9 @@ fn tiene_direccion(p: &Post) -> bool {
     p.published_at.is_some() && p.status != "scheduled"
 }
 
+static GUARDANDO: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, std::sync::Arc<tokio::sync::Mutex<()>>>>> =
+    std::sync::LazyLock::new(Default::default);
+
 /// Guarda (y si toca, publica y regenera) una entrada. Devuelve (id, "publicado"|"despublicado"|"guardado")
 /// o el mensaje de error para quien la escribe. `via` se añade al registro de actividad.
 pub(super) async fn guardar_entrada(
@@ -917,7 +920,46 @@ pub(super) async fn guardar_entrada(
     f: DatosEntrada,
     via: &str,
 ) -> Result<Result<(i64, &'static str), String>, AppError> {
+    // Un guardado por blog a la vez: dos guardados seguidos (doble toque en Publicar, un reenvío, un
+    // agente editando a la vez) no se pisan al mover las imágenes ni leen la entrada a medias.
+    let cerrojo = {
+        let mut m = GUARDANDO.lock().unwrap();
+        m.entry(blog.id).or_default().clone()
+    };
+    let _guard = cerrojo.lock().await;
+    // la entrada tal como está ahora (la que se leyó antes de esperar pudo cambiar)
+    let fresca;
+    let existing = match existing {
+        Some(p) => {
+            fresca = db::post_by_id(&st.db, p.id).await?.unwrap_or_else(|| p.clone());
+            Some(&fresca)
+        }
+        None => None,
+    };
     let titulo = f.titulo.trim().to_string();
+    // La misma entrada nueva enviada dos veces en unos segundos (doble toque): la segunda actualiza
+    // la primera en vez de crear otra igual.
+    let duplicada;
+    let existing = match existing {
+        Some(p) => Some(p),
+        None => {
+            let texto = super::images::corregir_movidas(st, blog, &f.texto).await?;
+            let id: Option<i64> = sqlx::query_scalar(
+                "SELECT id FROM posts WHERE blog_id = ? AND author_id = ? AND title = ? AND body_source = ?
+                 AND created_at >= NOW() - INTERVAL 30 SECOND ORDER BY id DESC LIMIT 1",
+            )
+            .bind(blog.id).bind(user_id).bind(&titulo).bind(&texto)
+            .fetch_optional(&st.db)
+            .await?;
+            match id {
+                Some(id) => {
+                    duplicada = db::post_by_id(&st.db, id).await?;
+                    duplicada.as_ref()
+                }
+                None => None,
+            }
+        }
+    };
     let formato = if f.formato == "html" { "html" } else { "markdown" };
     if titulo.is_empty() || titulo.chars().count() > 200 || f.texto.len() > 1_000_000 {
         return Ok(Err("El título es obligatorio (máximo 200 caracteres) y el texto no puede pasar de 1 MB.".to_string()));

@@ -809,6 +809,21 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     fase("feeds", &mut fases);
     // Imágenes subidas (viven aparte; aquí solo se enlazan)
     crate::media::link_tree(&cfg.uploads_dir.join(&blog.name), &tmp, Some(&root))?;
+    // Imágenes que pasaron a la carpeta de su entrada: la dirección vieja (enlazada fuera, o en un
+    // texto guardado antes de moverlas) sigue sirviendo la imagen
+    let movidas: Vec<(String, String)> = sqlx::query_as("SELECT prev_path, path FROM media WHERE blog_id = ? AND prev_path IS NOT NULL").bind(blog.id).fetch_all(db).await?;
+    for (antes, ahora) in movidas {
+        let (Ok(viejo), Ok(nuevo)) = (safe_file(&tmp, &antes), safe_file(&tmp, &ahora)) else { continue };
+        if viejo.exists() || !nuevo.is_file() {
+            continue;
+        }
+        if let Some(d) = viejo.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        if std::fs::hard_link(&nuevo, &viejo).is_err() {
+            let _ = std::fs::copy(&nuevo, &viejo);
+        }
+    }
     fase("imagenes", &mut fases);
 
     // Cambiar la carpeta vieja por la nueva
