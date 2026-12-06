@@ -551,10 +551,20 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let _guard = candado.lock().await;
     let blog = db::blog_by_id(db, blog_id).await?.context("blog no existe")?;
     let started = std::time::Instant::now();
+    // tiempos por fase, para el log (saber dónde se va el tiempo al publicar)
+    let mut fases: Vec<(&str, std::time::Duration)> = Vec::new();
+    let mut marca = std::time::Instant::now();
+    let mut fase = |n: &'static str, fases: &mut Vec<(&str, std::time::Duration)>| {
+        fases.push((n, marca.elapsed()));
+        marca = std::time::Instant::now();
+    };
     let (posts, views, cats) = preparar(db, &blog).await?;
+    fase("datos", &mut fases);
     let settings = Settings::parse(&blog.settings);
     let og = og_del_blog(cfg, &blog, &settings, &posts).await;
+    fase("og", &mut fases);
     let views = con_tarjetas(cfg, &blog.name, &og.posteres, views).await;
+    fase("tarjetas", &mut fases);
     let og = Some(&og);
 
     let root = cfg.sites_dir.join(&blog.name);
@@ -725,6 +735,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     write(&tmp, "/404.html", &html)?;
 
     } // fin del modo de temas de zonalibre
+    fase("paginas", &mut fases);
 
     // Feeds (los de siempre y las direcciones de Movable Type), también en los blogs con plantillas
     // de MT: sustituyen a los que hicieran sus plantillas. Ver feeds.rs.
@@ -795,8 +806,10 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         crate::cuarentena::filtrar_carpeta(&tmp, &cfg.base_domain)?;
     }
 
+    fase("feeds", &mut fases);
     // Imágenes subidas (viven aparte; aquí solo se enlazan)
     crate::media::link_tree(&cfg.uploads_dir.join(&blog.name), &tmp)?;
+    fase("imagenes", &mut fases);
 
     // Cambiar la carpeta vieja por la nueva
     let old = cfg.sites_dir.join(format!(".old-{}", blog.name));
@@ -810,7 +823,9 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     if old.exists() {
         std::fs::remove_dir_all(&old)?;
     }
-    tracing::info!("blog {} generado ({}): {} entradas en {:?}", blog.name, blog.design, posts.len(), started.elapsed());
+    fase("cambio", &mut fases);
+    let detalle = fases.iter().map(|(n, d)| format!("{n} {:.1}s", d.as_secs_f64())).collect::<Vec<_>>().join(", ");
+    tracing::info!("blog {} generado ({}): {} entradas en {:?} ({detalle})", blog.name, blog.design, posts.len(), started.elapsed());
     // la copia de Cloudflare ya no vale (ver cdn.rs)
     crate::cdn::blog_cambiado(cfg, &blog.name);
     if feed_cambia && !cuarentena {
@@ -820,8 +835,10 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     if SIN_PORTADA.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(());
     }
-    if let Err(e) = crate::portada::generar(cfg, db).await {
-        tracing::warn!("no se pudo generar la portada: {e:#}");
+    let t = std::time::Instant::now();
+    match crate::portada::generar(cfg, db).await {
+        Ok(()) => tracing::info!("portada generada en {:.1}s", t.elapsed().as_secs_f64()),
+        Err(e) => tracing::warn!("no se pudo generar la portada: {e:#}"),
     }
     Ok(())
 }
