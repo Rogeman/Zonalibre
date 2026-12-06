@@ -808,7 +808,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
 
     fase("feeds", &mut fases);
     // Imágenes subidas (viven aparte; aquí solo se enlazan)
-    crate::media::link_tree(&cfg.uploads_dir.join(&blog.name), &tmp)?;
+    crate::media::link_tree(&cfg.uploads_dir.join(&blog.name), &tmp, Some(&root))?;
     fase("imagenes", &mut fases);
 
     // Cambiar la carpeta vieja por la nueva

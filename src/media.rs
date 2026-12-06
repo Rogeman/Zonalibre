@@ -140,6 +140,15 @@ pub fn nombre_base(original: Option<&str>) -> String {
     }
 }
 
+/// Enlaza `dst` a la copia `vieja` de la generación anterior si es la misma imagen que `src`
+/// (mismo tamaño y copiada después de su último cambio).
+fn enlazar_anterior(vieja: Option<PathBuf>, src: &Path, dst: &Path) -> bool {
+    let Some(vieja) = vieja else { return false };
+    let (Ok(v), Ok(o)) = (std::fs::symlink_metadata(&vieja), std::fs::metadata(src)) else { return false };
+    let al_dia = v.is_file() && v.len() == o.len() && matches!((v.modified(), o.modified()), (Ok(a), Ok(b)) if a >= b);
+    al_dia && std::fs::hard_link(&vieja, dst).is_ok()
+}
+
 /// Comprueba que una ruta relativa guardada en la base no se sale de su carpeta.
 pub fn safe_rel(rel: &str) -> Result<&Path> {
     let p = Path::new(rel);
@@ -150,8 +159,11 @@ pub fn safe_rel(rel: &str) -> Result<&Path> {
 }
 
 /// Enlaza (hard link) todas las imágenes de un blog dentro de una carpeta generada.
-/// Si el enlace falla (otro disco), copia.
-pub fn link_tree(src_root: &Path, dst_root: &Path) -> Result<usize> {
+/// Si el enlace falla (otro disco, o otro montaje: en el servicio, systemd monta aparte cada
+/// ReadWritePaths y link() da EXDEV), se enlaza la copia que ya tenía la generación anterior
+/// (`anterior`, en el mismo montaje) si sigue al día; si no, se copia. Sin esto, cada publicación
+/// copiaba todas las imágenes del blog (segundos en los blogs grandes).
+pub fn link_tree(src_root: &Path, dst_root: &Path, anterior: Option<&Path>) -> Result<usize> {
     let mut n = 0;
     if !src_root.exists() {
         return Ok(0);
@@ -170,7 +182,7 @@ pub fn link_tree(src_root: &Path, dst_root: &Path) -> Result<usize> {
                 if let Some(d) = dst.parent() {
                     std::fs::create_dir_all(d)?;
                 }
-                if std::fs::hard_link(&path, &dst).is_err() {
+                if std::fs::hard_link(&path, &dst).is_err() && !enlazar_anterior(anterior.map(|a| a.join(rel)), &path, &dst) {
                     std::fs::copy(&path, &dst)?;
                 }
                 n += 1;
@@ -207,6 +219,25 @@ mod tests {
         let mut roto = png(10, 10);
         roto.truncate(30);
         assert!(process(&roto).is_err());
+    }
+
+    #[test]
+    fn enlaza_la_copia_anterior_si_sigue_al_dia() {
+        use std::os::unix::fs::MetadataExt;
+        let d = std::env::temp_dir().join(format!("zl-anterior-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (src, vieja, dst) = (d.join("src.jpg"), d.join("vieja.jpg"), d.join("dst.jpg"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(&src, b"imagen").unwrap();
+        std::fs::copy(&src, &vieja).unwrap();
+        assert!(enlazar_anterior(Some(vieja.clone()), &src, &dst));
+        assert_eq!(std::fs::metadata(&dst).unwrap().ino(), std::fs::metadata(&vieja).unwrap().ino());
+        // la imagen cambió (otro tamaño): no vale la copia vieja
+        std::fs::remove_file(&dst).unwrap();
+        std::fs::write(&src, b"otra imagen").unwrap();
+        assert!(!enlazar_anterior(Some(vieja), &src, &dst));
+        assert!(!enlazar_anterior(Some(d.join("no-esta.jpg")), &src, &dst));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
