@@ -73,7 +73,7 @@
     editar.href = panel + "/b/" + encodeURIComponent(blog) + "/post/" + e.id + "?volver=1";
     var borrar = boton("🗑 Borrar", "button");
     borrar.type = "button";
-    borrar.addEventListener("click", function () { quitar(e.id, borrar); });
+    borrar.addEventListener("click", function () { quitar(e, borrar); });
     barra.appendChild(editar);
     barra.appendChild(borrar);
     // debajo de la fecha (o del título) de la entrada; en la página de una entrada con plantilla
@@ -83,7 +83,28 @@
     else e.el.insertBefore(barra, e.el.firstChild);
   }
 
-  function quitar(id, b) {
+  // Tras borrar: en la página de esa entrada, a la portada; en la portada, categorías o entradas
+  // traídas por el scroll continuo, la entrada se desvanece y se quita sin recargar (sigues donde
+  // estabas). El servidor ya ha regenerado el blog y purgado la caché: al recargar no vuelve.
+  function desaparecer(el) {
+    var duro = el.offsetHeight;
+    el.style.overflow = "hidden";
+    el.style.maxHeight = duro + "px";
+    el.style.transition = "opacity .25s ease, transform .25s ease, max-height .3s ease .2s, margin .3s ease .2s, padding .3s ease .2s";
+    el.offsetHeight; // fija el punto de partida antes de animar
+    el.style.opacity = "0";
+    el.style.transform = "scale(.97)";
+    el.style.maxHeight = "0px";
+    el.style.marginTop = el.style.marginBottom = "0px";
+    el.style.paddingTop = el.style.paddingBottom = "0px";
+    var hecho = false;
+    function fuera() { if (!hecho) { hecho = true; el.remove(); } }
+    el.addEventListener("transitionend", function (ev) { if (ev.target === el && ev.propertyName === "max-height") fuera(); });
+    setTimeout(fuera, 700); // por si no llega transitionend (pestaña en segundo plano, sin transiciones)
+  }
+
+  function quitar(e, b) {
+    var id = e.id;
     if (!confirm("¿Borrar esta entrada y sus comentarios? No se puede deshacer.")) return;
     b.disabled = true;
     b.textContent = "Borrando…";
@@ -97,7 +118,8 @@
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (x) {
         if (!x.ok || !x.j.ok) throw new Error((x.j && x.j.error) || "error");
-        location.href = x.j.portada || "/";
+        if (e.el === document.body || id === pagina || !e.el.isConnected) location.href = x.j.portada || "/";
+        else desaparecer(e.el);
       })
       .catch(function (err) {
         b.disabled = false;
