@@ -314,32 +314,37 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
     let cats = crate::categorias::del_blog(db, blog.id).await?;
     let cats_de = crate::categorias::por_entrada(db, blog.id).await?;
     let enlace = |id: i64| cats.iter().find(|c| c.id == id).map(|c| CatRef { name: c.name.clone(), url: categoria_path(&c.slug) });
-    let views: Vec<PostView> = posts
-        .iter()
-        .map(|p| {
-            let pd = p.published_at;
-            PostView {
-                id: p.id,
-                title: p.title.clone(),
-                url: post_path(p),
-                date: p.published_at.as_ref().map(fecha_larga).unwrap_or_default(),
-                fecha_corta: pd.as_ref().map(fecha_corta).unwrap_or_default(),
-                fecha_num: pd.map(|d| d.format("%d/%m/%Y").to_string()).unwrap_or_default(),
-                fecha_iso: pd.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
-                author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
-                html: p.body_html.clone(),
-                more_html: p.body_more_html.clone().filter(|m| !m.trim().is_empty()),
-                excerpt: excerpt(&p.body_html),
-                imagen: primera_imagen(&p.body_html),
-                imagen_video: es_video(&primera_imagen(&p.body_html)),
-                imagen_estilo: String::new(),
-                video_crudo: es_video(&primera_imagen(&p.body_html)),
-                comments_enabled: db::comentarios_abiertos(&blog, p.comments_enabled, p.published_at),
-                comment_count: *counts.get(&p.id).unwrap_or(&0),
-                categorias: cats_de.get(&p.id).map(|v| v.iter().filter_map(|&c| enlace(c)).collect()).unwrap_or_default(),
-            }
-        })
-        .collect();
+    let vista = |p: &Post| {
+        let pd = p.published_at;
+        let imagen = primera_imagen(&p.body_html);
+        PostView {
+            id: p.id,
+            title: p.title.clone(),
+            url: post_path(p),
+            date: p.published_at.as_ref().map(fecha_larga).unwrap_or_default(),
+            fecha_corta: pd.as_ref().map(fecha_corta).unwrap_or_default(),
+            fecha_num: pd.map(|d| d.format("%d/%m/%Y").to_string()).unwrap_or_default(),
+            fecha_iso: pd.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+            author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
+            html: p.body_html.clone(),
+            more_html: p.body_more_html.clone().filter(|m| !m.trim().is_empty()),
+            excerpt: excerpt(&p.body_html),
+            imagen_video: es_video(&imagen),
+            video_crudo: es_video(&imagen),
+            imagen,
+            imagen_estilo: String::new(),
+            comments_enabled: db::comentarios_abiertos(&blog, p.comments_enabled, p.published_at),
+            comment_count: *counts.get(&p.id).unwrap_or(&0),
+            categorias: cats_de.get(&p.id).map(|v| v.iter().filter_map(|&c| enlace(c)).collect()).unwrap_or_default(),
+        }
+    };
+    // los resúmenes (ammonia) son lo que más cuesta en los blogs grandes: entre varios hilos
+    let hilos = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
+    let trozo = posts.len().div_ceil(hilos).max(1);
+    let views: Vec<PostView> = std::thread::scope(|sc| {
+        let tareas: Vec<_> = posts.chunks(trozo).map(|t| sc.spawn(|| t.iter().map(vista).collect::<Vec<_>>())).collect();
+        tareas.into_iter().flat_map(|t| t.join().expect("vistas de las entradas")).collect()
+    });
     Ok((posts, views, cats))
 }
 
