@@ -33,6 +33,7 @@ fn env() -> &'static Environment<'static> {
         e.add_filter("titulo", |s: String| minijinja::Value::from_safe_string(crate::render::titulo_html(&s)));
         e.add_filter("sin_html", |s: String| crate::render::sin_etiquetas(&s));
         e.add_template("base.html", include_str!("../templates/blog/base.html")).unwrap();
+        e.add_template("lateral.html", include_str!("../templates/blog/lateral.html")).unwrap();
         e.add_template("index.html", include_str!("../templates/blog/index.html")).unwrap();
         e.add_template("post.html", include_str!("../templates/blog/post.html")).unwrap();
         e.add_template("archive.html", include_str!("../templates/blog/archive.html")).unwrap();
@@ -144,9 +145,15 @@ fn write_og(root: &Path, url_path: &str, content: &str, og: Option<&crate::og::B
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d)?;
     }
+    let content = pagina_final(url_path, content, og);
+    std::fs::write(&f, content.as_bytes()).with_context(|| format!("escribiendo {}", f.display()))
+}
+
+/// Lo que se escribe de una página: con Open Graph, baliza de visitas y «Editar / Borrar» (ver `write_og`)
+fn pagina_final<'a>(url_path: &str, content: &'a str, og: Option<&crate::og::Blog>) -> std::borrow::Cow<'a, str> {
     // las páginas llevan la baliza de visitas (ver visitas.rs); la 404 y las redirecciones no
     let pagina = (url_path.ends_with('/') || url_path.ends_with(".html") || url_path.ends_with(".htm")) && url_path != "/404.html";
-    let content = if pagina && !content.contains("http-equiv=\"refresh\"") {
+    if pagina && !content.contains("http-equiv=\"refresh\"") {
         let c = match og {
             Some(og) => og.en_pagina(url_path, content),
             None => content.to_string(),
@@ -160,8 +167,7 @@ fn write_og(root: &Path, url_path: &str, content: &str, og: Option<&crate::og::B
         std::borrow::Cow::Owned(c)
     } else {
         std::borrow::Cow::Borrowed(content)
-    };
-    std::fs::write(&f, content.as_bytes()).with_context(|| format!("escribiendo {}", f.display()))
+    }
 }
 
 #[derive(Serialize)]
@@ -191,7 +197,15 @@ struct PostView {
     video_crudo: bool,
     comments_enabled: bool,
     comment_count: i64,
-    categorias: Vec<CatLink>,
+    categorias: Vec<CatRef>,
+}
+
+/// Categoría de una entrada (sin el número de entradas: así la página de una entrada no cambia
+/// cuando se publica otra en la misma categoría)
+#[derive(Serialize, Clone)]
+struct CatRef {
+    name: String,
+    url: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -299,7 +313,7 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
 
     let cats = crate::categorias::del_blog(db, blog.id).await?;
     let cats_de = crate::categorias::por_entrada(db, blog.id).await?;
-    let enlace = |id: i64| cats.iter().find(|c| c.id == id).map(|c| CatLink { name: c.name.clone(), url: categoria_path(&c.slug), n: c.n });
+    let enlace = |id: i64| cats.iter().find(|c| c.id == id).map(|c| CatRef { name: c.name.clone(), url: categoria_path(&c.slug) });
     let views: Vec<PostView> = posts
         .iter()
         .map(|p| {
@@ -431,10 +445,12 @@ fn con_base(html: &str, tag: &str) -> String {
 
 /// Las etiquetas Open Graph del blog: título, resumen e imagen de cada entrada (la primera que
 /// sirva, en copia reducida), y la imagen del resto de páginas (la cabecera o la de zonalibre).
-async fn og_del_blog(cfg: &Config, blog: &Blog, settings: &Settings, posts: &[Post]) -> crate::og::Blog {
+/// `posts`: las entradas cuyas páginas se van a escribir; `con_videos`: las que salen en alguna de las
+/// páginas que se van a escribir (sus vídeos llevan póster). En el blog entero, todas en las dos.
+async fn og_del_blog(cfg: &Config, blog: &Blog, settings: &Settings, posts: &[&Post], con_videos: &[&Post]) -> crate::og::Blog {
     use crate::og;
     // los pósteres de los vídeos (ffmpeg, la primera vez): para las tarjetas, el <video> y compartir
-    let paginas: Vec<(String, String)> = posts
+    let paginas: Vec<(String, String)> = con_videos
         .iter()
         .flat_map(|p| {
             let ruta = post_path(p);
@@ -522,27 +538,495 @@ fn con_script_mt(html: &str, js: &str) -> String {
     }
 }
 
-/// La imagen de cada tarjeta, la que se puede enseñar (ver `og::tarjeta`); sin ella, ninguna
-async fn con_tarjetas(cfg: &Config, nombre: &str, posteres: &crate::og::Posteres, mut views: Vec<PostView>) -> Vec<PostView> {
+/// Lo que queda en la vista de una tarjeta: (imagen, es un vídeo, estilo, vídeo sin póster)
+type Tarjeta = (String, bool, String, bool);
+
+/// Las tarjetas de estas (dirección de la entrada, imagen) (ver `og::tarjeta`). Disco y CPU: en otro hilo.
+async fn tarjetas_de(cfg: &Config, nombre: &str, posteres: &crate::og::Posteres, pares: Vec<(String, String)>) -> Option<Vec<Option<(String, bool, String)>>> {
     let (c, n, pos) = (cfg.clone(), nombre.to_string(), posteres.clone());
+    tokio::task::spawn_blocking(move || pares.iter().map(|(url, src)| if src.is_empty() { None } else { crate::og::tarjeta(&c, &n, url, src, &pos) }).collect::<Vec<_>>())
+        .await
+        .ok()
+}
+
+/// La imagen de la tarjeta, la que se puede enseñar (ver `og::tarjeta`); sin ella, ninguna
+fn con_tarjeta(v: &mut PostView, n: Option<(String, bool, String)>) {
+    // sin ffmpeg en el servidor no hay pósteres: el vídeo se queda como estaba
+    if n.is_none() && v.video_crudo && !crate::poster::hay_ffmpeg() {
+        return;
+    }
+    v.video_crudo = false;
+    v.imagen_video = n.as_ref().is_some_and(|x| x.1);
+    v.imagen_estilo = n.as_ref().map(|x| x.2.clone()).unwrap_or_default();
+    v.imagen = n.map(|x| x.0).unwrap_or_default();
+}
+
+fn tarjeta_de(v: &PostView) -> Tarjeta {
+    (v.imagen.clone(), v.imagen_video, v.imagen_estilo.clone(), v.video_crudo)
+}
+
+/// La imagen de cada tarjeta (ver `con_tarjeta`)
+async fn con_tarjetas(cfg: &Config, nombre: &str, posteres: &crate::og::Posteres, mut views: Vec<PostView>) -> Vec<PostView> {
     let pares: Vec<(String, String)> = views.iter().map(|v| (v.url.clone(), v.imagen.clone())).collect();
-    let nuevas = tokio::task::spawn_blocking(move || {
-        pares.iter().map(|(url, src)| if src.is_empty() { None } else { crate::og::tarjeta(&c, &n, url, src, &pos) }).collect::<Vec<_>>()
-    })
-    .await;
-    if let Ok(nuevas) = nuevas {
+    if let Some(nuevas) = tarjetas_de(cfg, nombre, posteres, pares).await {
         for (v, n) in views.iter_mut().zip(nuevas) {
-            // sin ffmpeg en el servidor no hay pósteres: el vídeo se queda como estaba
-            if n.is_none() && v.video_crudo && !crate::poster::hay_ffmpeg() {
-                continue;
-            }
-            v.video_crudo = false;
-            v.imagen_video = n.as_ref().is_some_and(|x| x.1);
-            v.imagen_estilo = n.as_ref().map(|x| x.2.clone()).unwrap_or_default();
-            v.imagen = n.map(|x| x.0).unwrap_or_default();
+            con_tarjeta(v, n);
         }
     }
     views
+}
+
+// ===================== páginas de un blog con tema de zonalibre =====================
+//
+// Cada página tiene una «huella»: un hash de todo lo que sale en ella salvo la barra lateral y lo
+// que es igual en todo el blog (diseño, ajustes, versión del programa: ver `clave_global`). El
+// blog entero guarda las huellas (ver `Estado`) y, al guardar una entrada, `actualizar_blog`
+// rehace solo las páginas cuya huella cambió; en las demás, si cambió la barra lateral (últimas
+// entradas, categorías), cambia solo ese trozo.
+
+/// Una página de un blog con tema de zonalibre
+#[derive(Clone, Copy, Debug)]
+enum Trabajo {
+    /// página i de la portada
+    Indice(usize),
+    /// (categoría en `Sitio::de_cat`, página)
+    Categoria(usize, usize),
+    /// entrada i (en `posts` y `views`)
+    Entrada(usize),
+    Archivo,
+    Galeria(usize),
+    Galerias,
+    NoEncontrada,
+}
+
+struct Pagina {
+    ruta: String,
+    huella: u64,
+    trabajo: Trabajo,
+}
+
+/// Un blog listo para generar sus páginas
+struct Sitio {
+    posts: Vec<Post>,
+    views: Vec<PostView>,
+    cats: Vec<crate::categorias::Categoria>,
+    /// comentarios aprobados de cada entrada publicada (vacío en los blogs con plantilla de MT)
+    comentarios: HashMap<i64, Vec<CommentView>>,
+    albums: Vec<crate::galerias::Album>,
+    per_page: usize,
+    scroll: bool,
+    /// cada categoría con entradas (su índice en `cats`) con sus entradas (índices en `views`)
+    de_cat: Vec<(usize, Vec<usize>)>,
+}
+
+async fn cargar_sitio(cfg: &Config, db: &db::Db, blog: &Blog, settings: &Settings, con_comentarios: bool) -> Result<Sitio> {
+    let (posts, views, cats) = preparar(db, blog).await?;
+    let mut comentarios: HashMap<i64, Vec<CommentView>> = HashMap::new();
+    if con_comentarios {
+        // todos de una vez (antes, una consulta por entrada)
+        let filas: Vec<db::Comment> = sqlx::query_as(
+            "SELECT c.id, c.post_id, c.author_name, c.author_url, c.body, c.status, c.created_at FROM comments c JOIN posts p ON p.id = c.post_id
+             WHERE p.blog_id = ? AND p.status = 'published' AND c.status = 'approved' ORDER BY c.created_at, c.id",
+        )
+        .bind(blog.id)
+        .fetch_all(db)
+        .await?;
+        for c in filas {
+            comentarios.entry(c.post_id).or_default().push(CommentView {
+                id: c.id,
+                name: c.author_name,
+                url: if c.author_url.starts_with("http://") || c.author_url.starts_with("https://") { c.author_url } else { String::new() },
+                date: fecha_larga(&c.created_at),
+                html: render::comment_html(&c.body),
+            });
+        }
+    }
+    let de_cat = cats
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.n > 0)
+        .map(|(i, c)| (i, views.iter().enumerate().filter(|(_, v)| v.categorias.iter().any(|x| x.name == c.name)).map(|(j, _)| j).collect()))
+        .collect();
+    Ok(Sitio {
+        posts,
+        views,
+        cats,
+        comentarios,
+        albums: if blog.design == "mt" { Vec::new() } else { crate::galerias::leer(&cfg.uploads_dir.join(&blog.name)) },
+        per_page: settings.per_page(),
+        scroll: settings.scroll_continuo,
+        de_cat,
+    })
+}
+
+/// Hash de lo que se serializa (estable mientras no cambie el programa, ver `clave_global`)
+fn huella<T: Serialize + ?Sized>(t: &T) -> u64 {
+    use std::hash::Hasher;
+    struct H(std::collections::hash_map::DefaultHasher);
+    impl std::io::Write for H {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.write(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut h = H(Default::default());
+    let _ = serde_json::to_writer(&mut h, t);
+    h.0.finish()
+}
+
+fn url_indice(i: usize) -> String {
+    if i == 0 { "/".to_string() } else { format!("/pagina/{}/", i + 1) }
+}
+
+fn url_categoria(slug: &str, i: usize) -> String {
+    let base = categoria_path(slug);
+    if i == 0 { base } else { format!("{base}pagina/{}/", i + 1) }
+}
+
+/// Las páginas del blog con su huella, en el orden en que se escriben (si dos dan el mismo fichero,
+/// queda la última, como cuando se escribían una tras otra)
+fn planear(s: &Sitio) -> Vec<Pagina> {
+    let hv: Vec<u64> = s.views.iter().map(huella).collect();
+    let pp = s.per_page;
+    let mut out = Vec::new();
+    let nv = s.views.len();
+    let n = if nv == 0 { 1 } else { nv.div_ceil(pp) };
+    for i in 0..n {
+        let r = (i * pp).min(nv)..((i + 1) * pp).min(nv);
+        let h = huella(&("indice", &hv[r], (i > 0).then(|| url_indice(i - 1)), (i + 1 < n).then(|| url_indice(i + 1))));
+        out.push(Pagina { ruta: url_indice(i), huella: h, trabajo: Trabajo::Indice(i) });
+    }
+    for (k, (ci, suyas)) in s.de_cat.iter().enumerate() {
+        let c = &s.cats[*ci];
+        let trozos: Vec<&[usize]> = suyas.chunks(pp).collect();
+        for (i, t) in trozos.iter().enumerate() {
+            let hs: Vec<u64> = t.iter().map(|&j| hv[j]).collect();
+            let h = huella(&("categoria", &c.name, &c.description, hs, (i > 0).then(|| url_categoria(&c.slug, i - 1)), (i + 1 < trozos.len()).then(|| url_categoria(&c.slug, i + 1))));
+            out.push(Pagina { ruta: url_categoria(&c.slug, i), huella: h, trabajo: Trabajo::Categoria(k, i) });
+        }
+    }
+    let vecina = |j: Option<usize>| j.and_then(|j| s.views.get(j)).filter(|_| s.scroll).map(|w| (&w.url, &w.title));
+    for (i, (p, v)) in s.posts.iter().zip(s.views.iter()).enumerate() {
+        let h = huella(&("entrada", hv[i], s.comentarios.get(&p.id), p.published_at, vecina(Some(i + 1)), vecina(i.checked_sub(1))));
+        out.push(Pagina { ruta: v.url.clone(), huella: h, trabajo: Trabajo::Entrada(i) });
+    }
+    let cats: Vec<(&str, &str, i64)> = s.cats.iter().filter(|c| c.n > 0).map(|c| (c.name.as_str(), c.slug.as_str(), c.n)).collect();
+    let lista: Vec<_> = s.posts.iter().zip(s.views.iter()).map(|(p, v)| (p.published_at, &v.url, &v.title, &v.fecha_corta, v.comment_count)).collect();
+    out.push(Pagina { ruta: "/archivo/".into(), huella: huella(&("archivo", cats, lista)), trabajo: Trabajo::Archivo });
+    if !s.albums.is_empty() {
+        for (i, a) in s.albums.iter().enumerate() {
+            out.push(Pagina { ruta: a.url.clone(), huella: huella(&("galeria", a)), trabajo: Trabajo::Galeria(i) });
+        }
+        out.push(Pagina { ruta: "/galerias/".into(), huella: huella(&("galerias", &s.albums)), trabajo: Trabajo::Galerias });
+    }
+    out.push(Pagina { ruta: "/404.html".into(), huella: huella("404"), trabajo: Trabajo::NoEncontrada });
+    // si dos dan el mismo fichero, queda la última
+    let mut vistas = std::collections::HashSet::new();
+    let mut out: Vec<Pagina> = out.into_iter().rev().filter(|p| vistas.insert(safe_file(Path::new(""), &p.ruta).ok())).collect();
+    out.reverse();
+    out
+}
+
+/// Lo que comparten todas las páginas al generar el blog
+fn contexto_paginas(cfg: &Config, blog: &Blog, settings: &Settings, s: &Sitio, css_version: &str) -> minijinja::Value {
+    context! {
+        // scroll continuo: el JS lo sirve el panel (la CSP de los blogs solo deja ese fichero)
+        scroll_js => settings.scroll_continuo.then(|| format!("{}{}", cfg.panel_url, scroll_js_ruta())),
+        // lectores de cada entrada: un hueco junto a la fecha que rellena este JS (ver web/lectores.rs)
+        lectores_js => settings.lectores.then(|| format!("{}{}", cfg.panel_url, crate::web::lectores::js_ruta())),
+        ..contexto_base(cfg, blog, settings, &s.views, &s.cats, css_version)
+    }
+}
+
+/// El HTML de una página (sin Open Graph ni baliza: eso lo pone `pagina_final`)
+fn renderizar(cfg: &Config, blog: &Blog, s: &Sitio, base_ctx: &minijinja::Value, t: Trabajo) -> Result<String> {
+    let pp = s.per_page;
+    let views = &s.views;
+    Ok(match t {
+        Trabajo::Indice(i) => {
+            let nv = views.len();
+            let n = if nv == 0 { 1 } else { nv.div_ceil(pp) };
+            let chunk = &views[(i * pp).min(nv)..((i + 1) * pp).min(nv)];
+            env().get_template("index.html")?.render(context! {
+                ..base_ctx.clone(),
+                ..context! {
+                    posts => Serde(chunk),
+                    prev_url => if i > 0 { Some(url_indice(i - 1)) } else { None },
+                    next_url => if i + 1 < n { Some(url_indice(i + 1)) } else { None },
+                }
+            })?
+        }
+        Trabajo::Categoria(k, i) => {
+            let (ci, suyas) = &s.de_cat[k];
+            let c = &s.cats[*ci];
+            let suyas: Vec<&PostView> = suyas.iter().map(|&j| &views[j]).collect();
+            let trozos: Vec<&[&PostView]> = suyas.chunks(pp).collect();
+            env().get_template("index.html")?.render(context! {
+                ..base_ctx.clone(),
+                ..context! {
+                    posts => Serde(trozos[i]), categoria => &c.name, categoria_desc => &c.description,
+                    prev_url => if i > 0 { Some(url_categoria(&c.slug, i - 1)) } else { None },
+                    next_url => if i + 1 < trozos.len() { Some(url_categoria(&c.slug, i + 1)) } else { None },
+                }
+            })?
+        }
+        Trabajo::Entrada(i) => {
+            let (p, v) = (&s.posts[i], &views[i]);
+            // con scroll continuo, enlaces a la entrada anterior (más antigua) y la siguiente: sin JS se
+            // navega con ellos y el JS va cargando debajo la anterior
+            let vecina = |j: Option<usize>| j.and_then(|j| views.get(j)).filter(|_| s.scroll).map(|w| context! { url => &w.url, title => &w.title });
+            let sin: Vec<CommentView> = Vec::new();
+            env().get_template("post.html")?.render(context! {
+                ..base_ctx.clone(),
+                ..context! {
+                    post => Serde(v),
+                    comments => Serde(s.comentarios.get(&p.id).unwrap_or(&sin)),
+                    moderated => blog.moderate_comments == 1,
+                    comment_action => format!("{}/comentar/{}", cfg.panel_url, p.id),
+                    entrada_anterior => vecina(Some(i + 1)),
+                    entrada_siguiente => vecina(i.checked_sub(1)),
+                }
+            })?
+        }
+        Trabajo::Archivo => {
+            // Archivo por meses
+            #[derive(Serialize)]
+            struct Month<'a> {
+                label: String,
+                posts: Vec<&'a PostView>,
+            }
+            let mut months: Vec<Month> = Vec::new();
+            for (p, v) in s.posts.iter().zip(views.iter()) {
+                use chrono::Datelike;
+                let label = p.published_at.map(|d| format!("{} de {}", MESES[d.month0() as usize], d.year())).unwrap_or_default();
+                match months.last_mut() {
+                    Some(m) if m.label == label => m.posts.push(v),
+                    _ => months.push(Month { label, posts: vec![v] }),
+                }
+            }
+            env().get_template("archive.html")?.render(context! { ..base_ctx.clone(), ..context! { months => Serde(months) } })?
+        }
+        // Álbumes de fotos (ver galerias.rs): una página por álbum y un índice
+        Trabajo::Galeria(i) => env().get_template("galeria.html")?.render(context! { ..base_ctx.clone(), ..context! { album => Serde(&s.albums[i]) } })?,
+        Trabajo::Galerias => env().get_template("galerias.html")?.render(context! { ..base_ctx.clone(), ..context! { albums => Serde(&s.albums) } })?,
+        Trabajo::NoEncontrada => env().get_template("404.html")?.render(base_ctx.clone())?,
+    })
+}
+
+/// Lo que se recuerda de la última vez que se generó un blog (ver `actualizar_blog`).
+/// En <data_dir>/generado/<blog>.json, fuera de lo que se sirve.
+#[derive(Serialize, serde::Deserialize, Default)]
+struct Estado {
+    /// lo que es igual en todo el blog (ver `clave_global`): si cambia, se hace entero
+    clave: String,
+    /// la barra lateral tal como está en las páginas
+    lateral: String,
+    /// huella de cada página (ruta en el blog)
+    paginas: HashMap<String, u64>,
+    /// páginas que llevan a la dirección nueva de una entrada (ruta → huella del contenido)
+    mudadas: HashMap<String, u64>,
+    /// direcciones que dan 410 (.borrados/<ruta>)
+    borrados: Vec<String>,
+    /// huella de lo que el blog pone en la portada de www
+    portada: u64,
+    /// tarjeta de cada entrada (dirección → (imagen de la que sale, tarjeta)), para no volver a mirar
+    /// las imágenes de todas cuando se corren las páginas de la portada
+    tarjetas: HashMap<String, (String, Tarjeta)>,
+}
+
+/// Cambia con el formato del estado (si se toca `Estado` o las huellas, subirlo)
+const ESTADO_VERSION: u32 = 1;
+
+fn ruta_estado(cfg: &Config, nombre: &str) -> PathBuf {
+    cfg.data_dir.join("generado").join(format!("{nombre}.json"))
+}
+
+fn leer_estado(cfg: &Config, nombre: &str) -> Option<Estado> {
+    serde_json::from_slice(&std::fs::read(ruta_estado(cfg, nombre)).ok()?).ok()
+}
+
+/// Sin estado, la próxima vez se hace el blog entero (así, si algo se corta a medias, se arregla solo)
+fn borrar_estado(cfg: &Config, nombre: &str) {
+    let _ = std::fs::remove_file(ruta_estado(cfg, nombre));
+}
+
+fn guardar_estado(cfg: &Config, nombre: &str, e: &Estado) {
+    let r = serde_json::to_vec(e).map_err(anyhow::Error::from).and_then(|b| escribir_atomico(&ruta_estado(cfg, nombre), &b));
+    if let Err(e) = r {
+        tracing::warn!("blog {nombre}: no se guarda el estado de la generación: {e:#}");
+    }
+}
+
+/// Lo que es igual en todas las páginas de un blog: el blog (diseño, ajustes...), la versión del
+/// programa (plantillas, código) y la configuración. Si cambia, el blog se hace entero.
+fn clave_global(cfg: &Config, blog: &Blog, cuarentena: bool, legacy: Option<i64>, carpeta_vieja: Option<&str>) -> String {
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|e| std::fs::metadata(e).ok())
+        .map(|m| (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as u64)));
+    let h = huella(&(
+        ESTADO_VERSION,
+        blog,
+        exe,
+        &cfg.panel_url,
+        &cfg.scheme,
+        &cfg.base_domain,
+        &cfg.websub_hub,
+        cuarentena,
+        legacy,
+        carpeta_vieja,
+        crate::poster::hay_ffmpeg(),
+    ));
+    format!("{h:016x}")
+}
+
+/// (legacy_mt_id, legacy_dir) del blog: las marcas .nuevo y .desde-html
+async fn marcas(db: &db::Db, blog_id: i64) -> Result<(Option<i64>, Option<String>)> {
+    Ok(sqlx::query_as("SELECT legacy_mt_id, legacy_dir FROM blogs WHERE id = ?").bind(blog_id).fetch_one(db).await?)
+}
+
+/// Huella de lo que el blog pone en la portada de www (sus últimas entradas, ver portada.rs)
+fn huella_portada(posts: &[Post]) -> u64 {
+    let v: Vec<_> = posts.iter().take(50).map(|p| (p.id, &p.title, post_path(p), &p.body_html, p.published_at)).collect();
+    huella(&v)
+}
+
+/// Lápidas (direcciones que dan 410) y direcciones antiguas de entradas que cambiaron de dirección
+async fn lapidas_y_mudadas(db: &db::Db, blog_id: i64) -> Result<(Vec<String>, Vec<(String, i64)>)> {
+    // URLs antiguas de entradas importadas que ya no se publican.
+    // Apache responde 410 si existe .borrados/<ruta>, en vez de servir la copia vieja.
+    let mut gone: Vec<String> = sqlx::query_scalar("SELECT path FROM tombstones WHERE blog_id = ?").bind(blog_id).fetch_all(db).await?;
+    gone.extend(
+        sqlx::query_scalar::<_, String>("SELECT legacy_path FROM posts WHERE blog_id = ? AND status = 'draft' AND legacy_path IS NOT NULL")
+            .bind(blog_id)
+            .fetch_all(db)
+            .await?,
+    );
+    // Direcciones antiguas de entradas que cambiaron de dirección: una página que lleva a la actual
+    // (si la entrada ya no se publica, la dirección vieja da 410 como las borradas)
+    // (las de entradas programadas, aún no: 404 hasta su hora, nunca 410)
+    let mudadas: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT r.path, r.post_id FROM post_redirects r JOIN posts p ON p.id = r.post_id WHERE r.blog_id = ? AND p.status != 'scheduled'",
+    )
+    .bind(blog_id)
+    .fetch_all(db)
+    .await?;
+    Ok((gone, mudadas))
+}
+
+/// Escribe un fichero sin que nadie lo vea a medias: en uno temporal al lado y luego se cambia por él
+fn escribir_atomico(f: &Path, datos: &[u8]) -> Result<()> {
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = f.with_file_name(format!(".{}.zl-tmp", f.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
+    std::fs::write(&tmp, datos).with_context(|| format!("escribiendo {}", tmp.display()))?;
+    std::fs::rename(&tmp, f).with_context(|| format!("escribiendo {}", f.display()))?;
+    Ok(())
+}
+
+/// Quita las carpetas que se quedaron vacías, de `dir` hacia arriba (sin llegar a `raiz`)
+fn quitar_vacias(raiz: &Path, dir: Option<&Path>) {
+    let mut d = dir;
+    while let Some(x) = d {
+        if x == raiz || !x.starts_with(raiz) || std::fs::remove_dir(x).is_err() {
+            break;
+        }
+        d = x.parent();
+    }
+}
+
+/// Cambia la barra lateral de una página ya escrita. false si no está una sola vez (entonces se rehace).
+fn cambiar_lateral(root: &Path, ruta: &str, vieja: &str, nueva: &str) -> Result<bool> {
+    let f = safe_file(root, ruta)?;
+    let Ok(html) = std::fs::read_to_string(&f) else { return Ok(false) };
+    let mut m = html.match_indices(vieja);
+    let (Some((i, _)), None) = (m.next(), m.next()) else { return Ok(false) };
+    escribir_atomico(&f, format!("{}{nueva}{}", &html[..i], &html[i + vieja.len()..]).as_bytes())?;
+    Ok(true)
+}
+
+/// %20 → espacio, etc. (las direcciones de las copias reducidas van así, ver og::en_url)
+fn sin_porcentajes(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(a), Some(c)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((a * 16 + c) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Ficheros del propio blog que usa una página (imágenes, pósteres, copias para compartir...)
+fn ficheros_usados(html: &str, blog_url: &str, out: &mut std::collections::HashSet<String>) {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r#"(?i)\s(?:src|poster|content|href)\s*=\s*["']([^"'<>]+)["']"#).unwrap());
+    for c in re.captures_iter(html) {
+        let v = c[1].replace("&amp;", "&");
+        let ruta = match v.strip_prefix(blog_url) {
+            Some(r) if r.starts_with('/') => r,
+            Some(_) => continue,
+            None if v.starts_with('/') && !v.starts_with("//") => v.as_str(),
+            None => continue,
+        };
+        let ruta = ruta.split(['#', '?']).next().unwrap_or("");
+        if ruta.ends_with('/') || ruta.ends_with(".html") {
+            continue;
+        }
+        out.insert(sin_porcentajes(ruta));
+    }
+}
+
+/// Pone en el blog publicado los ficheros subidos (o hechos al generar: copias para compartir,
+/// tarjetas, pósteres) que usan las páginas que se acaban de escribir, si no están ya.
+fn enlazar_usados(cfg: &Config, nombre: &str, root: &Path, usados: &std::collections::HashSet<String>) -> Result<usize> {
+    let subidas = cfg.uploads_dir.join(nombre);
+    // lo que se hace al generar va en compartir/ con sus ficheros de al lado (.franjas...): también
+    let mut usados = usados.clone();
+    let carpetas: std::collections::HashSet<String> =
+        usados.iter().filter(|r| r.starts_with("/compartir/")).filter_map(|r| r.rsplit_once('/').map(|x| x.0.to_string())).collect();
+    for c in carpetas {
+        let Ok(rel) = crate::media::safe_rel(c.trim_start_matches('/')) else { continue };
+        for f in std::fs::read_dir(subidas.join(rel)).into_iter().flatten().flatten() {
+            usados.insert(format!("{c}/{}", f.file_name().to_string_lossy()));
+        }
+    }
+    let mut n = 0;
+    for r in &usados {
+        let Ok(rel) = crate::media::safe_rel(r.trim_start_matches('/')) else { continue };
+        let origen = subidas.join(rel);
+        let Ok(m) = std::fs::metadata(&origen) else { continue };
+        if !m.is_file() {
+            continue;
+        }
+        let destino = root.join(rel);
+        if std::fs::metadata(&destino).is_ok_and(|d| d.len() == m.len()) {
+            continue;
+        }
+        if let Some(d) = destino.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let tmp = destino.with_file_name(format!(".{}.zl-tmp", destino.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
+        let _ = std::fs::remove_file(&tmp);
+        if std::fs::hard_link(&origen, &tmp).is_err() {
+            std::fs::copy(&origen, &tmp)?;
+        }
+        std::fs::rename(&tmp, &destino)?;
+        n += 1;
+    }
+    Ok(n)
 }
 
 /// Regenera un blog completo.
@@ -550,6 +1034,259 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let candado = candado(blog_id);
     let _guard = candado.lock().await;
     let blog = db::blog_by_id(db, blog_id).await?.context("blog no existe")?;
+    construir(cfg, db, &blog).await
+}
+
+/// Regenera lo que cambió de un blog desde la última vez que se generó: al guardar, publicar o
+/// borrar una entrada. Las páginas cuya huella no cambió se quedan como están (si cambió la barra
+/// lateral, se cambia solo ella); se escriben sobre el blog publicado, cada fichero en uno temporal
+/// que luego se cambia por el bueno. Si no se puede saber con seguridad qué cambió (blogs con
+/// plantilla de MT o en cuarentena, otro diseño u otra versión del programa, sin estado), o algo
+/// falla, el blog entero, como `build_blog`.
+pub async fn actualizar_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
+    let candado = candado(blog_id);
+    let _guard = candado.lock().await;
+    let blog = db::blog_by_id(db, blog_id).await?.context("blog no existe")?;
+    match actualizar(cfg, db, &blog).await {
+        Ok(true) => Ok(()),
+        Ok(false) => construir(cfg, db, &blog).await,
+        Err(e) => {
+            tracing::warn!("blog {}: no se pudo regenerar solo lo cambiado, se hace entero: {e:#}", blog.name);
+            construir(cfg, db, &blog).await
+        }
+    }
+}
+
+/// Ver `actualizar_blog`. false: hay que hacer el blog entero.
+async fn actualizar(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<bool> {
+    let started = std::time::Instant::now();
+    let root = cfg.sites_dir.join(&blog.name);
+    if blog.design == "mt" || !root.is_dir() {
+        return Ok(false);
+    }
+    let cuarentena = crate::cuarentena::en_cuarentena(db, blog.id).await?;
+    if cuarentena {
+        return Ok(false);
+    }
+    let (legacy, carpeta_vieja) = marcas(db, blog.id).await?;
+    let clave = clave_global(cfg, blog, cuarentena, legacy, carpeta_vieja.as_deref());
+    let Some(viejo) = leer_estado(cfg, &blog.name).filter(|e| e.clave == clave) else { return Ok(false) };
+    borrar_estado(cfg, &blog.name);
+    let settings = Settings::parse(&blog.settings);
+    let mut sitio = cargar_sitio(cfg, db, blog, &settings, true).await?;
+    let plan = planear(&sitio);
+    let t_datos = started.elapsed();
+
+    let css = themes::blog_css(&blog.theme, &settings);
+    let css_version = &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(css.as_bytes()))[..10];
+    let base_ctx = contexto_paginas(cfg, blog, &settings, &sitio, css_version);
+    let lateral = env().get_template("lateral.html")?.render(base_ctx.clone())?;
+
+    let mut rehacer: Vec<bool> = plan.iter().map(|p| viejo.paginas.get(&p.ruta) != Some(&p.huella)).collect();
+    // la barra lateral está en todas las páginas: en las que no cambia nada más, se cambia solo ella
+    let mut con_lateral = 0;
+    if lateral != viejo.lateral {
+        let otras: Vec<usize> = (0..plan.len()).filter(|&i| !rehacer[i]).collect();
+        if viejo.lateral.is_empty() {
+            otras.iter().for_each(|&i| rehacer[i] = true);
+        } else {
+            // son miles de ficheros: entre varios hilos
+            let hilos = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
+            let trozo = otras.len().div_ceil(hilos).max(1);
+            let hechas: Vec<(usize, bool)> = std::thread::scope(|sc| {
+                let tareas: Vec<_> = otras
+                    .chunks(trozo)
+                    .map(|t| {
+                        let (root, plan, vieja, nueva) = (&root, &plan, &viejo.lateral, &lateral);
+                        sc.spawn(move || t.iter().map(|&i| (i, cambiar_lateral(root, &plan[i].ruta, vieja, nueva).unwrap_or(false))).collect::<Vec<_>>())
+                    })
+                    .collect();
+                tareas.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+            });
+            for (i, bien) in hechas {
+                if bien {
+                    con_lateral += 1;
+                } else {
+                    rehacer[i] = true;
+                }
+            }
+        }
+    }
+    let t_lateral = started.elapsed();
+
+    // Open Graph y tarjetas, solo de lo que sale en las páginas que se rehacen
+    let mut entradas = Vec::new();
+    let mut en_listas = std::collections::BTreeSet::new();
+    for (p, _) in plan.iter().zip(&rehacer).filter(|x| *x.1) {
+        match p.trabajo {
+            Trabajo::Entrada(j) => entradas.push(j),
+            Trabajo::Indice(i) => en_listas.extend((i * sitio.per_page).min(sitio.views.len())..((i + 1) * sitio.per_page).min(sitio.views.len())),
+            Trabajo::Categoria(k, i) => en_listas.extend(sitio.de_cat[k].1.chunks(sitio.per_page).nth(i).unwrap_or(&[]).iter().copied()),
+            _ => {}
+        }
+    }
+    let posts_og: Vec<&Post> = entradas.iter().map(|&j| &sitio.posts[j]).collect();
+    let mut con_videos = posts_og.clone();
+    con_videos.extend(en_listas.iter().filter(|j| !entradas.contains(j)).map(|&j| &sitio.posts[j]));
+    let og = og_del_blog(cfg, blog, &settings, &posts_og, &con_videos).await;
+    let mut tarjetas = viejo.tarjetas;
+    let mut calcular = Vec::new();
+    for &j in &en_listas {
+        let v = &mut sitio.views[j];
+        match tarjetas.get(&v.url) {
+            Some((src, t)) if *src == v.imagen => {
+                (v.imagen, v.imagen_video, v.imagen_estilo, v.video_crudo) = t.clone();
+            }
+            _ => calcular.push(j),
+        }
+    }
+    if !calcular.is_empty() {
+        let pares = calcular.iter().map(|&j| (sitio.views[j].url.clone(), sitio.views[j].imagen.clone())).collect();
+        let nuevas = tarjetas_de(cfg, &blog.name, &og.posteres, pares).await.context("tarjetas")?;
+        for (&j, n) in calcular.iter().zip(nuevas) {
+            let v = &mut sitio.views[j];
+            let src = v.imagen.clone();
+            con_tarjeta(v, n);
+            tarjetas.insert(v.url.clone(), (src, tarjeta_de(v)));
+        }
+    }
+    let urls: std::collections::HashSet<&str> = sitio.views.iter().map(|v| v.url.as_str()).collect();
+    tarjetas.retain(|u, _| urls.contains(u.as_str()));
+    let t_og = started.elapsed();
+
+    // primero las entradas y luego lo que las enlaza
+    let mut orden: Vec<usize> = (0..plan.len()).filter(|&i| rehacer[i]).collect();
+    orden.sort_by_key(|&i| !matches!(plan[i].trabajo, Trabajo::Entrada(_)));
+    let blog_url = cfg.blog_url(&blog.name);
+    let mut usados = std::collections::HashSet::new();
+    for &i in &orden {
+        let p = &plan[i];
+        let html = renderizar(cfg, blog, &sitio, &base_ctx, p.trabajo)?;
+        let html = pagina_final(&p.ruta, &html, (!matches!(p.trabajo, Trabajo::NoEncontrada)).then_some(&og));
+        ficheros_usados(&html, &blog_url, &mut usados);
+        escribir_atomico(&safe_file(&root, &p.ruta)?, html.as_bytes())?;
+    }
+    let t_paginas = started.elapsed();
+
+    // Feeds
+    let feeds = crate::feeds::generar(cfg, blog, &sitio.posts);
+    let feed_cambia = std::fs::read_to_string(root.join("feed.xml")).ok().as_deref() != Some(feeds[0].1.as_str());
+    for (ruta, xml) in &feeds {
+        let f = safe_file(&root, ruta)?;
+        if std::fs::read_to_string(&f).ok().as_deref() != Some(xml.as_str()) {
+            escribir_atomico(&f, xml.as_bytes())?;
+        }
+    }
+
+    // lo que ya existe en el blog entero cuando se miran las direcciones antiguas (ver `construir`)
+    let mut generados: std::collections::HashSet<PathBuf> = plan.iter().filter_map(|p| safe_file(Path::new(""), &p.ruta).ok()).collect();
+    generados.extend(feeds.iter().filter_map(|(r, _)| safe_file(Path::new(""), r).ok()));
+    generados.insert(PathBuf::from("estilo.css"));
+    for id in themes::fuentes_usadas(&blog.theme, &settings) {
+        for f in themes::FICHEROS.iter().filter(|f| f.0 == id) {
+            generados.insert(Path::new("fuentes").join(f.2));
+        }
+    }
+    let (mut gone, viejas) = lapidas_y_mudadas(db, blog.id).await?;
+    let mut mudadas = HashMap::new();
+    for (vieja, post_id) in viejas {
+        match sitio.posts.iter().find(|p| p.id == post_id) {
+            Some(p) => {
+                let nueva = post_path(p);
+                let Ok(rel) = safe_file(Path::new(""), &vieja) else { continue };
+                if nueva == sin_php(&vieja) || generados.contains(&rel) {
+                    continue;
+                }
+                let html = pagina_mudada(&format!("{blog_url}{nueva}"), &p.title);
+                let h = huella(&html);
+                if viejo.mudadas.get(&vieja) != Some(&h) || !root.join(&rel).is_file() {
+                    escribir_atomico(&root.join(&rel), html.as_bytes())?;
+                }
+                generados.insert(rel);
+                mudadas.insert(vieja, h);
+            }
+            None => gone.push(vieja),
+        }
+    }
+    // lo que ya no está: fuera
+    let ahora: std::collections::HashSet<&str> = plan.iter().map(|p| p.ruta.as_str()).chain(mudadas.keys().map(|k| k.as_str())).collect();
+    let mut quitadas = 0;
+    for ruta in viejo.paginas.keys().chain(viejo.mudadas.keys()) {
+        if ahora.contains(ruta.as_str()) {
+            continue;
+        }
+        let Ok(f) = safe_file(&root, ruta) else { continue };
+        if generados.contains(f.strip_prefix(&root).unwrap_or(&f)) {
+            continue;
+        }
+        if std::fs::remove_file(&f).is_ok() {
+            quitadas += 1;
+        }
+        quitar_vacias(&root, f.parent());
+    }
+    let borrados = root.join(".borrados");
+    for g in &gone {
+        if let Ok(f) = safe_file(&borrados, g) {
+            if !f.exists() {
+                escribir_atomico(&f, b"")?;
+            }
+        }
+    }
+    let siguen: std::collections::HashSet<&str> = gone.iter().map(|g| g.as_str()).collect();
+    for g in viejo.borrados.iter().filter(|g| !siguen.contains(g.as_str())) {
+        if let Ok(f) = safe_file(&borrados, g) {
+            let _ = std::fs::remove_file(&f);
+            quitar_vacias(&root, f.parent());
+        }
+    }
+    let enlazados = enlazar_usados(cfg, &blog.name, &root, &usados)?;
+
+    let portada = huella_portada(&sitio.posts);
+    let portada_cambia = portada != viejo.portada;
+    guardar_estado(cfg, &blog.name, &Estado {
+        clave,
+        lateral,
+        paginas: plan.iter().map(|p| (p.ruta.clone(), p.huella)).collect(),
+        mudadas,
+        borrados: gone,
+        portada,
+        tarjetas,
+    });
+    let s = |d: std::time::Duration| d.as_secs_f64();
+    tracing::info!(
+        "blog {} actualizado (incremental): {} páginas rehechas, {} con la barra lateral nueva, {} quitadas, {} ficheros enlazados, de {} en {:.2}s (datos {:.2}s, lateral {:.2}s, og {:.2}s, paginas {:.2}s, resto {:.2}s)",
+        blog.name,
+        orden.len(),
+        con_lateral,
+        quitadas,
+        enlazados,
+        plan.len(),
+        s(started.elapsed()),
+        s(t_datos),
+        s(t_lateral - t_datos),
+        s(t_og - t_lateral),
+        s(t_paginas - t_og),
+        s(started.elapsed() - t_paginas),
+    );
+    crate::cdn::blog_cambiado(cfg, &blog.name);
+    if feed_cambia {
+        crate::feeds::avisar_hub(cfg, &blog.name);
+    }
+    // la portada de www, solo si cambió lo que el blog pone en ella
+    if portada_cambia && !SIN_PORTADA.load(std::sync::atomic::Ordering::Relaxed) {
+        let t = std::time::Instant::now();
+        match crate::portada::generar(cfg, db).await {
+            Ok(()) => tracing::info!("portada generada en {:.1}s", t.elapsed().as_secs_f64()),
+            Err(e) => tracing::warn!("no se pudo generar la portada: {e:#}"),
+        }
+    }
+    Ok(true)
+}
+
+/// Regenera un blog completo (con el candado ya cogido).
+async fn construir(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<()> {
+    let blog = blog.clone();
+    borrar_estado(cfg, &blog.name);
     let started = std::time::Instant::now();
     // tiempos por fase, para el log (saber dónde se va el tiempo al publicar)
     let mut fases: Vec<(&str, std::time::Duration)> = Vec::new();
@@ -558,13 +1295,19 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         fases.push((n, marca.elapsed()));
         marca = std::time::Instant::now();
     };
-    let (posts, views, cats) = preparar(db, &blog).await?;
-    fase("datos", &mut fases);
     let settings = Settings::parse(&blog.settings);
-    let og = og_del_blog(cfg, &blog, &settings, &posts).await;
+    let mut sitio = cargar_sitio(cfg, db, &blog, &settings, blog.design != "mt").await?;
+    // las huellas, de las vistas sin tarjetas
+    let plan = if blog.design == "mt" { Vec::new() } else { planear(&sitio) };
+    fase("datos", &mut fases);
+    let todos: Vec<&Post> = sitio.posts.iter().collect();
+    let og = og_del_blog(cfg, &blog, &settings, &todos, &todos).await;
     fase("og", &mut fases);
-    let views = con_tarjetas(cfg, &blog.name, &og.posteres, views).await;
+    let srcs: Vec<String> = sitio.views.iter().map(|v| v.imagen.clone()).collect();
+    sitio.views = con_tarjetas(cfg, &blog.name, &og.posteres, std::mem::take(&mut sitio.views)).await;
+    let tarjetas: HashMap<String, (String, Tarjeta)> = sitio.views.iter().zip(srcs).map(|(v, src)| (v.url.clone(), (src, tarjeta_de(v)))).collect();
     fase("tarjetas", &mut fases);
+    let posts = &sitio.posts;
     let og = Some(&og);
 
     let root = cfg.sites_dir.join(&blog.name);
@@ -578,6 +1321,7 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
     let cuarentena = crate::cuarentena::en_cuarentena(db, blog.id).await?;
     // con plantillas de MT los enlaces de quien comenta (<$MTCommentURL$>) pueden ir sin rel
     let urls_comentarios = if blog.design == "mt" && !cuarentena { crate::cuarentena::urls_de_comentarios(db, blog.id).await? } else { Default::default() };
+    let mut lateral = String::new();
 
     if blog.design == "mt" {
         // Plantilla propia de Movable Type (los datos del intérprete no cruzan ningún await)
@@ -613,157 +1357,42 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
             tracing::debug!("blog {}: etiquetas MT sin soporte: {}", blog.name, unknown.join(", "));
         }
     } else {
-    let css = themes::blog_css(&blog.theme, &settings);
-    let css_version = &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(css.as_bytes()))[..10];
-    write(&tmp, "/estilo.css", &css)?;
-    // las tipografías propias que usa (van con el blog: los lectores no se conectan a nadie más)
-    for id in themes::fuentes_usadas(&blog.theme, &settings) {
-        for f in themes::FICHEROS.iter().filter(|f| f.0 == id) {
-            if let Some(b) = themes::fuente_bytes(f.2) {
-                std::fs::create_dir_all(tmp.join("fuentes"))?;
-                std::fs::write(tmp.join("fuentes").join(f.2), b)?;
-            }
-        }
-    }
-
-    let base_ctx = context! {
-        // scroll continuo: el JS lo sirve el panel (la CSP de los blogs solo deja ese fichero)
-        scroll_js => settings.scroll_continuo.then(|| format!("{}{}", cfg.panel_url, scroll_js_ruta())),
-        // lectores de cada entrada: un hueco junto a la fecha que rellena este JS (ver web/lectores.rs)
-        lectores_js => settings.lectores.then(|| format!("{}{}", cfg.panel_url, crate::web::lectores::js_ruta())),
-        ..contexto_base(cfg, &blog, &settings, &views, &cats, css_version)
-    };
-
-    // Portada y paginación
-    let per_page = settings.per_page();
-    let pages: Vec<&[PostView]> = if views.is_empty() { vec![&[]] } else { views.chunks(per_page).collect() };
-    let n = pages.len();
-    let page_url = |i: usize| if i == 0 { "/".to_string() } else { format!("/pagina/{}/", i + 1) };
-    for (i, chunk) in pages.iter().enumerate() {
-        let html = env().get_template("index.html")?.render(context! {
-            ..base_ctx.clone(),
-            ..context! {
-                posts => Serde(chunk),
-                prev_url => if i > 0 { Some(page_url(i - 1)) } else { None },
-                next_url => if i + 1 < n { Some(page_url(i + 1)) } else { None },
-            }
-        })?;
-        write_og(&tmp, &page_url(i), &html, og)?;
-    }
-
-    // Una página por categoría (con sus páginas, como la portada)
-    for c in cats.iter().filter(|c| c.n > 0) {
-        let suyas: Vec<&PostView> = views.iter().filter(|v| v.categorias.iter().any(|x| x.name == c.name)).collect();
-        let trozos: Vec<&[&PostView]> = suyas.chunks(per_page).collect();
-        let base = categoria_path(&c.slug);
-        let url = |i: usize| if i == 0 { base.clone() } else { format!("{base}pagina/{}/", i + 1) };
-        for (i, chunk) in trozos.iter().enumerate() {
-            let html = env().get_template("index.html")?.render(context! {
-                ..base_ctx.clone(),
-                ..context! {
-                    posts => Serde(chunk), categoria => &c.name, categoria_desc => &c.description,
-                    prev_url => if i > 0 { Some(url(i - 1)) } else { None },
-                    next_url => if i + 1 < trozos.len() { Some(url(i + 1)) } else { None },
+        let css = themes::blog_css(&blog.theme, &settings);
+        let css_version = &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(css.as_bytes()))[..10];
+        write(&tmp, "/estilo.css", &css)?;
+        // las tipografías propias que usa (van con el blog: los lectores no se conectan a nadie más)
+        for id in themes::fuentes_usadas(&blog.theme, &settings) {
+            for f in themes::FICHEROS.iter().filter(|f| f.0 == id) {
+                if let Some(b) = themes::fuente_bytes(f.2) {
+                    std::fs::create_dir_all(tmp.join("fuentes"))?;
+                    std::fs::write(tmp.join("fuentes").join(f.2), b)?;
                 }
-            })?;
-            write_og(&tmp, &url(i), &html, og)?;
-        }
-    }
-
-    // Una página por entrada
-    let post_tpl = env().get_template("post.html")?;
-    for (i, (p, v)) in posts.iter().zip(views.iter()).enumerate() {
-        // con scroll continuo, enlaces a la entrada anterior (más antigua) y la siguiente: sin JS se
-        // navega con ellos y el JS va cargando debajo la anterior
-        let vecina = |j: Option<usize>| j.and_then(|j| views.get(j)).filter(|_| settings.scroll_continuo).map(|w| context! { url => &w.url, title => &w.title });
-        let comments: Vec<CommentView> = db::approved_comments(db, p.id)
-            .await?
-            .into_iter()
-            .map(|c| CommentView {
-                id: c.id,
-                name: c.author_name,
-                url: if c.author_url.starts_with("http://") || c.author_url.starts_with("https://") { c.author_url } else { String::new() },
-                date: fecha_larga(&c.created_at),
-                html: render::comment_html(&c.body),
-            })
-            .collect();
-        let html = post_tpl.render(context! {
-            ..base_ctx.clone(),
-            ..context! {
-                post => Serde(v),
-                comments => Serde(comments),
-                moderated => blog.moderate_comments == 1,
-                comment_action => format!("{}/comentar/{}", cfg.panel_url, p.id),
-                entrada_anterior => vecina(Some(i + 1)),
-                entrada_siguiente => vecina(i.checked_sub(1)),
             }
-        })?;
-        write_og(&tmp, &v.url, &html, og)?;
-    }
-
-    // Archivo por meses
-    #[derive(Serialize)]
-    struct Month<'a> {
-        label: String,
-        posts: Vec<&'a PostView>,
-    }
-    let mut months: Vec<Month> = Vec::new();
-    for (p, v) in posts.iter().zip(views.iter()) {
-        use chrono::Datelike;
-        let label = p
-            .published_at
-            .map(|d| format!("{} de {}", MESES[d.month0() as usize], d.year()))
-            .unwrap_or_default();
-        match months.last_mut() {
-            Some(m) if m.label == label => m.posts.push(v),
-            _ => months.push(Month { label, posts: vec![v] }),
         }
-    }
-    let html = env().get_template("archive.html")?.render(context! { ..base_ctx.clone(), ..context! { months => Serde(months) } })?;
-    write_og(&tmp, "/archivo/", &html, og)?;
-    // Álbumes de fotos (ver galerias.rs): una página por álbum y un índice
-    let albums = crate::galerias::leer(&cfg.uploads_dir.join(&blog.name));
-    if !albums.is_empty() {
-        for a in &albums {
-            let html = env().get_template("galeria.html")?.render(context! { ..base_ctx.clone(), ..context! { album => Serde(a) } })?;
-            write_og(&tmp, &a.url, &html, og)?;
+        let base_ctx = contexto_paginas(cfg, &blog, &settings, &sitio, css_version);
+        lateral = env().get_template("lateral.html")?.render(base_ctx.clone())?;
+        for p in &plan {
+            let html = renderizar(cfg, &blog, &sitio, &base_ctx, p.trabajo)?;
+            match p.trabajo {
+                Trabajo::NoEncontrada => write(&tmp, &p.ruta, &html)?,
+                _ => write_og(&tmp, &p.ruta, &html, og)?,
+            }
         }
-        let html = env().get_template("galerias.html")?.render(context! { ..base_ctx.clone(), ..context! { albums => Serde(&albums) } })?;
-        write_og(&tmp, "/galerias/", &html, og)?;
-    }
-    let html = env().get_template("404.html")?.render(base_ctx.clone())?;
-    write(&tmp, "/404.html", &html)?;
-
     } // fin del modo de temas de zonalibre
     fase("paginas", &mut fases);
 
     // Feeds (los de siempre y las direcciones de Movable Type), también en los blogs con plantillas
     // de MT: sustituyen a los que hicieran sus plantillas. Ver feeds.rs.
-    let feeds = crate::feeds::generar(cfg, &blog, &posts);
+    let feeds = crate::feeds::generar(cfg, &blog, posts);
     let feed_cambia = std::fs::read_to_string(root.join("feed.xml")).ok().as_deref() != Some(feeds[0].1.as_str());
     for (ruta, xml) in &feeds {
         write(&tmp, ruta, xml)?;
     }
 
-    // Lápidas: URLs antiguas de entradas importadas que ya no se publican.
-    // Apache responde 410 si existe .borrados/<ruta>, en vez de servir la copia vieja.
-    let mut gone: Vec<String> = sqlx::query_scalar("SELECT path FROM tombstones WHERE blog_id = ?").bind(blog.id).fetch_all(db).await?;
-    gone.extend(
-        sqlx::query_scalar::<_, String>("SELECT legacy_path FROM posts WHERE blog_id = ? AND status = 'draft' AND legacy_path IS NOT NULL")
-            .bind(blog.id)
-            .fetch_all(db)
-            .await?,
-    );
-    // Direcciones antiguas de entradas que cambiaron de dirección: una página que lleva a la actual
-    // (si la entrada ya no se publica, la dirección vieja da 410 como las borradas)
-    // (las de entradas programadas, aún no: 404 hasta su hora, nunca 410)
-    let mudadas: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT r.path, r.post_id FROM post_redirects r JOIN posts p ON p.id = r.post_id WHERE r.blog_id = ? AND p.status != 'scheduled'",
-    )
-    .bind(blog.id)
-    .fetch_all(db)
-    .await?;
-    for (vieja, post_id) in mudadas {
+    // Lápidas y direcciones antiguas (ver `lapidas_y_mudadas`)
+    let (mut gone, viejas) = lapidas_y_mudadas(db, blog.id).await?;
+    let mut mudadas = HashMap::new();
+    for (vieja, post_id) in viejas {
         match posts.iter().find(|p| p.id == post_id) {
             Some(p) => {
                 let nueva = post_path(p);
@@ -771,13 +1400,15 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
                 if nueva == sin_php(&vieja) || f.exists() {
                     continue;
                 }
-                write(&tmp, &vieja, &pagina_mudada(&format!("{}{}", cfg.blog_url(&blog.name), nueva), &p.title))?;
+                let html = pagina_mudada(&format!("{}{}", cfg.blog_url(&blog.name), nueva), &p.title);
+                write(&tmp, &vieja, &html)?;
+                mudadas.insert(vieja, huella(&html));
             }
             None => gone.push(vieja),
         }
     }
-    for g in gone {
-        if let Ok(f) = safe_file(&tmp.join(".borrados"), &g) {
+    for g in &gone {
+        if let Ok(f) = safe_file(&tmp.join(".borrados"), g) {
             if let Some(d) = f.parent() {
                 std::fs::create_dir_all(d)?;
             }
@@ -790,14 +1421,13 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
 
     // Blogs creados en el sistema nuevo: marca .nuevo para que Apache no sirva nunca páginas
     // de la copia antigua (aunque el nombre perteneciera antes a otro blog de Movable Type).
-    let legacy: Option<i64> = sqlx::query_scalar("SELECT legacy_mt_id FROM blogs WHERE id = ?").bind(blog.id).fetch_one(db).await?;
+    let (legacy, carpeta_vieja) = marcas(db, blog.id).await?;
     if legacy.is_none() {
         std::fs::write(tmp.join(".nuevo"), "")?;
     }
     // Blogs recuperados del HTML de la copia antigua (importar-html-mt): tienen carpeta antigua pero
     // no venían de la base de MT. Con esta marca, Apache lleva www.zonalibre.org/blog/<nombre>/...
     // al blog nuevo en vez de servir la copia vieja (con su publicidad).
-    let carpeta_vieja: Option<String> = sqlx::query_scalar("SELECT legacy_dir FROM blogs WHERE id = ?").bind(blog.id).fetch_one(db).await?;
     if legacy.is_none() && carpeta_vieja.as_deref() == Some(blog.name.as_str()) {
         std::fs::write(tmp.join(".desde-html"), "")?;
     }
@@ -839,6 +1469,18 @@ pub async fn build_blog(cfg: &Config, db: &db::Db, blog_id: i64) -> Result<()> {
         std::fs::remove_dir_all(&old)?;
     }
     fase("cambio", &mut fases);
+    // lo que hace falta para que la próxima vez se rehaga solo lo que cambie (ver `actualizar_blog`)
+    if blog.design != "mt" && !cuarentena {
+        guardar_estado(cfg, &blog.name, &Estado {
+            clave: clave_global(cfg, &blog, cuarentena, legacy, carpeta_vieja.as_deref()),
+            lateral,
+            paginas: plan.iter().map(|p| (p.ruta.clone(), p.huella)).collect(),
+            mudadas,
+            borrados: gone,
+            portada: huella_portada(posts),
+            tarjetas,
+        });
+    }
     let detalle = fases.iter().map(|(n, d)| format!("{n} {:.1}s", d.as_secs_f64())).collect::<Vec<_>>().join(", ");
     tracing::info!("blog {} generado ({}): {} entradas en {:?} ({detalle})", blog.name, blog.design, posts.len(), started.elapsed());
     // la copia de Cloudflare ya no vale (ver cdn.rs)
@@ -890,6 +1532,35 @@ mod tests {
         // activado por defecto en los ajustes vacíos (blogs nuevos y de plantilla propia), no en los guardados sin él
         assert!(Settings::parse("{}").scroll_continuo && Settings::parse("").scroll_continuo && !Settings::parse("{\"listado\":\"resumen\"}").scroll_continuo);
     }
+    #[test]
+    fn piezas_del_incremental() {
+        assert_eq!(sin_porcentajes("/compartir/a%20b%C3%B1.jpg"), "/compartir/a bñ.jpg");
+        assert_eq!(sin_porcentajes("/x%2"), "/x%2");
+        let mut u = std::collections::HashSet::new();
+        ficheros_usados(
+            r#"<img src="/imagenes/a.jpg?v=1"> <meta property="og:image" content="https://b.zonalibre.org/compartir/x%20y.jpg"> <a href="/2024/01/e.html"> <img src="https://otro.org/z.jpg"> <video poster="//c.org/p.jpg">"#,
+            "https://b.zonalibre.org",
+            &mut u,
+        );
+        let mut u: Vec<_> = u.into_iter().collect();
+        u.sort();
+        assert_eq!(u, vec!["/compartir/x y.jpg", "/imagenes/a.jpg"]);
+        let d = std::env::temp_dir().join(format!("zl-lateral-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("a")).unwrap();
+        std::fs::write(d.join("a/index.html"), "<main>x</main><aside>vieja</aside>").unwrap();
+        assert!(cambiar_lateral(&d, "/a/", "<aside>vieja</aside>", "<aside>nueva</aside>").unwrap());
+        assert_eq!(std::fs::read_to_string(d.join("a/index.html")).unwrap(), "<main>x</main><aside>nueva</aside>");
+        // si no está (o está dos veces), no se toca: se rehace la página
+        assert!(!cambiar_lateral(&d, "/a/", "<aside>vieja</aside>", "<aside>otra</aside>").unwrap());
+        assert!(!cambiar_lateral(&d, "/no/", "x", "y").unwrap());
+        quitar_vacias(&d, Some(&d.join("b/c")));
+        std::fs::create_dir_all(d.join("b/c")).unwrap();
+        quitar_vacias(&d, Some(&d.join("b/c")));
+        assert!(!d.join("b").exists() && d.exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn rutas_seguras() {
         let r = Path::new("/x");

@@ -51,6 +51,9 @@ enum Cmd {
     Build {
         /// Nombre del blog; si se omite, todos.
         blog: Option<String>,
+        /// Solo lo que cambió desde la última vez, como al guardar una entrada (un blog)
+        #[arg(long)]
+        cambios: bool,
     },
     /// Hace los pósteres que falten de los vídeos subidos o importados (con ffmpeg), de un blog o de todos.
     /// No regenera: después, `build`.
@@ -274,12 +277,14 @@ async fn main() -> Result<()> {
             .await?;
             println!("{bien} pósteres listos y {mal} vídeos sin póster en {:.1}s", t.elapsed().as_secs_f64());
         }
-        Cmd::Build { blog } => {
+        Cmd::Build { blog, cambios } => {
             let ids: Vec<i64> = match blog {
                 Some(name) => vec![db::blog_by_name(&db, &name).await?.context("ese blog no existe")?.id],
                 None => sqlx::query_scalar("SELECT id FROM blogs ORDER BY id").fetch_all(&db).await?,
             };
-            if ids.len() == 1 {
+            if ids.len() == 1 && cambios {
+                generator::actualizar_blog(&cfg, &db, ids[0]).await?;
+            } else if ids.len() == 1 {
                 generator::build_blog(&cfg, &db, ids[0]).await?;
             } else {
                 // todos: en paralelo, un blog por núcleo; la portada, una vez al final

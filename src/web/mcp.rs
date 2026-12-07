@@ -578,7 +578,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 _ => return fallo("accion tiene que ser aprobar, spam, pendiente o borrar."),
             };
             if antes == "approved" || accion == "aprobar" {
-                rebuild(st, blog.id).await.map_err(|_| Fallo("No se pudo regenerar el blog.".into()))?;
+                super::panel::actualizar(st, blog.id).await.map_err(|_| Fallo("No se pudo regenerar el blog.".into()))?;
             }
             crate::actividad::registrar(&st.db, &format!("comentario_{accion}"), Some(a.user.id), Some(blog.id), &format!("#{id}{}", a.via())).await;
             Ok(json!({ "id": id, "resultado": accion, "estado_anterior": antes }))

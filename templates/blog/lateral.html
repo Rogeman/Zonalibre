@@ -1,0 +1,14 @@
+{% if lateral != "ninguna" %}
+  <aside class="lateral">
+    {% if about_html %}<section class="caja"><h3>Sobre este blog</h3>{{ about_html|safe }}</section>{% endif %}
+    <section class="caja">
+      <h3>Últimas entradas</h3>
+      <ul>{% for p in recent %}<li><a href="{{ p.url }}">{{ p.title|titulo }}</a></li>{% endfor %}</ul>
+    </section>
+    {% if categorias %}<section class="caja">
+      <h3>Categorías</h3>
+      <ul>{% for c in categorias %}<li><a href="{{ c.url }}">{{ c.name }}</a> <span class="fecha">({{ c.n }})</span></li>{% endfor %}</ul>
+    </section>{% endif %}
+    <section class="caja"><a href="/archivo/">Archivo completo</a> · <a href="/feed.xml">RSS</a></section>
+  </aside>
+  {% endif %}

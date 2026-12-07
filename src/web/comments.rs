@@ -231,7 +231,7 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
         .await?;
     crate::actividad::registrar_ip(&st.db, &format!("comentario_{status}"), None, Some(blog.id), &format!("{nombre} en «{}»", post.title), Some(&ip.to_string())).await;
     if status == "approved" {
-        generator::build_blog(&st.cfg, &st.db, blog.id).await?;
+        generator::actualizar_blog(&st.cfg, &st.db, blog.id).await?;
         return Ok(Redirect::to(&format!("{post_url}#comentarios")).into_response());
     }
     page("message.html", context! {

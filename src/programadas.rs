@@ -3,7 +3,7 @@
 //! filtran por status = 'published'), y su dirección da 404 (nunca 410) hasta su hora.
 //!
 //! Una tarea dentro del propio servicio mira cada minuto si a alguna ya le ha llegado la hora: la
-//! pasa a 'published' y regenera su blog. `generator::build_blog` hace el resto como al publicar a
+//! pasa a 'published' y regenera su blog. `generator::actualizar_blog` hace el resto como al publicar a
 //! mano: portada de www, feeds, purga de Cloudflare y aviso a WebSub. Va dentro del servicio y no en
 //! un timer de systemd porque así no hace falta instalar nada más, comparte la conexión a la base y
 //! el candado de generación de cada blog, y si el servicio estuvo parado, al arrancar publica lo
@@ -91,7 +91,7 @@ pub async fn publicar_las_que_tocan(cfg: &Config, db: &Db, reloj: Option<NaiveDa
         }
     }
     for b in blogs {
-        if let Err(e) = crate::generator::build_blog(cfg, db, b).await {
+        if let Err(e) = crate::generator::actualizar_blog(cfg, db, b).await {
             tracing::warn!("programadas: no se pudo regenerar el blog {b}: {e:#}");
         }
     }

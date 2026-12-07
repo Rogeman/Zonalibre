@@ -76,6 +76,12 @@ pub(super) async fn rebuild(st: &AppState, blog_id: i64) -> Result<(), AppError>
     Ok(())
 }
 
+/// Tras cambiar entradas o comentarios: solo lo que cambió del blog (ver `generator::actualizar_blog`)
+pub(super) async fn actualizar(st: &AppState, blog_id: i64) -> Result<(), AppError> {
+    generator::actualizar_blog(&st.cfg, &st.db, blog_id).await?;
+    Ok(())
+}
+
 fn session_cookie(st: &AppState, token: String) -> Cookie<'static> {
     // Sin Domain: la cookie es solo de panel.zonalibre.org, los blogs no la ven.
     Cookie::build((SESSION_COOKIE, token))
@@ -1056,7 +1062,7 @@ pub(super) async fn guardar_entrada(
     }
     let was_published = existing.is_some_and(|p| p.status == "published");
     if status == "published" || was_published || muda {
-        rebuild(st, blog.id).await?;
+        actualizar(st, blog.id).await?;
     }
     if !otros_blogs.is_empty() {
         let st2 = st.clone();
@@ -1156,7 +1162,7 @@ pub(super) async fn borrar_entrada(st: &AppState, user_id: i64, blog: &Blog, pos
     sqlx::query("INSERT IGNORE INTO tombstones (blog_id, path) SELECT blog_id, path FROM post_redirects WHERE post_id = ?")
         .bind(post.id).execute(&st.db).await?;
     sqlx::query("DELETE FROM posts WHERE id = ?").bind(post.id).execute(&st.db).await?;
-    rebuild(st, blog.id).await?;
+    actualizar(st, blog.id).await?;
     crate::actividad::registrar(&st.db, "entrada_borrada", Some(user_id), Some(blog.id), &post.title).await;
     Ok(())
 }
@@ -1630,7 +1636,7 @@ pub async fn moderate_comment(
     };
     // la página cambia si el comentario estaba o pasa a estar publicado
     if before == "approved" || accion == "aprobar" {
-        rebuild(&st, blog.id).await?;
+        actualizar(&st, blog.id).await?;
     }
     crate::actividad::registrar(&st.db, &format!("comentario_{accion}"), Some(s.user.id), Some(blog.id), "").await;
     Ok(Redirect::to(&format!("/b/{}/comentarios?estado={before}&ok={accion}", blog.name)).into_response())
