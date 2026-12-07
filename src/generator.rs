@@ -350,16 +350,42 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
 }
 
 /// Los resúmenes de estas vistas (`cuales`, índices en `views` y `posts`). Es lo que más cuesta de las
-/// vistas (ammonia): entre varios hilos, y solo de las que salen en las páginas que se escriben.
-fn con_resumenes(posts: &[Post], views: &mut [PostView], cuales: &[usize]) {
+/// vistas (ammonia): entre varios hilos, solo de las que salen en las páginas que se escriben, y los
+/// que ya se hicieron con el mismo texto se sacan de `hechos` (dirección → (huella del texto, resumen)),
+/// donde quedan los nuevos.
+fn con_resumenes(posts: &[Post], views: &mut [PostView], cuales: &[usize], hechos: &mut HashMap<String, (u64, String)>) {
     let hilos = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
     let trozo = cuales.len().div_ceil(hilos).max(1);
-    let hechos: Vec<(usize, String)> = std::thread::scope(|sc| {
-        let tareas: Vec<_> = cuales.chunks(trozo).map(|t| sc.spawn(move || t.iter().map(|&i| (i, excerpt(&posts[i].body_html))).collect::<Vec<_>>())).collect();
+    let hechos_ref = &*hechos;
+    let nuevos: Vec<(usize, u64, Option<String>)> = std::thread::scope(|sc| {
+        let tareas: Vec<_> = cuales
+            .chunks(trozo)
+            .map(|t| {
+                let vs = &*views;
+                sc.spawn(move || {
+                    t.iter()
+                        .map(|&i| {
+                            let h = huella(&posts[i].body_html);
+                            match hechos_ref.get(&vs[i].url) {
+                                Some((hh, _)) if *hh == h => (i, h, None),
+                                _ => (i, h, Some(excerpt(&posts[i].body_html))),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
         tareas.into_iter().flat_map(|t| t.join().expect("resúmenes de las entradas")).collect()
     });
-    for (i, r) in hechos {
-        views[i].excerpt = r;
+    for (i, h, r) in nuevos {
+        let v = &mut views[i];
+        match r {
+            Some(r) => {
+                v.excerpt = r.clone();
+                hechos.insert(v.url.clone(), (h, r));
+            }
+            None => v.excerpt = hechos[&v.url].1.clone(),
+        }
     }
 }
 
@@ -419,7 +445,7 @@ pub async fn vista_previa(cfg: &Config, db: &db::Db, blog: &Blog, plantillas: Op
     let (posts, mut views, cats) = preparar(db, blog).await?;
     let settings = Settings::parse(&blog.settings);
     let usadas: Vec<usize> = (0..settings.per_page().max(1).min(views.len())).collect();
-    con_resumenes(&posts, &mut views, &usadas);
+    con_resumenes(&posts, &mut views, &usadas, &mut HashMap::new());
     // las tarjetas de la primera página, como en el blog (fotos reducidas, pósteres de los vídeos)
     let n = settings.per_page().min(views.len());
     let paginas: Vec<(String, String)> = posts.iter().take(n).map(|p| (post_path(p), p.body_html.clone())).filter(|(_, h)| h.contains("<video")).collect();
@@ -857,10 +883,12 @@ struct Estado {
     /// tarjeta de cada entrada (dirección → (imagen de la que sale, tarjeta)), para no volver a mirar
     /// las imágenes de todas cuando se corren las páginas de la portada
     tarjetas: HashMap<String, (String, Tarjeta)>,
+    /// resumen de cada entrada (dirección → (huella del texto, resumen)), por lo mismo
+    resumenes: HashMap<String, (u64, String)>,
 }
 
 /// Cambia con el formato del estado (si se toca `Estado` o las huellas, subirlo)
-const ESTADO_VERSION: u32 = 1;
+const ESTADO_VERSION: u32 = 2;
 
 fn ruta_estado(cfg: &Config, nombre: &str) -> PathBuf {
     cfg.data_dir.join("generado").join(format!("{nombre}.json"))
@@ -1152,7 +1180,8 @@ async fn actualizar(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<bool> {
     con_videos.extend(en_listas.iter().filter(|j| !entradas.contains(j)).map(|&j| &sitio.posts[j]));
     let og = og_del_blog(cfg, blog, &settings, &posts_og, &con_videos).await;
     let usadas: Vec<usize> = entradas.iter().copied().chain(en_listas.iter().copied().filter(|j| !entradas.contains(j))).collect();
-    con_resumenes(&sitio.posts, &mut sitio.views, &usadas);
+    let mut resumenes = viejo.resumenes;
+    con_resumenes(&sitio.posts, &mut sitio.views, &usadas, &mut resumenes);
     let mut tarjetas = viejo.tarjetas;
     let mut calcular = Vec::new();
     for &j in &en_listas {
@@ -1176,6 +1205,7 @@ async fn actualizar(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<bool> {
     }
     let urls: std::collections::HashSet<&str> = sitio.views.iter().map(|v| v.url.as_str()).collect();
     tarjetas.retain(|u, _| urls.contains(u.as_str()));
+    resumenes.retain(|u, _| urls.contains(u.as_str()));
     let t_og = started.elapsed();
 
     // primero las entradas y luego lo que las enlaza
@@ -1275,6 +1305,7 @@ async fn actualizar(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<bool> {
         borrados: gone,
         portada,
         tarjetas,
+        resumenes,
     });
     let s = |d: std::time::Duration| d.as_secs_f64();
     tracing::info!(
@@ -1324,7 +1355,8 @@ async fn construir(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<()> {
     // las huellas, de las vistas sin tarjetas
     let plan = if blog.design == "mt" { Vec::new() } else { planear(&sitio) };
     let todas: Vec<usize> = (0..sitio.views.len()).collect();
-    con_resumenes(&sitio.posts, &mut sitio.views, &todas);
+    let mut resumenes = HashMap::new();
+    con_resumenes(&sitio.posts, &mut sitio.views, &todas, &mut resumenes);
     fase("datos", &mut fases);
     let todos: Vec<&Post> = sitio.posts.iter().collect();
     let og = og_del_blog(cfg, &blog, &settings, &todos, &todos).await;
@@ -1505,6 +1537,7 @@ async fn construir(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<()> {
             borrados: gone,
             portada: huella_portada(posts),
             tarjetas,
+            resumenes,
         });
     }
     let detalle = fases.iter().map(|(n, d)| format!("{n} {:.1}s", d.as_secs_f64())).collect::<Vec<_>>().join(", ");
