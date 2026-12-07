@@ -35,6 +35,19 @@ fn es_foto(nombre: &str) -> bool {
     [".jpg", ".jpeg", ".png", ".gif", ".webp"].iter().any(|e| n.ends_with(e))
 }
 
+/// Nombres de los ficheros de una carpeta (los enlaces simbólicos, si llevan a un fichero)
+fn ficheros(dir: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten()
+        .filter(|f| match f.file_type() {
+            Ok(t) if t.is_symlink() => f.path().is_file(),
+            Ok(t) => t.is_file(),
+            Err(_) => false,
+        })
+        .map(|f| f.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
 /// Los álbumes que hay en las subidas de un blog (por título).
 pub fn leer(subidas_blog: &Path) -> Vec<Album> {
     let raiz = subidas_blog.join(CARPETA);
@@ -46,13 +59,15 @@ pub fn leer(subidas_blog: &Path) -> Vec<Album> {
             let slug = d.file_name().to_string_lossy().into_owned();
             let txt = std::fs::read_to_string(d.path().join("album.txt")).ok()?;
             let (titulo, descripcion) = txt.split_once('\n').unwrap_or((&txt, ""));
-            let mut nombres: Vec<String> =
-                std::fs::read_dir(d.path()).ok()?.flatten().filter(|f| f.path().is_file()).map(|f| f.file_name().to_string_lossy().into_owned()).filter(|n| es_foto(n)).collect();
+            let mut nombres: Vec<String> = ficheros(&d.path()).into_iter().filter(|n| es_foto(n)).collect();
             nombres.sort();
+            // las miniaturas que hay, de una vez (no una consulta al disco por foto: hay álbumes con cientos)
+            let minis: std::collections::HashSet<String> = ficheros(&d.path().join("mini")).into_iter().collect();
             let fotos: Vec<Foto> = nombres
                 .iter()
                 .map(|n| {
-                    let mini = if d.path().join("mini").join(n).with_extension("jpg").is_file() { format!("mini/{}", Path::new(n).with_extension("jpg").display()) } else { n.clone() };
+                    let m = Path::new(n).with_extension("jpg");
+                    let mini = if minis.contains(m.to_string_lossy().as_ref()) { format!("mini/{}", m.display()) } else { n.clone() };
                     Foto { url: format!("/{CARPETA}/{slug}/{n}"), mini: format!("/{CARPETA}/{slug}/{mini}") }
                 })
                 .collect();

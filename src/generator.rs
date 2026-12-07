@@ -328,7 +328,8 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
             author: p.author_id.and_then(|a| authors.get(&a).cloned()).unwrap_or_default(),
             html: p.body_html.clone(),
             more_html: p.body_more_html.clone().filter(|m| !m.trim().is_empty()),
-            excerpt: excerpt(&p.body_html),
+            // lo pone `con_resumenes`, solo en las vistas que se van a usar (y no entra en las huellas)
+            excerpt: String::new(),
             imagen_video: es_video(&imagen),
             video_crudo: es_video(&imagen),
             imagen,
@@ -338,7 +339,7 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
             categorias: cats_de.get(&p.id).map(|v| v.iter().filter_map(|&c| enlace(c)).collect()).unwrap_or_default(),
         }
     };
-    // los resúmenes (ammonia) son lo que más cuesta en los blogs grandes: entre varios hilos
+    // entre varios hilos (los blogs grandes tienen miles de entradas)
     let hilos = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
     let trozo = posts.len().div_ceil(hilos).max(1);
     let views: Vec<PostView> = std::thread::scope(|sc| {
@@ -346,6 +347,20 @@ async fn preparar(db: &db::Db, blog: &Blog) -> Result<(Vec<Post>, Vec<PostView>,
         tareas.into_iter().flat_map(|t| t.join().expect("vistas de las entradas")).collect()
     });
     Ok((posts, views, cats))
+}
+
+/// Los resúmenes de estas vistas (`cuales`, índices en `views` y `posts`). Es lo que más cuesta de las
+/// vistas (ammonia): entre varios hilos, y solo de las que salen en las páginas que se escriben.
+fn con_resumenes(posts: &[Post], views: &mut [PostView], cuales: &[usize]) {
+    let hilos = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
+    let trozo = cuales.len().div_ceil(hilos).max(1);
+    let hechos: Vec<(usize, String)> = std::thread::scope(|sc| {
+        let tareas: Vec<_> = cuales.chunks(trozo).map(|t| sc.spawn(move || t.iter().map(|&i| (i, excerpt(&posts[i].body_html))).collect::<Vec<_>>())).collect();
+        tareas.into_iter().flat_map(|t| t.join().expect("resúmenes de las entradas")).collect()
+    });
+    for (i, r) in hechos {
+        views[i].excerpt = r;
+    }
 }
 
 /// Lo que comparten todas las páginas de un blog con tema de zonalibre
@@ -403,6 +418,8 @@ pub async fn vista_previa(cfg: &Config, db: &db::Db, blog: &Blog, plantillas: Op
     }
     let (posts, mut views, cats) = preparar(db, blog).await?;
     let settings = Settings::parse(&blog.settings);
+    let usadas: Vec<usize> = (0..settings.per_page().max(1).min(views.len())).collect();
+    con_resumenes(&posts, &mut views, &usadas);
     // las tarjetas de la primera página, como en el blog (fotos reducidas, pósteres de los vídeos)
     let n = settings.per_page().min(views.len());
     let paginas: Vec<(String, String)> = posts.iter().take(n).map(|p| (post_path(p), p.body_html.clone())).filter(|(_, h)| h.contains("<video")).collect();
@@ -1134,6 +1151,8 @@ async fn actualizar(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<bool> {
     let mut con_videos = posts_og.clone();
     con_videos.extend(en_listas.iter().filter(|j| !entradas.contains(j)).map(|&j| &sitio.posts[j]));
     let og = og_del_blog(cfg, blog, &settings, &posts_og, &con_videos).await;
+    let usadas: Vec<usize> = entradas.iter().copied().chain(en_listas.iter().copied().filter(|j| !entradas.contains(j))).collect();
+    con_resumenes(&sitio.posts, &mut sitio.views, &usadas);
     let mut tarjetas = viejo.tarjetas;
     let mut calcular = Vec::new();
     for &j in &en_listas {
@@ -1304,6 +1323,8 @@ async fn construir(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<()> {
     let mut sitio = cargar_sitio(cfg, db, &blog, &settings, blog.design != "mt").await?;
     // las huellas, de las vistas sin tarjetas
     let plan = if blog.design == "mt" { Vec::new() } else { planear(&sitio) };
+    let todas: Vec<usize> = (0..sitio.views.len()).collect();
+    con_resumenes(&sitio.posts, &mut sitio.views, &todas);
     fase("datos", &mut fases);
     let todos: Vec<&Post> = sitio.posts.iter().collect();
     let og = og_del_blog(cfg, &blog, &settings, &todos, &todos).await;
