@@ -53,13 +53,37 @@ pub struct Guardada {
 /// Procesa y guarda una imagen en el blog (panel, MCP y enlaces de subida).
 /// Error de fuera: fallo interno. Error de dentro: la imagen no vale (mensaje para el usuario).
 /// `nombre` es el nombre original del fichero: de él sale el de la imagen (imagenes/AAAA/MM/<nombre>.<ext>).
+/// Si ese mismo fichero ya se subió a este blog (misma huella) y sigue ahí, se devuelve el que hay:
+/// así los reintentos (del editor, de un agente...) no llenan la biblioteca de copias «-2», «-3».
 pub async fn guardar(st: &AppState, blog: &crate::db::Blog, user_id: i64, data: Vec<u8>, nombre: Option<&str>, via: &str) -> anyhow::Result<Result<Guardada, String>> {
+    let h = huella(&data);
+    if let Some((id, rel, ancho, alto)) = repetida(st, blog, &h).await? {
+        if st.cfg.uploads_dir.join(&blog.name).join(media::safe_rel(&rel)?).is_file() {
+            return Ok(Ok(Guardada { id, url: format!("{}/{rel}", st.cfg.blog_url(&blog.name)), ancho: ancho.max(0) as u32, alto: alto.max(0) as u32 }));
+        }
+    }
     let g = guardar_en(st, blog, user_id, data, nombre, &media::carpeta_del_mes()).await?;
     if let Ok(g) = &g {
+        sqlx::query("UPDATE media SET sha256 = ? WHERE id = ?").bind(&h).bind(g.id).execute(&st.db).await?;
         let rel = g.url.rsplit_once(&format!("{}/", st.cfg.blog_url(&blog.name))).map(|x| x.1).unwrap_or(&g.url);
         crate::actividad::registrar(&st.db, "imagen_subida", Some(user_id), Some(blog.id), &format!("{rel}{via}")).await;
     }
     Ok(g)
+}
+
+/// Huella (SHA-256 en hexadecimal) de lo que se ha subido, antes de procesarlo.
+pub(crate) fn huella(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(data))
+}
+
+/// La imagen o vídeo de este blog subido antes con esa huella, si lo hay: (id, ruta, ancho, alto).
+pub(crate) async fn repetida(st: &AppState, blog: &crate::db::Blog, huella: &str) -> anyhow::Result<Option<(i64, String, i32, i32)>> {
+    Ok(sqlx::query_as("SELECT id, path, width, height FROM media WHERE blog_id = ? AND sha256 = ? ORDER BY id DESC LIMIT 1")
+        .bind(blog.id)
+        .bind(huella)
+        .fetch_optional(&st.db)
+        .await?)
 }
 
 /// Como `guardar`, pero en la carpeta que se pida (imagenes/AAAA/MM/<slug> al importar) y sin

@@ -98,6 +98,23 @@ fn ficheros_de(dir: &FsPath, clave: &str) -> (PathBuf, PathBuf) {
     (dir.join(format!("{h}.json")), dir.join(format!("{h}.dat")))
 }
 
+/// Huella (SHA-256, como images::huella) de un fichero, leyéndolo a trozos. Bloqueante.
+fn huella_fichero(f: &FsPath) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut h = Sha256::new();
+    let mut fichero = std::fs::File::open(f)?;
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = fichero.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex::encode(h.finalize()))
+}
+
 /// Borra las subidas a medias que llevan más de 2 días sin tocarse
 fn limpiar_abandonadas(st: &AppState) {
     let viejo = |p: &FsPath| p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d > Duration::from_secs(2 * 86400));
@@ -422,6 +439,27 @@ pub async fn listo(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
         descartar();
         return Err(bad(format!("{} no es un vídeo MP4, MOV o WebM.", r.nombre)));
     };
+    // ¿Ya se subió este mismo vídeo a este blog? (volver a soltarlo tras un guardado fallido, un
+    // reintento...) Entonces vale el que hay, con su póster, en vez de otra copia «-2», «-3».
+    let d2 = datos.clone();
+    let h = tokio::task::spawn_blocking(move || huella_fichero(&d2)).await??;
+    if let Some((id, rel, ancho, alto)) = super::images::repetida(&st, &blog, &h).await? {
+        let fichero = st.cfg.uploads_dir.join(&blog.name).join(media::safe_rel(&rel)?);
+        // ya preparado, o aún en la cola (estado dirá cuándo está)
+        if fichero.is_file() || ficheros_trabajo(&st, id).0.is_file() {
+            descartar();
+            let rp = crate::poster::ruta(&format!("/{rel}"));
+            let poster = st.cfg.uploads_dir.join(&blog.name).join(rp.trim_start_matches('/')).is_file().then(|| format!("{}{rp}", st.cfg.blog_url(&blog.name)));
+            return Ok(json(serde_json::json!({
+                "id": id,
+                "url": format!("{}/{rel}", st.cfg.blog_url(&blog.name)),
+                "poster": poster,
+                "ancho": ancho,
+                "alto": alto,
+                "convertir": false,
+            })));
+        }
+    }
     let d2 = datos.clone();
     let sonda = match tokio::task::spawn_blocking(move || sondear(&d2, fmt)).await? {
         Ok(x) => x,
@@ -432,12 +470,13 @@ pub async fn listo(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
     };
     let rel = super::images::ruta_libre(&st, &blog, &media::carpeta_del_mes(), &media::nombre_base(Some(&r.nombre)), sonda.ext).await?;
     media::safe_rel(&rel)?;
-    let id: i64 = sqlx::query_scalar("INSERT INTO media (blog_id, user_id, path, width, height, bytes) VALUES (?, ?, ?, ?, ?, 0) RETURNING id")
+    let id: i64 = sqlx::query_scalar("INSERT INTO media (blog_id, user_id, path, width, height, bytes, sha256) VALUES (?, ?, ?, ?, ?, 0, ?) RETURNING id")
         .bind(blog.id)
         .bind(s.user.id)
         .bind(&rel)
         .bind(sonda.ancho as i32)
         .bind(sonda.alto as i32)
+        .bind(&h)
         .fetch_one(&st.db)
         .await?;
     std::fs::create_dir_all(cola(&st))?;
