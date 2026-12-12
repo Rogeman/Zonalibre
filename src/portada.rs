@@ -106,7 +106,17 @@ pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
             }
         }
     }
+    // visitantes únicos del mes (los cuenta la lectura del log, ver visitas::actualizar_mes)
+    let mes: Option<(i64, i64)> = sqlx::query_as("SELECT humans, robots FROM visit_months WHERE month = ?")
+        .bind(db::now().format("%Y-%m").to_string())
+        .fetch_optional(db)
+        .await
+        .unwrap_or(None);
+    let visitas_mes = mes.map(|(h, r)| {
+        format!("Este mes nos han visitado {} humanos y {} robots.", crate::visitas::miles(h), crate::visitas::miles(r))
+    });
     let html = env().get_template("portada.html")?.render(context! {
+        visitas_mes,
         posts => minijinja::value::Serde(posts), cromos => minijinja::value::Serde(cromos),
         generada => db::now().format("%d/%m/%Y %H:%M UTC").to_string(),
         registro => format!("{}/registro", cfg.panel_url.trim_end_matches('/')),

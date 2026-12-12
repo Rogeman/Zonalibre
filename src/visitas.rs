@@ -665,12 +665,71 @@ pub async fn ingest(db: &Db, log: &Path) -> Result<usize> {
         .bind(crate::db::now())
         .execute(db)
         .await?;
+    if let Err(e) = actualizar_mes(db).await {
+        eprintln!("no se pudieron contar los visitantes del mes: {e:#}");
+    }
     Ok(n)
+}
+
+/// Visitantes únicos (huellas distintas) del mes en curso en todo zonalibre, para el pie de la
+/// portada. Humano: ha cargado la baliza (solo la piden los navegadores que pintan la página) y
+/// ese día no era un robot disfrazado. Robot: cualquier otra huella que haya pedido algo (User-Agent
+/// de robot, robots disfrazados y lo que pide páginas sin pintarlas). Tarda ~25 s, así que se
+/// recalcula como mucho una vez por hora y se guarda en visit_months.
+pub async fn actualizar_mes(db: &Db) -> Result<()> {
+    use chrono::{Datelike, NaiveDate};
+    let ahora = crate::db::now();
+    let mes = ahora.format("%Y-%m").to_string();
+    let ultima: Option<chrono::NaiveDateTime> =
+        sqlx::query_scalar("SELECT updated_at FROM visit_months WHERE month = ?").bind(&mes).fetch_optional(db).await?;
+    if ultima.is_some_and(|u| ahora - u < chrono::Duration::hours(1)) {
+        return Ok(());
+    }
+    let desde = NaiveDate::from_ymd_opt(ahora.year(), ahora.month(), 1).unwrap();
+    let humanos: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(DISTINCT vhash) FROM visit_visitors WHERE day >= ? AND views > 0 AND {}",
+        sql_sin_disfrazados()
+    )))
+    .bind(desde)
+    .bind(desde)
+    .fetch_one(db)
+    .await?;
+    let todos: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT vhash) FROM visit_visitors WHERE day >= ?").bind(desde).fetch_one(db).await?;
+    sqlx::query("INSERT INTO visit_months (month, humans, robots, updated_at) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE humans = VALUES(humans), robots = VALUES(robots), updated_at = VALUES(updated_at)")
+        .bind(&mes)
+        .bind(humanos)
+        .bind((todos - humanos).max(0))
+        .bind(crate::db::now())
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// 12345 -> "12.345"
+pub fn miles(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn miles_con_punto() {
+        assert_eq!(miles(0), "0");
+        assert_eq!(miles(999), "999");
+        assert_eq!(miles(1000), "1.000");
+        assert_eq!(miles(537331), "537.331");
+        assert_eq!(miles(1234567), "1.234.567");
+    }
 
     #[test]
     fn lee_una_linea() {
