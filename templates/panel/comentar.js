@@ -76,7 +76,21 @@
   }
   setTimeout(paso, 0);
 
+  // nombre, email y web de la última vez (solo en este navegador; lo mismo hace el formulario
+  // dentro de las páginas de los blogs, templates/blog/comentar.js)
+  var comentar = form.id === "form-comentar";
+  if (comentar) {
+    try {
+      var r = JSON.parse(localStorage.getItem("zl-comentarista")) || {};
+      ["nombre", "email", "web"].forEach(function (k) { if (!form.elements[k].value && typeof r[k] === "string") form.elements[k].value = r[k]; });
+    } catch (e) {}
+  }
+
   form.addEventListener("submit", function (ev) {
+    var comentar = form.id === "form-comentar";
+  if (comentar) {
+      try { localStorage.setItem("zl-comentarista", JSON.stringify({ nombre: form.elements.nombre.value, email: form.elements.email.value, web: form.elements.web.value })); } catch (e) {}
+    }
     if (listo) return;
     ev.preventDefault();
     enviar = true;
