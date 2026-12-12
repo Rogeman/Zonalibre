@@ -86,8 +86,7 @@
     } catch (e) {}
   }
 
-  form.addEventListener("submit", function (ev) {
-    var comentar = form.id === "form-comentar";
+    if (comentar) {
   if (comentar) {
       try { localStorage.setItem("zl-comentarista", JSON.stringify({ nombre: form.elements.nombre.value, email: form.elements.email.value, web: form.elements.web.value })); } catch (e) {}
     }
