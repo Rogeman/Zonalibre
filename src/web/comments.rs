@@ -1,16 +1,21 @@
-//! Comentarios: el formulario vive en el panel (/comentar/{post}) con antispam (antispam.rs);
-//! las páginas estáticas de los blogs solo enlazan a él.
+//! Comentarios: el formulario vive en el panel (/comentar/{post}) con antispam (antispam.rs).
+//! Las páginas estáticas de los blogs enlazan a él y, con JavaScript, lo abren dentro de la propia
+//! entrada (templates/blog/comentar.js, que va en el mismo script que editar.js):
+//! `GET /comentar/{post}/token` da el token del formulario y el POST con `ajax=1` contesta en JSON.
+//! Las dos cosas solo con CORS para la dirección del blog de la entrada. Sin JavaScript, el enlace
+//! lleva a la página del panel de siempre.
 
 use super::{check_origin, client_ip, page, AppError, AppState};
 use crate::antispam;
 use crate::db;
 use crate::generator;
 use axum::extract::{ConnectInfo, Path, Query, State};
-use axum::http::{header, HeaderMap};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use minijinja::context;
 use serde::Deserialize;
+use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -33,6 +38,9 @@ pub struct CommentForm {
     /// Solución de la prueba de trabajo
     #[serde(default)]
     pow: String,
+    /// "1": enviado desde la página del blog (comentar.js); se contesta en JSON
+    #[serde(default)]
+    ajax: String,
 }
 
 fn unix() -> i64 {
@@ -63,11 +71,20 @@ fn cerrados(post_url: &str) -> Result<Response, AppError> {
     page("message.html", context! { title => "Comentarios cerrados", message => "Esta entrada ya no admite comentarios.", back => post_url })
 }
 
+/// Lo que se dice bajo el formulario según la moderación del blog
+fn aviso_moderacion(modo: i8) -> &'static str {
+    match modo {
+        1 => "Tu comentario se revisará antes de publicarse.",
+        2 => "Si es tu primer comentario aquí o lleva enlaces, se revisará antes de publicarse; si no, se publicará al momento.",
+        _ => "Tu comentario se publicará al momento. Si parece publicidad o trae varios enlaces, se revisará antes.",
+    }
+}
+
 fn formulario(st: &AppState, post: &db::Post, blog: &db::Blog, post_url: &str, huella: &str, f: &CommentForm, error: Option<&str>) -> Result<Response, AppError> {
     let token = antispam::token(&st.cfg.ip_key, post.id, unix(), huella);
     let mut res = page("comentar.html", context! {
         post_title => &post.title, blog_title => &blog.title, post_url => post_url, post_id => post.id,
-        token => token, bits => antispam::POW_BITS, modo => blog.moderate_comments,
+        token => token, bits => antispam::POW_BITS, aviso => aviso_moderacion(blog.moderate_comments),
         nombre => &f.nombre, email => &f.email, web => &f.web, texto => &f.texto, error => error,
     })?;
     res.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
@@ -93,6 +110,45 @@ pub async fn form(
     formulario(&st, &post, &blog, &post_url, &huella.hash, &CommentForm::default(), None)
 }
 
+/// JSON con CORS solo para `origen` (la dirección del blog)
+fn json(code: StatusCode, origen: Option<&str>, cuerpo: Value) -> Response {
+    super::editar::respuesta(code, origen, cuerpo)
+}
+
+/// GET /comentar/{post}/token: lo que necesita el formulario dentro de la página del blog
+/// (token firmado, bits de la prueba de trabajo y el aviso de moderación). Igual que el GET del
+/// formulario, cuenta para su límite.
+pub async fn token(
+    State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(post_id): Path<i64>,
+) -> Response {
+    let (post, blog, _) = match entrada(&st, post_id).await {
+        Ok(x) => x,
+        Err(AppError::NotFound) => return json(StatusCode::NOT_FOUND, None, json!({ "error": "No encontrado." })),
+        Err(e) => return e.into_response(),
+    };
+    let Some(origen) = super::editar::origen_del_blog(&st, &headers, &blog.name) else {
+        return json(StatusCode::FORBIDDEN, None, json!({ "error": "No permitido." }));
+    };
+    let o = Some(origen.as_str());
+    if !db::comentarios_abiertos(&blog, post.comments_enabled, post.published_at) {
+        return json(StatusCode::OK, o, json!({ "cerrados": true, "error": "Esta entrada ya no admite comentarios." }));
+    }
+    let ip = client_ip(&st, &headers, addr);
+    if !st.limiter.allow("formulario_comentario", ip, 30, Duration::from_secs(600)) {
+        return json(StatusCode::TOO_MANY_REQUESTS, o, json!({ "error": "Demasiados intentos. Espera unos minutos." }));
+    }
+    let huella = crate::geo::huella(&ip.to_string());
+    json(StatusCode::OK, o, json!({
+        "token": antispam::token(&st.cfg.ip_key, post.id, unix(), &huella.hash),
+        "bits": antispam::POW_BITS,
+        "espera": antispam::MIN_SEGUNDOS,
+        "aviso": aviso_moderacion(blog.moderate_comments),
+    }))
+}
+
 pub async fn submit(
     State(st): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -100,8 +156,34 @@ pub async fn submit(
     Path(post_id): Path<i64>,
     Form(f): Form<CommentForm>,
 ) -> Result<Response, AppError> {
-    procesar(st, addr, headers, post_id, f).await
+    if f.ajax != "1" {
+        return procesar(&st, addr, &headers, post_id, &f, None).await;
+    }
+    // desde la página del blog: solo su dirección, y todo en JSON
+    let (_, blog, _) = match entrada(&st, post_id).await {
+        Ok(x) => x,
+        Err(AppError::NotFound) => return Ok(json(StatusCode::NOT_FOUND, None, json!({ "error": "Esta entrada no existe." }))),
+        Err(e) => return Err(e),
+    };
+    let Some(origen) = super::editar::origen_del_blog(&st, &headers, &blog.name) else {
+        return Ok(json(StatusCode::FORBIDDEN, None, json!({ "error": "No permitido." })));
+    };
+    let mut salida = Salida::default();
+    match procesar(&st, addr, &headers, post_id, &f, Some(&mut salida)).await {
+        Ok(_) => Ok(json(StatusCode::OK, Some(&origen), salida.0)),
+        Err(AppError::TooMany) => Ok(json(StatusCode::TOO_MANY_REQUESTS, Some(&origen), json!({ "error": "Demasiados comentarios seguidos. Espera unos minutos." }))),
+        Err(e) => {
+            if let AppError::Internal(e) = &e {
+                tracing::error!("comentario desde el blog: {e:#}");
+            }
+            Ok(json(StatusCode::INTERNAL_SERVER_ERROR, Some(&origen), json!({ "error": "Algo ha fallado. Vuelve a intentarlo." })))
+        }
+    }
 }
+
+/// La respuesta en JSON de un envío desde la página del blog (la rellena `procesar`)
+#[derive(Default)]
+struct Salida(Value);
 
 /// Formulario de las plantillas de Movable Type (POST <CGIPath>mt-comments.cgi): solo interesa entry_id.
 #[derive(Deserialize)]
@@ -165,30 +247,57 @@ pub async fn mt_search(State(st): State<AppState>, Query(q): Query<MtQuery>) -> 
     Ok(Redirect::to(&format!("https://duckduckgo.com/?q={enc}")).into_response())
 }
 
-async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i64, f: CommentForm) -> Result<Response, AppError> {
-    let (post, blog, post_url) = entrada(&st, post_id).await?;
-    // El formulario está en el propio panel.
-    check_origin(&st, &headers)?;
+/// Procesa un envío. Con `ajax`, en vez de páginas deja ahí el JSON que se contesta:
+/// `{"estado": "publicado", "comentario": {...}}`, `{"estado": "pendiente", "mensaje"}` o
+/// `{"error", "token"?}` (con token nuevo cuando el que había ya no sirve).
+async fn procesar(st: &AppState, addr: SocketAddr, headers: &HeaderMap, post_id: i64, f: &CommentForm, mut ajax: Option<&mut Salida>) -> Result<Response, AppError> {
+    let (post, blog, post_url) = entrada(st, post_id).await?;
+    // El formulario está en el propio panel (o en la página del blog, comprobado en `submit`).
+    if ajax.is_none() {
+        check_origin(st, headers)?;
+    }
+    let vacio = || -> Result<Response, AppError> { Ok(().into_response()) };
     if !db::comentarios_abiertos(&blog, post.comments_enabled, post.published_at) {
+        if let Some(a) = ajax.as_deref_mut() {
+            a.0 = json!({ "error": "Esta entrada ya no admite comentarios.", "cerrados": true });
+            return vacio();
+        }
         return cerrados(&post_url);
     }
-    let ip = client_ip(&st, &headers, addr);
+    let ip = client_ip(st, headers, addr);
     let huella = crate::geo::huella(&ip.to_string());
+    // el formulario otra vez con un aviso; desde el blog, el aviso (y un token nuevo si hace falta)
+    let error = |a: Option<&mut Salida>, msg: &str, nuevo: bool| -> Result<Response, AppError> {
+        match a {
+            Some(a) => {
+                a.0 = json!({ "error": msg });
+                if nuevo {
+                    a.0["token"] = json!(antispam::token(&st.cfg.ip_key, post.id, unix(), &huella.hash));
+                }
+                vacio()
+            }
+            None => formulario(st, &post, &blog, &post_url, &huella.hash, f, Some(msg)),
+        }
+    };
     if !f.sitio.is_empty() {
         // bot: fingimos que ha ido bien
-        rechazado(&st, "trampa").await;
+        rechazado(st, "trampa").await;
+        if let Some(a) = ajax.as_deref_mut() {
+            a.0 = json!({ "estado": "pendiente", "mensaje": "Tu comentario se publicará cuando lo revise el autor del blog." });
+            return vacio();
+        }
         return Ok(Redirect::to(&format!("{post_url}#comentarios")).into_response());
     }
     let nonce = match antispam::verificar(&st.cfg.ip_key, &f.token, &f.pow, post.id, unix(), &huella.hash) {
         Ok(n) => n,
         Err(r) => {
-            rechazado(&st, r.clave()).await;
-            let msg = match r {
-                antispam::Rechazo::Rapido => "Has enviado el comentario demasiado deprisa. Espera unos segundos y vuelve a enviarlo.",
-                antispam::Rechazo::Trabajo => "Tu navegador no ha terminado de preparar el envío (hace falta JavaScript). Espera un momento y vuelve a enviarlo.",
-                _ => "El formulario ha caducado o no es válido. Vuelve a enviarlo desde aquí.",
+            rechazado(st, r.clave()).await;
+            let (msg, nuevo) = match r {
+                antispam::Rechazo::Rapido => ("Has enviado el comentario demasiado deprisa. Espera unos segundos y vuelve a enviarlo.", false),
+                antispam::Rechazo::Trabajo => ("Tu navegador no ha terminado de preparar el envío (hace falta JavaScript). Espera un momento y vuelve a enviarlo.", false),
+                _ => ("El formulario ha caducado o no es válido. Vuelve a enviarlo desde aquí.", true),
             };
-            return formulario(&st, &post, &blog, &post_url, &huella.hash, &f, Some(msg));
+            return error(ajax, msg, nuevo);
         }
     };
     if !st.limiter.allow("comentario", ip, 5, Duration::from_secs(600)) {
@@ -197,13 +306,13 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
     let nombre = f.nombre.trim();
     let texto = f.texto.trim();
     if nombre.is_empty() || nombre.chars().count() > 60 || texto.is_empty() || texto.chars().count() > 5000 {
-        return formulario(&st, &post, &blog, &post_url, &huella.hash, &f, Some("Hacen falta un nombre (máx. 60 caracteres) y un comentario (máx. 5000)."));
+        return error(ajax, "Hacen falta un nombre (máx. 60 caracteres) y un comentario (máx. 5000).", false);
     }
     // cada token sirve una sola vez
     let nuevo = sqlx::query("INSERT IGNORE INTO comment_tokens (nonce, used_at) VALUES (?, ?)").bind(&nonce).bind(db::now()).execute(&st.db).await?;
     if nuevo.rows_affected() == 0 {
-        rechazado(&st, "repetido").await;
-        return formulario(&st, &post, &blog, &post_url, &huella.hash, &f, Some("Este formulario ya se envió. Si quieres mandar otro comentario, envíalo de nuevo desde aquí."));
+        rechazado(st, "repetido").await;
+        return error(ajax, "Este formulario ya se envió. Si quieres mandar otro comentario, envíalo de nuevo desde aquí.", true);
     }
     sqlx::query("DELETE FROM comment_tokens WHERE used_at < ?").bind(db::now() - chrono::Duration::seconds(antispam::MAX_SEGUNDOS + 3600)).execute(&st.db).await?;
     let web = normalizar_web(&f.web);
@@ -217,11 +326,11 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
     .fetch_one(&st.db)
     .await?;
     let status = clasificar(nombre, &web, texto, conocido, blog.moderate_comments);
-    sqlx::query("INSERT INTO comments (post_id, author_name, author_email, author_url, body, status, ip, country, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    let ins = sqlx::query("INSERT INTO comments (post_id, author_name, author_email, author_url, body, status, ip, country, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(post.id)
         .bind(nombre)
         .bind(f.email.trim().chars().take(120).collect::<String>())
-        .bind(web)
+        .bind(&web)
         .bind(texto)
         .bind(status)
         .bind(&huella.hash)
@@ -232,7 +341,21 @@ async fn procesar(st: AppState, addr: SocketAddr, headers: HeaderMap, post_id: i
     crate::actividad::registrar_ip(&st.db, &format!("comentario_{status}"), None, Some(blog.id), &format!("{nombre} en «{}»", post.title), Some(&ip.to_string())).await;
     if status == "approved" {
         generator::actualizar_blog(&st.cfg, &st.db, blog.id).await?;
+        if let Some(a) = ajax {
+            // lo mismo que pinta post.html, para ponerlo en la página sin recargarla
+            let id = ins.last_insert_id();
+            let url = if web.starts_with("http://") || web.starts_with("https://") { web.clone() } else { String::new() };
+            a.0 = json!({ "estado": "publicado", "comentario": {
+                "id": id, "nombre": nombre, "url": url,
+                "fecha": generator::fecha_larga(&db::now()), "html": crate::render::comment_html(texto),
+            }});
+            return vacio();
+        }
         return Ok(Redirect::to(&format!("{post_url}#comentarios")).into_response());
+    }
+    if let Some(a) = ajax {
+        a.0 = json!({ "estado": "pendiente", "mensaje": "¡Gracias! Tu comentario se publicará cuando lo revise el autor del blog." });
+        return vacio();
     }
     page("message.html", context! {
         title => "¡Gracias!",

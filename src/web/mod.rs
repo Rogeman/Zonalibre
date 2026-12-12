@@ -133,6 +133,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/estadisticas", get(estadisticas::estadisticas))
         .route("/admin/usuarios/{id}/enlace", post(admin::enlace_clave))
         .route("/comentar/{post_id}", get(comments::form).post(comments::submit))
+        .route("/comentar/{post_id}/token", get(comments::token))
         // compatibilidad con los formularios de las plantillas de Movable Type
         .route("/mt-comments.cgi", get(comments::mt_comments_get).post(comments::mt_submit))
         .route("/mt-search.cgi", get(comments::mt_search))

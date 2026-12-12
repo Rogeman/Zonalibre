@@ -166,6 +166,15 @@ r=$(comentar 127.0.0.20 -d nombre=Rosa --data-urlencode "texto=MODO-NUEVOS-PERSO
 ok "revisar nuevos o con enlaces: alguien nuevo sin enlaces queda pendiente" '[[ "$r" == 200* ]] && [ "$(pendientes)" = 4 ] && ! entrada | grep -q "MODO-NUEVOS-PERSONA"'
 r=$(comentar 127.0.0.21 -d nombre=Olen -d web=https://best-slots-ever.com/slots-games-odds.html --data-urlencode "texto=fantastic put up, very informative. SPAM-NUEVOS")
 ok "revisar nuevos o con enlaces: el spam va a Spam" '[[ "$r" == 200* ]] && [ "$(pendientes)" = 4 ] && enspam | grep -q "SPAM-NUEVOS"'
+# comentar desde la propia página del blog (comentar.js): token y envío en JSON, con CORS solo para el blog
+OB="Origin: http://prueba.localhost:8080"
+ok "desde el blog: token con CORS para el blog y 403 para otro Origin" 'curl -s $R -i --interface 127.0.0.22 "$P/comentar/$PID/token" -H "$OB" | grep -qi "^access-control-allow-origin: http://prueba.localhost:8080" && [ "$(code --interface 127.0.0.22 "$P/comentar/$PID/token" -H "Origin: http://malo.example")" = 403 ]'
+TA=$(curl -s $R --interface 127.0.0.22 "$P/comentar/$PID/token" -H "$OB" | sed 's/.*"token":"\([^"]*\)".*/\1/'); WA=$(pow $TA); sleep 5
+ok "desde el blog: otro Origin no puede enviar" '[ "$(code --interface 127.0.0.22 -X POST "$P/comentar/$PID" -H "Origin: http://malo.example" -d ajax=1 -d token=$TA -d pow=$WA -d nombre=x -d texto=y)" = 403 ]'
+ra=$(curl -s $R --interface 127.0.0.22 -X POST "$P/comentar/$PID" -H "$OB" -d ajax=1 -d token=$TA -d pow=$WA -d nombre=Lector -d email=l@example.com --data-urlencode "texto=DESDE-EL-BLOG <b>hola</b>")
+ok "desde el blog: un conocido se publica y vuelve en JSON, escapado" 'echo "$ra" | grep -q "\"estado\":\"publicado\"" && echo "$ra" | grep -q "DESDE-EL-BLOG &lt;b&gt;hola&lt;/b&gt;" && entrada | grep -q "DESDE-EL-BLOG" && [ "$(pendientes)" = 4 ]'
+ok "desde el blog: el mismo token otra vez da error y uno nuevo" 'r=$(curl -s $R --interface 127.0.0.22 -X POST "$P/comentar/$PID" -H "$OB" -d ajax=1 -d token=$TA -d pow=$WA -d nombre=Lector -d texto=otra); echo "$r" | grep -q "ya se envió" && echo "$r" | grep -q "\"token\":"'
+ok "editar.js lleva el formulario de comentar" 'curl -s $R "$P/static/editar.js" | grep -q "/comentar/\" + id + \"/token"'
 ok "los pendientes no se publican solos al cambiar de opción" 'curl -s $R -b $J1 $P/b/prueba/comentarios | grep -q "MODO-TODOS" && ! entrada | grep -q "MODO-TODOS"'
 # Mis blogs: columna «Comentarios» con «N por moderar» (4 esperando; el spam no cuenta) y enlace a Comentarios → Pendientes
 h=$(curl -s $R -b $J1 $P/)

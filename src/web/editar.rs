@@ -27,7 +27,9 @@ use axum_extra::extract::cookie::CookieJar;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-pub const JS: &str = include_str!("../../templates/blog/editar.js");
+/// editar.js y, en el mismo fichero, comentar.js (comentar dentro de la propia entrada, ver
+/// web/comments.rs): así las páginas llevan un solo <script> del panel.
+pub const JS: &str = concat!(include_str!("../../templates/blog/editar.js"), "\n", include_str!("../../templates/blog/comentar.js"));
 
 /// Ruta del JS en el panel, con su versión (cambia con el contenido)
 pub fn js_ruta() -> String {
@@ -53,7 +55,7 @@ pub fn con_script(html: &str, panel_url: &str, blog: &str, post: Option<i64>) ->
 }
 
 /// El Origin de la petición, si es la dirección de ese blog
-fn origen_del_blog(st: &AppState, headers: &HeaderMap, blog: &str) -> Option<String> {
+pub(super) fn origen_del_blog(st: &AppState, headers: &HeaderMap, blog: &str) -> Option<String> {
     if blog.is_empty() || !blog.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
         return None;
     }
@@ -66,7 +68,7 @@ fn token_borrar(csrf: &str, blog_id: i64) -> String {
     auth::sha(&format!("borrar-desde-el-blog:{csrf}:{blog_id}"))
 }
 
-fn respuesta(code: StatusCode, origen: Option<&str>, cuerpo: Value) -> Response {
+pub(super) fn respuesta(code: StatusCode, origen: Option<&str>, cuerpo: Value) -> Response {
     let mut r = (code, axum::Json(cuerpo)).into_response();
     let h = r.headers_mut();
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
