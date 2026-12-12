@@ -10,7 +10,7 @@
 {% from "comentarios_items.html" import items %}
 {% if continuacion %}<p class="ayuda"><a href="?estado={{ estado }}">← Volver a los más recientes</a></p>{% endif %}
 <div class="carta" id="comentarios">
-{% if comments %}{{ items(blog, comments, estado, csrf) }}{% else %}
+{% if comments %}{{ items(blog, comments, estado, csrf, visto_hasta) }}{% else %}
   <p class="vacio">No hay comentarios aquí.</p>
 {% endif %}
 </div>

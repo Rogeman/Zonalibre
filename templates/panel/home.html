@@ -10,12 +10,18 @@
 <div class="cabecera-blog"><h1>Mis blogs</h1>{% if blogs %}<a class="boton boton-ia" href="/ia">🤖 Conecta tu IA</a>{% endif %}</div>
 {% if blogs %}
 <table class="lista mis-blogs">
-  <tr><th>Blog</th><th class="col-dir">Dirección</th><th class="col-pend">Pendientes</th><th>Tu papel</th></tr>
+  <tr><th>Blog</th><th class="col-dir">Dirección</th><th class="col-pend">Comentarios</th><th>Tu papel</th></tr>
   {% for b in blogs %}
   <tr>
     <td><a href="/b/{{ b.name }}"><b>{{ b.title }}</b></a><a class="dir-movil" href="{{ scheme }}://{{ b.name }}.{{ base_domain }}/" target="_blank" rel="noopener">{{ b.name }}.{{ base_domain }}</a></td>
     <td class="col-dir"><a href="{{ scheme }}://{{ b.name }}.{{ base_domain }}/" target="_blank" rel="noopener">{{ b.name }}.{{ base_domain }}</a></td>
-    <td class="col-pend">{% if b.role != "owner" %}<span class="pend-0" title="Solo el dueño revisa los comentarios">—</span>{% elif b.pendientes > 0 %}<a class="pend" href="/b/{{ b.name }}/comentarios?estado=pending" title="{{ b.pendientes }} comentario{% if b.pendientes != 1 %}s{% endif %} esperando revisión">{{ b.pendientes }}</a>{% else %}<a class="pend-0" href="/b/{{ b.name }}/comentarios?estado=pending" title="Ningún comentario esperando revisión">0</a>{% endif %}</td>
+    <td class="col-pend">{% if b.role != "owner" %}<span class="pend-0" title="Solo el dueño revisa los comentarios">—</span>{% else %}
+      {#- como en el correo: los nuevos desde la última visita a Comentarios, en negrita y con punto;
+          si no hay, el total en gris. Lo que espera revisión, aparte, para que no se pierda -#}
+      {% if b.sin_leer > 0 %}<a class="sin-leer" href="/b/{{ b.name }}/comentarios{% if b.pendientes == 0 %}?estado=approved{% endif %}"><span class="punto" aria-hidden="true"></span>{{ b.sin_leer }} sin leer</a>
+      {%- else %}<a class="pend-0" href="/b/{{ b.name }}/comentarios?estado=approved" title="Nada nuevo desde tu última visita">{{ b.total }}<span class="sr"> comentario{% if b.total != 1 %}s{% endif %}, nada nuevo</span></a>{% endif %}
+      {%- if b.pendientes > 0 %} <a class="pend" href="/b/{{ b.name }}/comentarios?estado=pending" title="{{ b.pendientes }} comentario{% if b.pendientes != 1 %}s{% endif %} esperando revisión">{{ b.pendientes }} por moderar</a>{% endif %}
+    {%- endif %}</td>
     <td>{% if b.role == "owner" %}Dueño{% else %}Autor{% endif %}</td>
   </tr>
   {% endfor %}

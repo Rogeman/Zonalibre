@@ -14,12 +14,15 @@
     {# con muchos blogs (los recuperados del zonalibre antiguo) la barra ocuparía pantallas enteras:
        entonces solo «Mis blogs (N)» y el blog en el que se está #}
     {% set pend_total = blogs|selectattr("role", "eq", "owner")|map(attribute="pendientes")|sum %}
+    {% set sin_leer_total = blogs|selectattr("role", "eq", "owner")|map(attribute="sin_leer")|sum %}
+    {#- punto de «sin leer» junto al nombre de un blog (el texto oculto es para lectores de pantalla) -#}
+    {% macro punto(n) %}{% if n %}<span class="punto" aria-hidden="true" title="{{ n }} comentario{% if n != 1 %}s{% endif %} sin leer"></span><span class="sr">({{ n }} sin leer)</span>{% endif %}{% endmacro %}
     {% if blogs|length > 5 %}
-    <a href="/">Mis blogs <span class="cuantos">({{ blogs|length }})</span>{% if pend_total %} <span class="pend-total" title="{{ pend_total }} comentario{% if pend_total != 1 %}s{% endif %} esperando revisión">{{ pend_total }}</span>{% endif %}</a>
-    {% if blog %}<a href="/b/{{ blog.name }}" class="activo">{{ blog.title }}</a>{% endif %}
+    <a href="/">Mis blogs <span class="cuantos">({{ blogs|length }})</span>{{ punto(sin_leer_total) }}{% if pend_total %} <span class="pend-total" title="{{ pend_total }} comentario{% if pend_total != 1 %}s{% endif %} esperando revisión">{{ pend_total }}</span>{% endif %}</a>
+    {% if blog %}<a href="/b/{{ blog.name }}" class="activo">{{ blog.title }}{% for b in blogs if b.name == blog.name and b.role == "owner" %}{{ punto(b.sin_leer) }}{% endfor %}</a>{% endif %}
     {% else %}
     <a href="/">Mis blogs{% if pend_total %} <span class="pend-total" title="{{ pend_total }} comentario{% if pend_total != 1 %}s{% endif %} esperando revisión">{{ pend_total }}</span>{% endif %}</a>
-    {% for b in blogs %}<a href="/b/{{ b.name }}" {% if blog and blog.name == b.name %}class="activo"{% endif %}>{{ b.title }}</a>{% endfor %}
+    {% for b in blogs %}<a href="/b/{{ b.name }}" {% if blog and blog.name == b.name %}class="activo"{% endif %}>{{ b.title }}{% if b.role == "owner" %}{{ punto(b.sin_leer) }}{% endif %}</a>{% endfor %}
     {% endif %}
     <a href="/blogs/nuevo">+ Blog</a>
     {% if user.is_admin %}<a href="/admin">Admin</a>{% endif %}

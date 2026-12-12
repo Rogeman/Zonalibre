@@ -27,26 +27,20 @@ pub struct Flash {
 }
 
 pub(super) async fn my_blogs(st: &AppState, uid: i64) -> Result<Vec<BlogWithRole>, AppError> {
-    Ok(sqlx::query_as::<_, BlogWithRole>(
-        "SELECT b.id, b.name, b.title, m.role, COALESCE(pc.n, 0) AS pendientes
-         FROM blogs b JOIN blog_members m ON m.blog_id = b.id
-         LEFT JOIN (SELECT p.blog_id, COUNT(*) AS n FROM comments c JOIN posts p ON p.id = c.post_id
-                    JOIN blog_members mm ON mm.blog_id = p.blog_id AND mm.user_id = ?
-                    WHERE c.status = 'pending' GROUP BY p.blog_id) pc ON pc.blog_id = b.id
-         WHERE m.user_id = ? ORDER BY b.title",
-    )
-    .bind(uid)
-    .bind(uid)
-    .fetch_all(&st.db)
-    .await?)
+    Ok(db::blogs_del_usuario(&st.db, uid, false).await?)
 }
 
 /// Contexto común de todas las páginas del panel con sesión.
 pub(super) async fn base(st: &AppState, s: &Session) -> Result<Value, AppError> {
+    base_con(st, s, false).await
+}
+
+/// Como `base`; con `totales`, los blogs llevan también su total de comentarios (Mis blogs).
+async fn base_con(st: &AppState, s: &Session, totales: bool) -> Result<Value, AppError> {
     Ok(context! {
         user => Serde(&s.user),
         csrf => &s.csrf,
-        blogs => Serde(my_blogs(st, s.user.id).await?),
+        blogs => Serde(db::blogs_del_usuario(&st.db, s.user.id, totales).await?),
         base_domain => &st.cfg.base_domain,
         scheme => &st.cfg.scheme,
     })
@@ -101,7 +95,7 @@ fn time_days(d: i64) -> time::Duration {
 
 pub async fn home(State(st): State<AppState>, MaybeAuth(s): MaybeAuth, Query(f): Query<Flash>) -> R {
     let Some(s) = s else { return Ok(Redirect::to("/entrar").into_response()) };
-    page("home.html", context! { ok => f.ok, ..base(&st, &s).await? })
+    page("home.html", context! { ok => f.ok, ..base_con(&st, &s, true).await? })
 }
 
 #[derive(Deserialize, Default)]
@@ -1589,6 +1583,8 @@ fn estado_comentarios(e: &str) -> String {
 
 pub async fn comments_list(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, Query(q): Query<CommentsQ>) -> R {
     let blog = owner_access(&st, &s, &name).await?;
+    // abrir los comentarios los deja leídos (antes de leerlos de la base: lo que se marca, sale aquí)
+    let visto_hasta = db::marcar_comentarios_leidos(&st.db, s.user.id, blog.id).await?;
     let estado = estado_comentarios(&q.estado);
     // ?despues=: la página siguiente entera, para «Ver más» sin JS
     let despues = leer_cursor_comentarios(&q.despues);
@@ -1597,7 +1593,7 @@ pub async fn comments_list(State(st): State<AppState>, Auth(s): Auth, Path(name)
         .bind(blog.id)
         .fetch_one(&st.db)
         .await?;
-    page("comments.html", context! { blog => Serde(&blog), role => "owner", comments => rows, estado => estado, ok => q.ok, pending => pending, siguiente => siguiente, continuacion => despues.is_some(), ..base(&st, &s).await? })
+    page("comments.html", context! { blog => Serde(&blog), role => "owner", comments => rows, estado => estado, ok => q.ok, pending => pending, siguiente => siguiente, continuacion => despues.is_some(), visto_hasta => visto_hasta, ..base(&st, &s).await? })
 }
 
 /// GET /b/{blog}/comentarios/mas?estado=…&despues=<cursor>: los comentarios siguientes, como

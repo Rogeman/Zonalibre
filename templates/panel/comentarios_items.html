@@ -1,9 +1,12 @@
 {#- Comentarios de la moderación (comments.html). Con `fragmento`, solo el <div> que pide lista.js
     para el scroll infinito (GET /b/<blog>/comentarios/mas?estado=…&despues=<cursor>). -#}
-{% macro items(blog, comments, estado, csrf) -%}
+{#- visto_hasta: el último comentario visto antes de abrir esta página; los posteriores (de
+    visitantes: las respuestas del blog no llevan IP) se señalan como nuevos -#}
+{% macro items(blog, comments, estado, csrf, visto_hasta=none) -%}
 {% for c in comments %}
-  <div class="comentario" data-id="{{ c.id }}">
-    <p class="meta"><b>{{ c.author_name }}</b>{% if c.author_email %} · {{ c.author_email }}{% endif %}{% if c.author_url %} · {{ c.author_url }}{% endif %} · {{ c.date }} · {% if c.city or c.country %}{{ c.city }}{% if c.country %} ({{ c.country }}){% endif %} · {% endif %}visitante {{ c.ip }}<br>
+  {% set nuevo = visto_hasta is not none and c.id > visto_hasta and c.ip %}
+  <div class="comentario{% if nuevo %} nuevo{% endif %}" data-id="{{ c.id }}">
+    <p class="meta">{% if nuevo %}<span class="etiqueta-nuevo">Nuevo</span> {% endif %}<b>{{ c.author_name }}</b>{% if c.author_email %} · {{ c.author_email }}{% endif %}{% if c.author_url %} · {{ c.author_url }}{% endif %} · {{ c.date }} · {% if c.city or c.country %}{{ c.city }}{% if c.country %} ({{ c.country }}){% endif %} · {% endif %}visitante {{ c.ip }}<br>
       en <a href="/b/{{ blog.name }}/post/{{ c.post_id }}">{{ c.post_title }}</a></p>
     <p style="white-space:pre-wrap">{{ c.body }}</p>
     {% for accion, texto in [("aprobar", "Publicar"), ("pendiente", "A pendientes"), ("spam", "Spam"), ("borrar", "Borrar")] %}

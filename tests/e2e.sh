@@ -167,9 +167,9 @@ ok "revisar nuevos o con enlaces: alguien nuevo sin enlaces queda pendiente" '[[
 r=$(comentar 127.0.0.21 -d nombre=Olen -d web=https://best-slots-ever.com/slots-games-odds.html --data-urlencode "texto=fantastic put up, very informative. SPAM-NUEVOS")
 ok "revisar nuevos o con enlaces: el spam va a Spam" '[[ "$r" == 200* ]] && [ "$(pendientes)" = 4 ] && enspam | grep -q "SPAM-NUEVOS"'
 ok "los pendientes no se publican solos al cambiar de opción" 'curl -s $R -b $J1 $P/b/prueba/comentarios | grep -q "MODO-TODOS" && ! entrada | grep -q "MODO-TODOS"'
-# Mis blogs: columna «Pendientes» (4 esperando; el spam no cuenta) con enlace a Comentarios → Pendientes
+# Mis blogs: columna «Comentarios» con «N por moderar» (4 esperando; el spam no cuenta) y enlace a Comentarios → Pendientes
 h=$(curl -s $R -b $J1 $P/)
-ok "Mis blogs: columna Pendientes con la insignia y el enlace" 'echo "$h" | grep -q "<th class=\"col-pend\">Pendientes</th>" && echo "$h" | grep -q "<a class=\"pend\" href=\"/b/prueba/comentarios?estado=pending\" title=\"4 comentarios esperando revisión\">4</a>"'
+ok "Mis blogs: columna Comentarios con «por moderar» y el enlace" 'echo "$h" | grep -q "<th class=\"col-pend\">Comentarios</th>" && echo "$h" | grep -q "<a class=\"pend\" href=\"/b/prueba/comentarios?estado=pending\" title=\"4 comentarios esperando revisión\">4 por moderar</a>"'
 ok "Mis blogs: la dirección también bajo el título (para el móvil)" 'echo "$h" | grep -q "<a class=\"dir-movil\" href=\"http://prueba.localhost:8080/\""'
 ok "barra: total de pendientes junto a «Mis blogs»" 'echo "$h" | grep -q "Mis blogs <span class=\"pend-total\" title=\"4 comentarios esperando revisión\">4</span></a>"'
 ok "pestaña Comentarios y subpestaña Pendientes con el número" 'c=$(curl -s $R -b $J1 $P/b/prueba/comentarios); echo "$c" | grep -q "Comentarios (4)</a>" && echo "$c" | grep -q "Pendientes <span class=\"pend\">4</span>"'
