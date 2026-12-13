@@ -242,9 +242,12 @@ async fn host_router(State(st): State<AppState>, req: Request, next: axum::middl
         }
         h.insert("x-content-type-options", "nosniff".parse().unwrap());
         h.insert("referrer-policy", "same-origin".parse().unwrap());
-        // las imágenes y los vídeos de los blogs se ven en el editor del panel
+        // las imágenes y los vídeos de los blogs se ven en el editor del panel.
+        // form-action incluye los blogs: tras guardar desde «Editar» en el blog (o comentar) el panel
+        // redirige a la entrada, y los navegadores aplican form-action también a esa redirección; con
+        // solo 'self' la entrada se guardaba pero la página se quedaba en «Guardando…» sin avanzar.
         let csp = format!(
-            "default-src 'self'; img-src 'self' https: data: {0}://*.{1}; media-src 'self' https: {0}://*.{1}; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+            "default-src 'self'; img-src 'self' https: data: {0}://*.{1}; media-src 'self' https: {0}://*.{1}; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' {0}://*.{1}",
             st.cfg.scheme, st.cfg.base_domain
         );
         // la pantalla de autorización OAuth pone la suya (form-action con el destino del cliente)
