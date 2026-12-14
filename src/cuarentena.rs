@@ -165,7 +165,26 @@ pub struct Datos {
 pub struct Puntos {
     pub puntos: i32,
     pub motivos: Vec<String>,
+    /// enlaces a fuera en sus entradas publicadas (contando repetidos)
+    pub enlaces: usize,
+    /// dominios distintos a los que enlaza
+    pub dominios: usize,
+    /// el dominio al que más enlaza y cuántas veces
+    pub principal: Option<(String, usize)>,
+    /// casi todos sus enlaces (ver `CONCENTRACION`) van al mismo sitio
+    pub muy_sospechoso: bool,
 }
+
+/// Enlaces a fuera a partir de los que se mira si van casi todos al mismo dominio...
+pub const CONCENTRACION_MIN: usize = 3;
+/// ...y qué parte (en %) tiene que llevarse ese dominio para ser «muy sospechoso».
+pub const CONCENTRACION: usize = 80;
+/// Sitios a los que la gente de verdad enlaza una y otra vez (vídeos, Wikipedia, redes...):
+/// no cuentan para la señal de «siempre al mismo sitio».
+const COMUNES: &[&str] = &[
+    "youtube.com", "youtu.be", "wikipedia.org", "wikimedia.org", "twitter.com", "x.com", "instagram.com", "facebook.com", "google.com",
+    "github.com", "flickr.com", "vimeo.com", "spotify.com", "bsky.app", "mastodon.social", "archive.org", "imdb.com", "goodreads.com",
+];
 
 /// Palabras de spam comercial (en minúsculas, palabra entera)
 const COMERCIALES: &[&str] = &[
@@ -185,6 +204,37 @@ fn texto_plano(html: &str) -> String {
     let t = crate::render::sin_etiquetas(html);
     let t = t.replace("&amp;", "&").replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
     t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Dominio «registrable» de un host: tienda.ejemplo.com → ejemplo.com, www.algo.co.uk → algo.co.uk
+pub fn dominio_base(host: &str) -> String {
+    let h = host.split(':').next().unwrap_or(host).trim_end_matches('.').to_ascii_lowercase();
+    let partes: Vec<&str> = h.split('.').filter(|p| !p.is_empty()).collect();
+    if partes.len() <= 2 || partes.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) {
+        return partes.join(".");
+    }
+    let n = partes.len();
+    // com.es, co.uk, org.ar, gob.mx...: el dominio va una etiqueta más a la izquierda
+    let segundo = partes[n - 2];
+    let tres = partes[n - 1].len() == 2 && matches!(segundo, "com" | "co" | "org" | "net" | "gob" | "gov" | "edu" | "ac" | "nom");
+    partes[n - if tres { 3 } else { 2 }..].join(".")
+}
+
+/// Dominio de cada enlace de fuera de un trozo de HTML (con repetidos, en orden)
+fn enlaces_externos(html: &str, base_domain: &str) -> Vec<String> {
+    let (a, href, _, _) = re_a();
+    let mut out = Vec::new();
+    for c in a.find_iter(html) {
+        if let Some(m) = href.captures(c.as_str()) {
+            let url = m.get(1).or(m.get(2)).or(m.get(3)).map(|x| x.as_str()).unwrap_or("").replace("&amp;", "&");
+            if es_externo(&url, base_domain) {
+                if let Some(h) = host_de(&url) {
+                    out.push(dominio_base(&h));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Hosts de los enlaces de fuera de un trozo de HTML
@@ -211,6 +261,8 @@ fn hosts_externos(html: &str, base_domain: &str) -> BTreeSet<String> {
 /// - el nombre del blog, del usuario o el título coincide con el dominio enlazado (5 letras o más;
 ///   con menos, «ana» y ana.es, salen demasiadas personas de verdad): 3
 /// - alta de la cuenta y primera entrada en menos de una hora: 1
+/// - «muy sospechoso»: `CONCENTRACION_MIN` enlaces a fuera o más y el `CONCENTRACION` % o más van
+///   al mismo dominio (que no sea de `COMUNES`): `UMBRAL`, así sale solo en sospechosos
 pub fn puntuar_datos(d: &Datos, base_domain: &str) -> Puntos {
     let mut p = Puntos::default();
     let n = d.entradas.len();
@@ -220,6 +272,24 @@ pub fn puntuar_datos(d: &Datos, base_domain: &str) -> Puntos {
         hosts.extend(hosts_externos(h, base_domain));
     }
     let lista = |v: &BTreeSet<String>| v.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+
+    // cuántos enlaces pone y a cuántos dominios distintos
+    let todos: Vec<String> = d.entradas.iter().flat_map(|(_, h, _)| enlaces_externos(h, base_domain)).collect();
+    let mut cuenta: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for dom in &todos {
+        *cuenta.entry(dom.as_str()).or_default() += 1;
+    }
+    p.enlaces = todos.len();
+    p.dominios = cuenta.len();
+    p.principal = cuenta.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|(d, n)| (d.to_string(), *n));
+    if let Some((dom, veces)) = &p.principal {
+        if p.enlaces >= CONCENTRACION_MIN && veces * 100 >= p.enlaces * CONCENTRACION && !COMUNES.contains(&dom.as_str()) {
+            p.muy_sospechoso = true;
+            p.puntos += UMBRAL;
+            let que = if *veces == p.enlaces { format!("Los {} enlaces van a {dom}", p.enlaces) } else { format!("{veces} de {} enlaces van a {dom}", p.enlaces) };
+            p.motivos.push(format!("Muy sospechoso: {que}"));
+        }
+    }
 
     if (1..=3).contains(&n) && textos.iter().all(|t| t.chars().count() < 800) && !hosts.is_empty() {
         p.puntos += 2;
@@ -310,6 +380,11 @@ pub struct Ficha {
     pub puntos: i32,
     pub motivos: Vec<String>,
     pub sospechoso: bool,
+    pub muy_sospechoso: bool,
+    pub enlaces: usize,
+    pub dominios: usize,
+    /// dominio al que más enlaza, veces y % del total
+    pub principal: Option<(String, usize, usize)>,
 }
 
 /// Todos los blogs en cuarentena, los más sospechosos primero
@@ -332,12 +407,16 @@ pub async fn en_cuarentena_todos(cfg: &Config, db: &Db) -> Result<Vec<Ficha>> {
             dueno: dueno.unwrap_or_default(),
             creado: creado.format("%d/%m/%Y %H:%M").to_string(),
             entradas,
-            sospechoso: p.puntos >= UMBRAL,
+            sospechoso: p.puntos >= UMBRAL || p.muy_sospechoso,
+            muy_sospechoso: p.muy_sospechoso,
+            enlaces: p.enlaces,
+            dominios: p.dominios,
+            principal: p.principal.as_ref().map(|(d, n)| (d.clone(), *n, n * 100 / p.enlaces.max(1))),
             puntos: p.puntos,
             motivos: p.motivos,
         });
     }
-    out.sort_by(|a, b| b.puntos.cmp(&a.puntos));
+    out.sort_by(|a, b| b.muy_sospechoso.cmp(&a.muy_sospechoso).then(b.puntos.cmp(&a.puntos)));
     Ok(out)
 }
 
@@ -381,7 +460,8 @@ pub async fn aprobar_los_que_cumplen(cfg: &Config, db: &Db) -> Result<usize> {
     .await?;
     let mut n = 0;
     for id in ids {
-        if puntuar(cfg, db, id).await?.puntos < UMBRAL && aprobar(cfg, db, id, None).await? {
+        let p = puntuar(cfg, db, id).await?;
+        if p.puntos < UMBRAL && !p.muy_sospechoso && aprobar(cfg, db, id, None).await? {
             n += 1;
         }
     }
@@ -595,6 +675,44 @@ mod tests {
         };
         let p = puntuar_datos(&d, "zonalibre.org");
         assert!(p.puntos < UMBRAL, "{p:?}");
+    }
+
+    fn blog(entradas: Vec<&str>) -> Datos {
+        Datos {
+            nombre: "cocinaencasa".into(),
+            titulo: "Cocina en casa".into(),
+            usuario: "marta".into(),
+            nombre_usuario: "Marta".into(),
+            alta_usuario: Some(t(9, 0)),
+            entradas: entradas.into_iter().enumerate().map(|(i, h)| (format!("Receta {i}"), h.to_string(), Some(t(12, i as u32)))).collect(),
+        }
+    }
+
+    #[test]
+    fn siempre_al_mismo_sitio_es_muy_sospechoso() {
+        let d = blog(vec![
+            r#"<p>Hoy lentejas, las compré <a href="https://tienda.ollas-baratas.example/lentejas">aquí</a>.</p>"#,
+            r#"<p>Y para la sopa, <a href="https://www.ollas-baratas.example/sopa">esta olla</a> y <a href='http://ollas-baratas.example/'>más</a>.</p>"#,
+        ]);
+        let p = puntuar_datos(&d, "zonalibre.org");
+        assert_eq!((p.enlaces, p.dominios), (3, 1));
+        assert_eq!(p.principal, Some(("ollas-baratas.example".into(), 3)));
+        assert!(p.muy_sospechoso && p.puntos >= UMBRAL, "{p:?}");
+        assert!(p.motivos.iter().any(|m| m.contains("Los 3 enlaces van a ollas-baratas.example")), "{p:?}");
+    }
+
+    #[test]
+    fn enlaces_variados_o_a_youtube_no() {
+        let d = blog(vec![r#"<a href="https://uno.example/">1</a> <a href="https://dos.example/">2</a> <a href="https://tres.example/">3</a> <a href="https://uno.example/b">4</a>"#]);
+        let p = puntuar_datos(&d, "zonalibre.org");
+        assert_eq!((p.enlaces, p.dominios), (4, 3));
+        assert!(!p.muy_sospechoso);
+        let d = blog(vec![r#"<a href="https://www.youtube.com/a">1</a> <a href="https://youtube.com/b">2</a> <a href="https://m.youtube.com/c">3</a> <a href="https://otro.zonalibre.org/">mío</a>"#]);
+        let p = puntuar_datos(&d, "zonalibre.org");
+        assert_eq!((p.enlaces, p.dominios), (3, 1));
+        assert!(!p.muy_sospechoso, "{p:?}");
+        assert_eq!(dominio_base("www.algo.co.uk"), "algo.co.uk");
+        assert_eq!(dominio_base("tienda.ejemplo.com.es:8080"), "ejemplo.com.es");
     }
 
     #[test]

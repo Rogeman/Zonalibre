@@ -292,6 +292,8 @@ a.compartir-x{font-size:.85em;white-space:nowrap}
 .mis-blogs .dir-movil{display:none;font-size:13px;color:var(--suave);margin-top:2px;overflow-wrap:anywhere}
 @media (max-width:640px){.mis-blogs .col-dir{display:none}.mis-blogs .dir-movil{display:block}.mis-blogs th,.mis-blogs td{padding:9px 8px}.mis-blogs th{font-size:11px}}
 .motivos{margin:4px 0 0;padding-left:18px;font-size:.85em}
+.muy-sospechoso{display:inline-block;margin-top:4px;padding:1px 7px;border-radius:9px;background:#b3261e;color:#fff;font-size:.8em;font-weight:700}
+td.enlaces{white-space:nowrap}
 /* fotos y vídeos en el editor de entradas: botón, zona al arrastrar, marcadores y barras */
 .anadir-medios{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:4px 0 8px}
 .anadir-medios .ayuda{margin:0}

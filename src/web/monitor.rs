@@ -339,7 +339,7 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
 
     page("monitor.html", merge_maps([
         context! {
-            sospechosos => Serde(sospechosos), en_cuarentena => Serde(en_cuarentena), umbral => crate::cuarentena::UMBRAL,
+            sospechosos => Serde(sospechosos), en_cuarentena => Serde(en_cuarentena), umbral => crate::cuarentena::UMBRAL, concentracion => crate::cuarentena::CONCENTRACION, concentracion_min => crate::cuarentena::CONCENTRACION_MIN,
             cuarentena_dias => crate::cuarentena::DIAS, cuarentena_entradas => crate::cuarentena::ENTRADAS,
             ok => &q.ok, ok_blog => &q.blog,
             sin_robots => sin_robots, discos => Serde(super::espacio::para_monitor(st.cfg.clone()).await), copia => Serde(super::espacio::ultima_copia(&st.cfg)),
