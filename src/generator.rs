@@ -512,7 +512,11 @@ async fn og_del_blog(cfg: &Config, blog: &Blog, settings: &Settings, posts: &[&P
         .iter()
         .map(|p| {
             let ruta = post_path(p);
-            let candidatas = og::imagenes(&p.body_html)
+            // las del comienzo y, detrás, las de la continuación (tras «Seguir leyendo»): si el
+            // comienzo no trae ninguna que sirva, la vista previa usa la primera de la continuación
+            let mut todas = og::imagenes(&p.body_html);
+            todas.extend(og::imagenes(p.body_more_html.as_deref().unwrap_or_default()));
+            let candidatas = todas
                 .into_iter()
                 .filter_map(|(src, alt)| {
                     let o = if es_video(&src) {

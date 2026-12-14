@@ -4,7 +4,7 @@
 //! Se meten al escribir cada página (ver `generator::write`), igual en los temas de zonalibre
 //! que en las plantillas de Movable Type, que no tienen un <head> que controlemos.
 //!
-//! La imagen: la primera de la entrada que sirva; si no, la cabecera del blog; si no, la de
+//! La imagen: la primera de la entrada que sirva (del comienzo o, si no, de la continuación); si no, la cabecera del blog; si no, la de
 //! zonalibre (www/img/compartir.jpg). De las imágenes del blog se publica una copia reducida
 //! (/compartir/...jpg: JPEG de menos de 300 KB y 1200 px como mucho), porque WhatsApp no enseña
 //! las grandes.
