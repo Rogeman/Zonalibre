@@ -212,7 +212,28 @@ pub fn sanitize_html(html: &str) -> String {
     for (i, v) in videos.iter().enumerate() {
         s = s.replace(&format!("\u{E000}zlvideo{i}\u{E001}"), v);
     }
-    s
+    calculadoras(&s)
+}
+
+/// La marca [calculadora-sha256] (sola en su párrafo o en medio del texto) pasa a ser una calculadora
+/// de SHA-256: este HTML lo pone zonalibre después de sanear (el saneador quita input y button) y la
+/// hace funcionar templates/blog/calculadora.js, que va en editar.js (los blogs no admiten otros scripts).
+fn calculadoras(html: &str) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    if !html.contains("calculadora") {
+        return html.to_string();
+    }
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)<p>\s*\[calculadora[- ]sha-?256\]\s*</p>|\[calculadora[- ]sha-?256\]").unwrap());
+    const CALC: &str = concat!(
+        r#"<div data-zl-sha256 style="margin:1em 0;padding:.8em 1em;border:1px solid rgba(128,128,128,.45);border-radius:8px">"#,
+        r#"<p style="margin:0 0 .5em"><strong>Calculadora SHA-256</strong> <small>(se calcula en tu navegador: el texto no sale de él)</small></p>"#,
+        r#"<input type="text" aria-label="Texto del que calcular el SHA-256" placeholder="piedra-murciélago42" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;box-sizing:border-box;font:inherit;padding:.4em">"#,
+        r#"<p data-hash style="margin:.5em 0 0;font-family:monospace;word-break:break-all">Escribe arriba y aquí saldrá el hash (hace falta JavaScript).</p>"#,
+        r#"<button type="button" data-copiar hidden style="margin-top:.5em;font:inherit;cursor:pointer">Copiar hash</button>"#,
+        "</div>"
+    );
+    re.replace_all(html, CALC).into_owned()
 }
 
 /// <video> sin poster: preload="metadata" y src con #t=0.001, para que Safari en iOS cargue y muestre el
@@ -713,5 +734,21 @@ mod tests_enlaces_de_video {
         let h = sanitize_html("<p>https://youtu.be/dQw4w9WgXcQ</p><p>https://vimeo.com/76979871</p>");
         assert!(h.contains(nc) && h.contains("player.vimeo.com/video/76979871?dnt=1"), "{h}");
         assert_eq!(sanitize_html(&h), h);
+    }
+}
+
+#[cfg(test)]
+mod tests_calculadora {
+    use super::*;
+    #[test]
+    fn marca_de_calculadora() {
+        let h = post_html("markdown", "Prueba:\n\n[calculadora-sha256]\n\nFin");
+        assert!(h.contains("<div data-zl-sha256"), "{h}");
+        assert!(!h.contains("<p><div"), "{h}");
+        assert!(h.contains("<input type=\"text\""));
+        // quien escribe no puede meter sus propios input/button/script
+        let h = post_html("html", "<input data-zl-sha256><button onclick=x>b</button><script>x</script>");
+        assert!(!h.contains("<input") && !h.contains("<button") && !h.contains("<script"), "{h}");
+        assert_eq!(post_html("markdown", "sin marca"), "<p>sin marca</p>\n");
     }
 }
