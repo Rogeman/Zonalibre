@@ -28,14 +28,17 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// editar.js y, en el mismo fichero, comentar.js (comentar dentro de la propia entrada, ver
-/// web/comments.rs) y calculadora.js (la calculadora de SHA-256 de las entradas, ver render.rs):
+/// web/comments.rs) calculadora.js y diapositivas.js (la calculadora de SHA-256 y el pase de diapositivas de
+/// las entradas, ver render.rs):
 /// así las páginas llevan un solo <script> del panel.
 pub const JS: &str = concat!(
     include_str!("../../templates/blog/editar.js"),
     "\n",
     include_str!("../../templates/blog/comentar.js"),
     "\n",
-    include_str!("../../templates/blog/calculadora.js")
+    include_str!("../../templates/blog/calculadora.js"),
+    "\n",
+    include_str!("../../templates/blog/diapositivas.js")
 );
 
 /// Ruta del JS en el panel, con su versión (cambia con el contenido)

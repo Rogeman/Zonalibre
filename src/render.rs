@@ -212,7 +212,28 @@ pub fn sanitize_html(html: &str) -> String {
     for (i, v) in videos.iter().enumerate() {
         s = s.replace(&format!("\u{E000}zlvideo{i}\u{E001}"), v);
     }
-    calculadoras(&s)
+    diapositivas(&calculadoras(&s))
+}
+
+/// Pase de diapositivas: lo que va entre los párrafos [diapositivas] y [/diapositivas] (en markdown,
+/// cada uno solo en su línea) queda en un <div data-zl-diapositivas>, y templates/blog/diapositivas.js
+/// (en editar.js) enseña sus bloques de uno en uno con botones para ir adelante y atrás. Sin
+/// JavaScript se ven todos seguidos. Si lo de dentro no es HTML bien cerrado, se deja como estaba.
+fn diapositivas(html: &str) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    if !html.contains("[/diapositivas]") {
+        return html.to_string();
+    }
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?is)<p>\s*\[diapositivas\]\s*</p>(.*?)<p>\s*\[/diapositivas\]\s*</p>").unwrap());
+    re.replace_all(html, |c: &regex::Captures| {
+        let dentro = c[1].trim();
+        if dentro.is_empty() || sanitize_html_sin_videos(dentro) != dentro {
+            return c[0].to_string();
+        }
+        format!("<div data-zl-diapositivas style=\"margin:1em 0\">\n{dentro}\n</div>")
+    })
+    .into_owned()
 }
 
 /// La marca [calculadora-sha256] (sola en su párrafo o en medio del texto) pasa a ser una calculadora
@@ -750,5 +771,20 @@ mod tests_calculadora {
         let h = post_html("html", "<input data-zl-sha256><button onclick=x>b</button><script>x</script>");
         assert!(!h.contains("<input") && !h.contains("<button") && !h.contains("<script"), "{h}");
         assert_eq!(post_html("markdown", "sin marca"), "<p>sin marca</p>\n");
+    }
+}
+
+#[cfg(test)]
+mod tests_diapositivas {
+    use super::*;
+    #[test]
+    fn pase_de_diapositivas() {
+        let h = post_html("markdown", "Antes\n\n[diapositivas]\n\n![a](https://x.org/a.png)\n\n![b](https://x.org/b.png)\n\n[/diapositivas]\n\nDespués");
+        assert!(h.contains("<div data-zl-diapositivas"), "{h}");
+        assert!(!h.contains("[diapositivas]") && !h.contains("[/diapositivas]"), "{h}");
+        assert_eq!(h.matches("<img").count(), 2);
+        // mal cerrado (empieza dentro de una cita y acaba fuera): se queda como texto
+        let h = post_html("markdown", "> [diapositivas]\n>\n> ![a](https://x.org/a.png)\n\n[/diapositivas]");
+        assert!(!h.contains("data-zl-diapositivas"), "{h}");
     }
 }
