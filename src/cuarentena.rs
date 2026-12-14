@@ -221,7 +221,7 @@ pub fn dominio_base(host: &str) -> String {
 }
 
 /// Dominio de cada enlace de fuera de un trozo de HTML (con repetidos, en orden)
-fn enlaces_externos(html: &str, base_domain: &str) -> Vec<String> {
+pub fn enlaces_externos(html: &str, base_domain: &str) -> Vec<String> {
     let (a, href, _, _) = re_a();
     let mut out = Vec::new();
     for c in a.find_iter(html) {
@@ -254,6 +254,39 @@ fn hosts_externos(html: &str, base_domain: &str) -> BTreeSet<String> {
     out
 }
 
+/// Enlaces a fuera de unas entradas: cuántos, a cuántos dominios y si casi todos van al mismo
+#[derive(Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Enlaces {
+    pub enlaces: usize,
+    pub dominios: usize,
+    /// dominio al que más enlaza y cuántas veces
+    pub principal: Option<(String, usize)>,
+    pub muy_sospechoso: bool,
+}
+
+impl Enlaces {
+    pub fn de<'a>(htmls: impl IntoIterator<Item = &'a str>, base_domain: &str) -> Enlaces {
+        let mut cuenta: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        let mut enlaces = 0;
+        for h in htmls {
+            for dom in enlaces_externos(h, base_domain) {
+                *cuenta.entry(dom).or_default() += 1;
+                enlaces += 1;
+            }
+        }
+        let principal = cuenta.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|(d, n)| (d.clone(), *n));
+        let muy_sospechoso = principal
+            .as_ref()
+            .is_some_and(|(dom, veces)| enlaces >= CONCENTRACION_MIN && veces * 100 >= enlaces * CONCENTRACION && !COMUNES.contains(&dom.as_str()));
+        Enlaces { enlaces, dominios: cuenta.len(), principal, muy_sospechoso }
+    }
+
+    /// % de los enlaces que se lleva el dominio principal
+    pub fn pct(&self) -> usize {
+        self.principal.as_ref().map(|(_, n)| n * 100 / self.enlaces.max(1)).unwrap_or(0)
+    }
+}
+
 /// Puntúa un blog. Señales (puntos):
 /// - pocas entradas (1 a 3), todas cortas (< 800 letras) y con enlaces a fuera: 2
 /// - texto comercial («About X», best, buy, casino, crypto, CBD, préstamos...): 2
@@ -274,17 +307,10 @@ pub fn puntuar_datos(d: &Datos, base_domain: &str) -> Puntos {
     let lista = |v: &BTreeSet<String>| v.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
 
     // cuántos enlaces pone y a cuántos dominios distintos
-    let todos: Vec<String> = d.entradas.iter().flat_map(|(_, h, _)| enlaces_externos(h, base_domain)).collect();
-    let mut cuenta: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
-    for dom in &todos {
-        *cuenta.entry(dom.as_str()).or_default() += 1;
-    }
-    p.enlaces = todos.len();
-    p.dominios = cuenta.len();
-    p.principal = cuenta.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|(d, n)| (d.to_string(), *n));
+    let e = Enlaces::de(d.entradas.iter().map(|(_, h, _)| h.as_str()), base_domain);
+    (p.enlaces, p.dominios, p.principal, p.muy_sospechoso) = (e.enlaces, e.dominios, e.principal.clone(), e.muy_sospechoso);
     if let Some((dom, veces)) = &p.principal {
-        if p.enlaces >= CONCENTRACION_MIN && veces * 100 >= p.enlaces * CONCENTRACION && !COMUNES.contains(&dom.as_str()) {
-            p.muy_sospechoso = true;
+        if p.muy_sospechoso {
             p.puntos += UMBRAL;
             let que = if *veces == p.enlaces { format!("Los {} enlaces van a {dom}", p.enlaces) } else { format!("{veces} de {} enlaces van a {dom}", p.enlaces) };
             p.motivos.push(format!("Muy sospechoso: {que}"));

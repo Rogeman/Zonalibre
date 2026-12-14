@@ -9,6 +9,7 @@ mod cdn;
 mod config;
 mod cuarentena;
 mod db;
+mod enlaces;
 mod feeds;
 mod galerias;
 mod generator;

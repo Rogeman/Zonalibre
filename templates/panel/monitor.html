@@ -66,6 +66,45 @@
   {% else %}<p class="vacio">Ninguno.</p>{% endif %}
 </div>
 
+{% macro fila_enlaces(b, borrar) %}
+  <tr>
+    <td><a href="{{ b.url }}/" target="_blank" rel="noopener">{{ b.nombre }}</a>{% if b.cuarentena %} <span class="ayuda">· en cuarentena</span>{% endif %}<br><span class="ayuda">{{ b.titulo }}</span></td>
+    <td class="n">{{ b.vistas }}</td>
+    <td class="n"><b>{{ b.enlaces }}</b></td>
+    <td class="n">{{ b.dominios }}</td>
+    <td>{% if b.principal %}{{ b.principal }} <span class="ayuda">· {{ b.pct }} %</span>{% endif %}{% if b.muy_sospechoso %}<br><span class="muy-sospechoso">Muy sospechoso</span>{% endif %}</td>
+    {% if borrar %}<td>
+      <form method="post" action="/admin/blogs/{{ b.nombre }}/spam" class="borrar-spam" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="text" name="confirmar" required placeholder="escribe {{ b.nombre }}" pattern="{{ b.nombre }}" aria-label="Escribe {{ b.nombre }} para confirmar" autocomplete="off" style="max-width:150px">
+        <button type="submit" class="peligro">Borrar como spam</button>
+      </form>
+    </td>{% endif %}
+  </tr>
+{% endmacro %}
+<div class="carta" id="enlaces">
+  <h2 style="margin-top:0">Enlaces a fuera de todos los blogs</h2>
+  {% if todos %}
+  <p class="ayuda">Las últimas {{ todos_entradas }} entradas publicadas de cada blog, aprobados incluidos. Recorridos {{ todos.blogs }} blogs {{ todos_hace }} (cada 6 horas; tardó {{ todos.tardo_s }} s): {{ todos.con_enlaces }} enlazan a fuera, {{ todos.enlaces }} enlaces en total. Solo se muestra: a los ya aprobados no se les cambia nada.</p>
+  <h3>Muy sospechosos ({{ todos.n_muy }})</h3>
+  <p class="ayuda">{{ concentracion_min }} enlaces o más y el {{ concentracion }} % o más al mismo dominio (sin contar YouTube, Wikipedia ni redes sociales).</p>
+  {% if todos.muy %}
+  <table class="lista">
+    <tr><th>Blog</th><th class="n">Entradas</th><th class="n">Enlaces</th><th class="n">Dominios</th><th>Dominio principal</th><th></th></tr>
+    {% for b in todos.muy %}{{ fila_enlaces(b, true) }}{% endfor %}
+  </table>
+  {% if todos.n_muy > todos.muy|length %}<p class="ayuda">Y {{ todos.n_muy - todos.muy|length }} más.</p>{% endif %}
+  {% else %}<p class="vacio">Ninguno.</p>{% endif %}
+  <h3>Los que más enlazan</h3>
+  {% if todos.top %}
+  <table class="lista">
+    <tr><th>Blog</th><th class="n">Entradas</th><th class="n">Enlaces</th><th class="n">Dominios</th><th>Dominio principal</th></tr>
+    {% for b in todos.top %}{{ fila_enlaces(b, false) }}{% endfor %}
+  </table>
+  {% else %}<p class="vacio">Ninguno enlaza a fuera.</p>{% endif %}
+  {% else %}<p class="vacio">Todavía no se han recorrido todos los blogs: se hace a los 3 minutos de arrancar y luego cada 6 horas.</p>{% endif %}
+</div>
+
 <div class="carta">
   <h2 style="margin-top:0">Disco del servidor <a class="ayuda" href="/admin/espacio">qué ocupa cada blog →</a></h2>
   {% for d in discos %}

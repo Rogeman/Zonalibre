@@ -171,6 +171,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
     monitor::arrancar(state.clone());
     // blogs en cuarentena que ya cumplen: fuera de ella solos (ver cuarentena.rs)
     crate::cuarentena::arrancar(state.cfg.clone(), state.db.clone());
+    crate::enlaces::arrancar(state.cfg.clone(), state.db.clone());
     // entradas programadas a las que ya les llegó la hora: se publican solas (ver programadas.rs)
     crate::programadas::arrancar(state.cfg.clone(), state.db.clone());
     // vídeos del editor que se quedaron a medio preparar (ver medios.rs)
