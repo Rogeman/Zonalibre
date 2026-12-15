@@ -33,7 +33,7 @@
     <td><a href="{{ b.url }}/" target="_blank" rel="noopener">{{ b.nombre }}</a><br><span class="ayuda">{{ b.titulo }}</span></td>
     <td>{{ b.dueno or "—" }}<br><span class="ayuda">{{ b.creado }}</span></td>
     <td>{{ b.entradas }}</td>
-    <td class="enlaces">{% if b.enlaces %}<b>{{ b.enlaces }}</b> enlace{% if b.enlaces != 1 %}s{% endif %}<br><span class="ayuda">{{ b.dominios }} dominio{% if b.dominios != 1 %}s{% endif %} distinto{% if b.dominios != 1 %}s{% endif %}</span>{% if b.principal and b.dominios > 1 %}<br><span class="ayuda">{{ b.principal[2] }} % a {{ b.principal[0] }}</span>{% elif b.principal %}<br><span class="ayuda">{{ b.principal[0] }}</span>{% endif %}{% if b.muy_sospechoso %}<br><span class="muy-sospechoso">Muy sospechoso</span>{% endif %}{% else %}<span class="ayuda">Ninguno</span>{% endif %}</td>
+    <td class="enlaces">{% if b.enlaces %}<b>{{ b.enlaces }}</b> enlace{% if b.enlaces != 1 %}s{% endif %}<br><span class="ayuda">{{ b.dominios }} dominio{% if b.dominios != 1 %}s{% endif %} distinto{% if b.dominios != 1 %}s{% endif %}</span>{% if b.principal and b.dominios > 1 %}<br><span class="ayuda">{{ b.principal[2] }} % a {{ b.principal[0] }}</span>{% elif b.principal %}<br><span class="ayuda">{{ b.principal[0] }}</span>{% endif %}{% else %}<span class="ayuda">Ninguno</span>{% endif %}</td>
     <td><strong>{{ b.puntos }}</strong>{% if b.motivos %}<ul class="motivos">{% for m in b.motivos %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}</td>
     <td>
       <form method="post" action="/admin/blogs/{{ b.nombre }}/aprobar" style="margin:0 0 6px">
@@ -49,7 +49,7 @@
 {% endmacro %}
 <div class="carta" id="cuarentena">
   <h2 style="margin-top:0">Blogs sospechosos{% if sospechosos %} ({{ sospechosos|length }}){% endif %}</h2>
-  <p class="ayuda">Blogs nuevos en cuarentena que parecen spam ({{ umbral }} puntos o más): no salen en la portada ni en los buscadores y no se aprueban solos. Si {{ concentracion }} % o más de sus enlaces a fuera (con {{ concentracion_min }} o más) van al mismo dominio, sale como «muy sospechoso» (no cuentan YouTube, Wikipedia ni redes sociales). «Borrar como spam» guarda una copia, borra el blog, desactiva la cuenta del dueño (si no tiene otros blogs) y veta su email.</p>
+  <p class="ayuda">Blogs nuevos en cuarentena que parecen spam ({{ umbral }} puntos o más): no salen en la portada ni en los buscadores y no se aprueban solos. La puntuación suma señales: a qué enlazan (sitios comerciales, su propio nombre), cómo (el mismo texto de enlace con palabras clave, casi todo a un dominio comercial), el contenido, el ritmo al publicar y el alta (email de usar y tirar, varias cuentas desde la misma IP). Enlazar a fuera, sin más, no suma. «Borrar como spam» guarda una copia, borra el blog, desactiva la cuenta del dueño (si no tiene otros blogs) y veta su email.</p>
   {% if sospechosos %}
   <table class="lista">
     <tr><th>Blog</th><th>Dueño · creado</th><th>Entradas</th><th>Enlaces a fuera</th><th>Puntos y motivo</th><th></th></tr>
@@ -66,13 +66,12 @@
   {% else %}<p class="vacio">Ninguno.</p>{% endif %}
 </div>
 
-{% macro fila_enlaces(b, borrar) %}
+{% macro fila_revision(b, borrar) %}
   <tr>
     <td><a href="{{ b.url }}/" target="_blank" rel="noopener">{{ b.nombre }}</a>{% if b.cuarentena %} <span class="ayuda">· en cuarentena</span>{% endif %}<br><span class="ayuda">{{ b.titulo }}</span></td>
     <td class="n">{{ b.vistas }}</td>
-    <td class="n"><b>{{ b.enlaces }}</b></td>
-    <td class="n">{{ b.dominios }}</td>
-    <td>{% if b.principal %}{{ b.principal }} <span class="ayuda">· {{ b.pct }} %</span>{% endif %}{% if b.muy_sospechoso %}<br><span class="muy-sospechoso">Muy sospechoso</span>{% endif %}</td>
+    <td class="enlaces">{% if b.enlaces %}{{ b.enlaces }} · {{ b.dominios }} dom.{% if b.principal %}<br><span class="ayuda">{{ b.pct }} % a {{ b.principal }}</span>{% endif %}{% else %}<span class="ayuda">ninguno</span>{% endif %}</td>
+    <td><strong>{{ b.puntos }}</strong>{% if b.motivos %}<ul class="motivos">{% for m in b.motivos %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}</td>
     {% if borrar %}<td>
       <form method="post" action="/admin/blogs/{{ b.nombre }}/spam" class="borrar-spam" style="margin:0">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -82,27 +81,26 @@
     </td>{% endif %}
   </tr>
 {% endmacro %}
-<div class="carta" id="enlaces">
-  <h2 style="margin-top:0">Enlaces a fuera de todos los blogs</h2>
+<div class="carta" id="revision">
+  <h2 style="margin-top:0">Posibles blogs de spam entre todos los blogs</h2>
   {% if todos %}
-  <p class="ayuda">Las últimas {{ todos_entradas }} entradas publicadas de cada blog, aprobados incluidos. Recorridos {{ todos.blogs }} blogs {{ todos_hace }} (cada 6 horas; tardó {{ todos.tardo_s }} s): {{ todos.con_enlaces }} enlazan a fuera, {{ todos.enlaces }} enlaces en total. Solo se muestra: a los ya aprobados no se les cambia nada.</p>
-  <h3>Muy sospechosos ({{ todos.n_muy }})</h3>
-  <p class="ayuda">{{ concentracion_min }} enlaces o más y el {{ concentracion }} % o más al mismo dominio (sin contar YouTube, Wikipedia ni redes sociales).</p>
-  {% if todos.muy %}
+  <p class="ayuda">La misma puntuación que en la cuarentena, aplicada a todos los blogs (aprobados y antiguos incluidos) con sus últimas {{ todos_entradas }} entradas. Recorridos {{ todos.blogs }} blogs {{ todos_hace }} (cada 6 horas; tardó {{ todos.tardo_s }} s). Solo se muestra: a los ya aprobados no se les cambia nada. Míralos antes de borrar: es una pista, no una prueba.</p>
+  <h3>Sospechosos ({{ todos.n_sospechosos }}) <span class="ayuda">{{ umbral }} puntos o más</span></h3>
+  {% if todos.sospechosos %}
   <table class="lista">
-    <tr><th>Blog</th><th class="n">Entradas</th><th class="n">Enlaces</th><th class="n">Dominios</th><th>Dominio principal</th><th></th></tr>
-    {% for b in todos.muy %}{{ fila_enlaces(b, true) }}{% endfor %}
+    <tr><th>Blog</th><th class="n">Entradas</th><th>Enlaces a fuera</th><th>Puntos y motivo</th><th></th></tr>
+    {% for b in todos.sospechosos %}{{ fila_revision(b, true) }}{% endfor %}
   </table>
-  {% if todos.n_muy > todos.muy|length %}<p class="ayuda">Y {{ todos.n_muy - todos.muy|length }} más.</p>{% endif %}
+  {% if todos.n_sospechosos > todos.sospechosos|length %}<p class="ayuda">Y {{ todos.n_sospechosos - todos.sospechosos|length }} más.</p>{% endif %}
   {% else %}<p class="vacio">Ninguno.</p>{% endif %}
-  <h3>Los que más enlazan</h3>
-  {% if todos.top %}
+  <h3>A vigilar ({{ todos.n_vigilar }}) <span class="ayuda">{{ vigilar }} o {{ umbral - 1 }} puntos{% if todos.n_vigilar > todos.vigilar|length %}; los {{ todos.vigilar|length }} con más{% endif %}</span></h3>
+  {% if todos.vigilar %}
   <table class="lista">
-    <tr><th>Blog</th><th class="n">Entradas</th><th class="n">Enlaces</th><th class="n">Dominios</th><th>Dominio principal</th></tr>
-    {% for b in todos.top %}{{ fila_enlaces(b, false) }}{% endfor %}
+    <tr><th>Blog</th><th class="n">Entradas</th><th>Enlaces a fuera</th><th>Puntos y motivo</th></tr>
+    {% for b in todos.vigilar %}{{ fila_revision(b, false) }}{% endfor %}
   </table>
-  {% else %}<p class="vacio">Ninguno enlaza a fuera.</p>{% endif %}
-  {% else %}<p class="vacio">Todavía no se han recorrido todos los blogs: se hace a los 3 minutos de arrancar y luego cada 6 horas.</p>{% endif %}
+  {% else %}<p class="vacio">Ninguno.</p>{% endif %}
+  {% else %}<p class="vacio">Todavía no se han revisado todos los blogs: se hace a los 3 minutos de arrancar y luego cada 6 horas.</p>{% endif %}
 </div>
 
 <div class="carta">
