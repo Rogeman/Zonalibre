@@ -1,0 +1,32 @@
+# Democracywatch (https://zonalibre.org/esdemocracia/): web en Python (solo biblioteca estándar)
+# que lee la base SQLite que claudiobox le manda (democracywatch-recibir). Apache le pasa
+# /esdemocracia/ por proxy (apache-esdemocracia.conf). Instalar en /etc/systemd/system/.
+[Unit]
+Description=Democracywatch web (zonalibre.org/esdemocracia)
+After=network.target
+
+[Service]
+User=democracywatch
+Group=democracywatch
+WorkingDirectory=/opt/democracywatch
+ExecStart=/usr/bin/python3 /opt/democracywatch/web/server.py
+Environment=DW_WEB_HOST=127.0.0.1 DW_WEB_PORT=8095 DW_PUBLICO=1 PYTHONDONTWRITEBYTECODE=1
+Restart=on-failure
+RestartSec=5
+# Que nunca pueda ahogar a los blogs:
+MemoryHigh=400M
+MemoryMax=600M
+CPUQuota=100%
+Nice=10
+# Solo lectura: la base la cambia únicamente democracywatch-recibir
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target
