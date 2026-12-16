@@ -8,6 +8,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 SSH="ssh -T -i $HOME/.ssh/democracywatch_publicar -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30"
 SERV=democracywatch@zonalibre.org
+# un solo envío a la vez (el cron y un --ya a mano chocaban): el cron se salta la hora, --ya espera
+exec 9>/tmp/democracywatch-publicar.lock
+if [ "${1:-}" = "--ya" ]; then flock 9; else flock -n 9 || exit 0; fi
 MARCA=logs/publicado.marca
 T=$(mktemp -d "$PWD/data/.publicar.XXXXXX")  # /tmp es tmpfs y no cabe la base
 trap 'rm -rf "$T"' EXIT

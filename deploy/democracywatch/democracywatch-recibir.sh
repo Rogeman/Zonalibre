@@ -7,6 +7,7 @@
 set -euo pipefail
 D=/opt/democracywatch
 E=$D/entrante
+exec 9>"$D/.recibir.lock"; flock 9   # dos envíos a la vez no pueden pisarse la carpeta entrante
 rm -rf "$E"; mkdir -p "$E"
 # como mucho 8 GB descomprimidos, por si acaso
 zstd -dc | head -c 8000000000 | tar -x -C "$E" --no-same-owner --no-same-permissions data/democracywatch.db web
