@@ -14,8 +14,8 @@ Environment=DW_WEB_HOST=127.0.0.1 DW_WEB_PORT=8095 DW_PUBLICO=1 PYTHONDONTWRITEB
 Restart=on-failure
 RestartSec=5
 # Que nunca pueda ahogar a los blogs:
-MemoryHigh=400M
-MemoryMax=600M
+MemoryHigh=1000M
+MemoryMax=1500M
 CPUQuota=100%
 Nice=10
 # Solo lectura: la base la cambia únicamente democracywatch-recibir
