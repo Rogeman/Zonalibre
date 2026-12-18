@@ -289,6 +289,9 @@ pub struct Settings {
     pub scroll_continuo: bool,
     /// Cuántas personas distintas han leído cada entrada («134 lectores», ver web/lectores.rs)
     pub lectores: bool,
+    /// Icono de la pestaña (favicon): una imagen del blog (imagenes/AAAA/MM/x.png) o un
+    /// `data:image/...;base64,...` (svg, png o ico). Vacío: sin icono, como siempre.
+    pub favicon: String,
 }
 
 pub const LATERALES: &[(&str, &str)] = &[("derecha", "A la derecha"), ("izquierda", "A la izquierda"), ("ninguna", "Sin columna")];
@@ -315,7 +318,28 @@ pub fn ruta_imagen_valida(p: &str) -> bool {
     p.starts_with("imagenes/") && !p.contains("..") && p.len() < 250 && p.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
 }
 
+/// ¿Vale como favicon? Una imagen del blog o un data URI en base64 de svg, png o ico (como mucho
+/// 20 KB, solo caracteres de base64: nada que pueda salirse del atributo).
+pub fn favicon_valido(f: &str) -> bool {
+    if ruta_imagen_valida(f) {
+        return true;
+    }
+    ["data:image/svg+xml;base64,", "data:image/png;base64,", "data:image/x-icon;base64,", "data:image/vnd.microsoft.icon;base64,"].iter().any(|pre| {
+        f.strip_prefix(pre).is_some_and(|b| !b.is_empty() && f.len() <= 20_000 && b.chars().all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c)))
+    })
+}
+
 impl Settings {
+    /// El href del favicon (None: el blog no tiene)
+    pub fn favicon_href(&self) -> Option<String> {
+        if !favicon_valido(&self.favicon) {
+            None
+        } else if self.favicon.starts_with("data:") {
+            Some(self.favicon.clone())
+        } else {
+            Some(format!("/{}", self.favicon))
+        }
+    }
     pub fn parse(json: &str) -> Self {
         let mut s: Settings = serde_json::from_str(json).unwrap_or_default();
         if json.trim() == "{}" || json.trim().is_empty() {
@@ -348,6 +372,9 @@ impl Settings {
         }
         if !ruta_imagen_valida(&self.cabecera_imagen) {
             self.cabecera_imagen.clear();
+        }
+        if !favicon_valido(&self.favicon) {
+            self.favicon.clear();
         }
         if crate::texturas::estilo(&self.cabecera_estilo).is_none() {
             self.cabecera_estilo.clear();
@@ -484,6 +511,20 @@ mod tests {
         assert_eq!(Settings::parse(r#"{"sidebar":false}"#).lateral_pos(), "ninguna");
         assert_eq!(Settings::parse("{}").lateral_pos(), "derecha");
         assert_eq!(Settings::parse(r#"{"sidebar":true,"lateral":"izquierda"}"#).lateral_pos(), "izquierda");
+    }
+
+    #[test]
+    fn favicon_solo_imagen_del_blog_o_data_uri() {
+        assert_eq!(Settings::parse("{}").favicon_href(), None);
+        assert_eq!(Settings::parse(r#"{"favicon":"imagenes/2026/12/icono.png"}"#).favicon_href().as_deref(), Some("/imagenes/2026/12/icono.png"));
+        let svg = "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=";
+        assert_eq!(Settings::parse(&format!(r#"{{"favicon":"{svg}"}}"#)).favicon_href().as_deref(), Some(svg));
+        for malo in ["../../etc/passwd", "https://otro.sitio/x.ico", "data:image/svg+xml,<svg onload=x>", "data:image/svg+xml;base64,\"><script>", "data:text/html;base64,PGI+"] {
+            let mut s = Settings { favicon: malo.into(), ..Default::default() };
+            assert_eq!(s.favicon_href(), None, "{malo}");
+            s.normalizar();
+            assert!(s.favicon.is_empty());
+        }
     }
 
     #[test]

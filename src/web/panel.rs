@@ -1309,6 +1309,8 @@ pub(super) async fn ajustes_del_form(st: &AppState, blog: &Blog, f: &AppearanceF
         posts_per_page: f.por_pagina,
         scroll_continuo: f.scroll_continuo.is_some(),
         lectores: f.lectores.is_some(),
+        // no está en el formulario: se queda el que hubiera
+        favicon: old.favicon.clone(),
     };
     settings.normalizar();
     Ok((tema, settings))

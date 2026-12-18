@@ -406,6 +406,7 @@ fn contexto_base(cfg: &Config, blog: &Blog, settings: &Settings, views: &[PostVi
         recent => Serde(recent),
         home_url => home_url,
         lateral => settings.lateral_pos(),
+        favicon => settings.favicon_href(),
         categorias => Serde(cats.iter().filter(|c| c.n > 0).map(|c| CatLink { name: c.name.clone(), url: categoria_path(&c.slug), n: c.n }).collect::<Vec<_>>()),
     }
 }
