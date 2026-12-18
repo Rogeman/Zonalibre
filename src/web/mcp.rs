@@ -219,10 +219,15 @@ fn herramientas(a: &Agente) -> Vec<Value> {
     estilos_cabecera.extend(crate::texturas::ESTILOS.iter().map(|e| e.id));
     let mut v = vec![
         h("ver_blog", "Ver el blog", "Datos del blog: título, URL, número de entradas y comentarios pendientes, y qué permite este token.", json!({}), &[], true),
-        h("ver_visitas", "Ver visitas", "Páginas vistas y visitantes por día del blog, y sus páginas más vistas.", json!({
-            "dias": { "type": "integer", "minimum": 1, "maximum": 90, "description": "Días hacia atrás (por defecto 14)" }
-        }), &[], true),
     ];
+    // a quien administra zonalibre se le ofrecen también las visitas de todo el sitio
+    let mut props_visitas = json!({
+        "dias": { "type": "integer", "minimum": 1, "maximum": 90, "description": "Días hacia atrás (por defecto 14)" }
+    });
+    if a.user.is_admin {
+        props_visitas["todo_el_sitio"] = json!({ "type": "boolean", "description": "Solo administradores: visitas de todo zonalibre (todos los blogs juntos) y los blogs y páginas más vistos" });
+    }
+    v.insert(1, h("ver_visitas", "Ver visitas", "Páginas vistas y visitantes por día del blog, y sus páginas más vistas.", props_visitas, &[], true));
     if a.puede("entradas") {
         v.push(h("listar_entradas", "Listar entradas", "Entradas del blog, de la más nueva a la más antigua.", json!({
             "estado": { "type": "string", "enum": ["todas", "publicadas", "programadas", "borradores"], "description": "Por defecto, todas" },
@@ -329,6 +334,40 @@ fn herramientas(a: &Agente) -> Vec<Value> {
     v
 }
 
+/// Visitas de todo zonalibre desde el día siguiente a `antes` (para administradores). Como el
+/// monitor con «Ocultar robots»: personas que pidieron la baliza, sin los robots disfrazados
+/// (visitas::sql_sin_disfrazados). Visitantes = huellas distintas en todo el sitio ese día (el
+/// monitor suma los de cada blog, así que allí alguien que lee dos blogs cuenta dos veces).
+/// Las páginas más vistas salen de visit_pages, que no distingue disfrazados (igual que el monitor).
+async fn visitas_del_sitio(st: &AppState, antes: chrono::NaiveDate) -> Result<Value, Fallo> {
+    let nd = crate::visitas::sql_sin_disfrazados();
+    let dias: Vec<(chrono::NaiveDate, Option<i64>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT day, CAST(SUM(views) AS SIGNED), COUNT(DISTINCT vhash) FROM visit_visitors WHERE day > ? AND views > 0 AND {nd} GROUP BY day ORDER BY day"
+    )))
+    .bind(antes)
+    .bind(antes)
+    .fetch_all(&st.db)
+    .await?;
+    let blogs: Vec<(String, Option<i64>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT blog, CAST(SUM(views) AS SIGNED), COUNT(DISTINCT vhash) FROM visit_visitors WHERE day > ? AND views > 0 AND {nd} GROUP BY blog ORDER BY 2 DESC LIMIT 10"
+    )))
+    .bind(antes)
+    .bind(antes)
+    .fetch_all(&st.db)
+    .await?;
+    let paginas: Vec<(String, String, Option<i64>)> =
+        sqlx::query_as("SELECT blog, path, CAST(SUM(views) AS SIGNED) FROM visit_pages WHERE day > ? GROUP BY blog, path ORDER BY 3 DESC LIMIT 10")
+            .bind(antes)
+            .fetch_all(&st.db)
+            .await?;
+    Ok(json!({
+        "por_dia": dias.iter().map(|f| json!({ "dia": f.0.to_string(), "paginas_vistas": f.1.unwrap_or(0), "visitantes": f.2 })).collect::<Vec<_>>(),
+        "blogs_mas_vistos": blogs.iter().map(|f| json!({ "blog": f.0, "url": st.cfg.blog_url(&f.0), "paginas_vistas": f.1.unwrap_or(0), "visitantes": f.2 })).collect::<Vec<_>>(),
+        "paginas_mas_vistas": paginas.iter().map(|p| json!({ "blog": p.0, "ruta": p.1, "vistas": p.2.unwrap_or(0) })).collect::<Vec<_>>(),
+        "nota": "Todo zonalibre. Sin robots ni robots disfrazados (los que leen muchos blogs o páginas en un día). Visitantes de un día = personas distintas en todo el sitio; los de cada blog en el periodo, personas distintas en ese blog. Datos del log del servidor, que se lee cada pocos minutos.",
+    }))
+}
+
 fn s<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
     a.get(k).and_then(Value::as_str)
 }
@@ -388,6 +427,12 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
         "ver_visitas" => {
             let dias = n(x, "dias").unwrap_or(14).clamp(1, 90);
             let hoy = db::now().date();
+            if b(x, "todo_el_sitio") == Some(true) {
+                if !a.user.is_admin {
+                    return fallo("todo_el_sitio solo está disponible para administradores de zonalibre.");
+                }
+                return visitas_del_sitio(st, hoy - chrono::Duration::days(dias)).await;
+            }
             let filas: Vec<(chrono::NaiveDate, i64, i64)> = sqlx::query_as(
                 "SELECT day, CAST(views AS SIGNED), CAST(visitors AS SIGNED) FROM visit_days WHERE blog = ? AND day > ? ORDER BY day",
             )
