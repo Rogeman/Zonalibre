@@ -481,3 +481,21 @@ impl RateLimiter {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn plantillas_del_panel_compilan() {
+        // add_template hace unwrap: una plantilla rota saldría aquí y no en producción
+        let e = super::panel_env();
+        assert!(e.get_template("appearance.html").is_ok());
+        // la comprobación del favicon en Aspecto (data URI o imagen del blog)
+        let html = |f: &str| {
+            e.render_str(r#"{% if settings.favicon and settings.favicon[:5] == "data:" %}data{% elif settings.favicon %}img{% else %}nada{% endif %}"#, minijinja::context! { settings => minijinja::context! { favicon => f } })
+                .unwrap()
+        };
+        assert_eq!(html("data:image/png;base64,AAAA"), "data");
+        assert_eq!(html("imagenes/2026/12/i.png"), "img");
+        assert_eq!(html(""), "nada");
+    }
+}

@@ -1235,6 +1235,9 @@ pub struct AppearanceForm {
     cabecera_imagen: String,
     #[serde(default)]
     cabecera_estilo: String,
+    /// icono de la pestaña: una imagen del blog, vacío = sin icono. Sin el campo (None), el que hubiera
+    #[serde(default)]
+    favicon: Option<String>,
     #[serde(default)]
     cabecera_alto: u32,
     #[serde(default)]
@@ -1287,6 +1290,12 @@ pub(super) async fn ajustes_del_form(st: &AppState, blog: &Blog, f: &AppearanceF
     // la cabecera solo con imágenes del propio blog
     let imagen = f.cabecera_imagen.trim().trim_start_matches('/');
     let imagen = if imagen_del_blog(st, blog.id, imagen).await? { imagen.to_string() } else { old.cabecera_imagen.clone() };
+    // el favicon, igual: una imagen del blog o nada (el que ya hubiera, p. ej. un data URI, se conserva)
+    let favicon = match f.favicon.as_deref().map(|v| themes::limpiar_favicon(v, &st.cfg.blog_url(&blog.name))) {
+        Some(v) if v == old.favicon => old.favicon.clone(),
+        Some(v) if !v.starts_with("data:") && imagen_del_blog(st, blog.id, v).await? => v.to_string(),
+        _ => old.favicon.clone(),
+    };
     let mut settings = Settings {
         fondo: keep(&f.fondo, t.fondo),
         texto: keep(&f.texto, t.texto),
@@ -1309,8 +1318,7 @@ pub(super) async fn ajustes_del_form(st: &AppState, blog: &Blog, f: &AppearanceF
         posts_per_page: f.por_pagina,
         scroll_continuo: f.scroll_continuo.is_some(),
         lectores: f.lectores.is_some(),
-        // no está en el formulario: se queda el que hubiera
-        favicon: old.favicon.clone(),
+        favicon,
     };
     settings.normalizar();
     Ok((tema, settings))

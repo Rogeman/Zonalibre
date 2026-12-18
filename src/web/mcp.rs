@@ -209,7 +209,7 @@ entradas (listar_entradas) para saber de qué va y en qué idioma está. 2) Imá
 (una cabecera apaisada de al menos 1600 px, una imagen para «sobre el blog»...) usa preparar_subida. 3) cambiar_aspecto: \
 si el blog usa su plantilla de Movable Type, pasa diseno=\"tema\" para usar los temas de zonalibre (con diseno=\"plantilla\" \
 se vuelve a la suya). Con tema y aplicar_sugerencias=true el blog queda como el tema está pensado y luego afinas lo que \
-quieras: colores (#rrggbb), fuente y fuente_titulos, ancho, tamano, lateral, listado, cabecera_imagen, cabecera_estilo, cabecera_alto, \
+quieras: colores (#rrggbb), fuente y fuente_titulos, ancho, tamano, lateral, listado, cabecera_imagen, favicon, cabecera_estilo, cabecera_alto, \
 cabecera_centrada, oscuro, sobre (markdown, admite imágenes del blog) y, solo si hace falta, css. 4) Comprueba el resultado \
 abriendo el blog (también en móvil si puedes) y corrige. Cuida el contraste del texto y que la portada en tarjetas \
 (listado=resumen) solo luce si las entradas tienen imágenes que cargan. Escribe los textos del blog en su idioma.";
@@ -304,6 +304,7 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "lateral": { "description": "Columna lateral: \"derecha\", \"izquierda\" o \"ninguna\" (true = derecha, false = ninguna)" },
             "fuente_titulos": { "type": "string", "description": "Tipografía de los títulos (vacío = la que propone el tema)" },
             "cabecera_imagen": { "type": "string", "description": "Imagen de fondo de la cabecera: ruta de una imagen del blog (imagenes/AAAA/MM/x.jpg, ver listar_imagenes); vacío = sin imagen" },
+            "favicon": { "type": "string", "description": "Icono de la pestaña del navegador: ruta de una imagen del blog (imagenes/AAAA/MM/x.png, mejor cuadrada; ver listar_imagenes) o un data URI en base64 de svg, png o ico (como mucho 20 KB); vacío = sin icono. Solo se ve con los temas de zonalibre" },
             "cabecera_estilo": { "type": "string", "enum": estilos_cabecera, "description": "Tema de degradado con textura: colorea todo el blog (fondo, texto, enlaces, cajas) y la cabecera si no tiene imagen; manda sobre los colores; vacío = ninguno" },
             "cabecera_alto": { "type": "integer", "minimum": 120, "maximum": 600, "description": "Alto de la cabecera con imagen, en px" },
             "cabecera_centrada": { "type": "boolean", "description": "Título del blog centrado" },
@@ -745,6 +746,17 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                     return fallo(format!("«{i}» no es una imagen de este blog. Mira las que hay con listar_imagenes o súbela antes."));
                 }
                 set.cabecera_imagen = i.to_string();
+            }
+            if let Some(f) = s(x, "favicon") {
+                let f = themes::limpiar_favicon(f, &st.cfg.blog_url(&blog.name));
+                if f.starts_with("data:") {
+                    if !themes::favicon_valido(f) {
+                        return fallo("favicon: el data URI tiene que ser data:image/svg+xml, data:image/png o data:image/x-icon en base64, de como mucho 20 KB.");
+                    }
+                } else if !super::panel::imagen_del_blog(st, blog.id, f).await.map_err(|_| Fallo("No se pudo comprobar la imagen.".into()))? {
+                    return fallo(format!("favicon: «{f}» no es una imagen de este blog. Mira las que hay con listar_imagenes o súbela antes (no valen direcciones de otros sitios)."));
+                }
+                set.favicon = f.to_string();
             }
             if let Some(v) = s(x, "cabecera_estilo") {
                 let v = v.trim();

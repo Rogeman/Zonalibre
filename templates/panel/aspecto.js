@@ -233,6 +233,14 @@
         l.appendChild(i); l.appendChild(img);
         var lista = document.getElementById("imagenes-cabecera");
         lista.insertBefore(l, lista.children[1] || null);
+        // también se puede elegir como icono de la pestaña (sin marcarla)
+        var iconos = document.getElementById("imagenes-favicon");
+        if (iconos) {
+          var l2 = l.cloneNode(true);
+          var i2 = l2.querySelector("input");
+          i2.name = "favicon"; i2.checked = false;
+          iconos.insertBefore(l2, iconos.children[1] || null);
+        }
         estadoSubida.textContent = "Imagen subida.";
         subir.value = "";
         cambiado = true; refrescar();

@@ -132,6 +132,20 @@
   </details>
 
   <details class="carta">
+    <summary>Icono de la pestaña</summary>
+    <p class="ayuda">El icono pequeño (favicon) que sale en la pestaña del navegador y en los marcadores. Elige una imagen del blog, mejor cuadrada y sencilla (PNG o SVG de al menos 64×64 px). Para subir una nueva usa «Subir una imagen nueva» en Cabecera: aparecerá también aquí. Solo se ve con los temas de zonalibre.</p>
+    <div class="imagenes-cabecera imagenes-favicon" id="imagenes-favicon">
+      <label class="imagen-op sin"><input type="radio" name="favicon" value="" {% if not settings.favicon %}checked{% endif %}><span>Sin icono</span></label>
+      {% if settings.favicon and settings.favicon[:5] == "data:" %}
+      <label class="imagen-op" title="El icono que tiene ahora"><input type="radio" name="favicon" value="{{ settings.favicon }}" checked><img src="{{ settings.favicon }}" alt=""></label>
+      {% endif %}
+      {% for i in imagenes %}
+      <label class="imagen-op"><input type="radio" name="favicon" value="{{ i.path }}" {% if i.path == settings.favicon %}checked{% endif %}><img src="{{ i.url }}" alt="" loading="lazy"></label>
+      {% endfor %}
+    </div>
+  </details>
+
+  <details class="carta">
     <summary>Sobre este blog</summary>
     <p class="ayuda">Sale en la columna lateral. Se escribe en Markdown: *cursiva*, **negrita**, [enlace](https://…).</p>
     <textarea id="sobre" name="sobre" maxlength="5000">{{ settings.about }}</textarea>

@@ -318,6 +318,18 @@ pub fn ruta_imagen_valida(p: &str) -> bool {
     p.starts_with("imagenes/") && !p.contains("..") && p.len() < 250 && p.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
 }
 
+/// Lo que llega como favicon (formulario o MCP), limpio: sin espacios, y si es una imagen del blog,
+/// como ruta relativa (imagenes/...) aunque venga con la dirección del blog o con / delante.
+/// Los data URI se quedan tal cual. Comprobar después con `favicon_valido` y que la imagen sea del blog.
+pub fn limpiar_favicon<'a>(v: &'a str, blog_url: &str) -> &'a str {
+    let v = v.trim();
+    if v.starts_with("data:") {
+        return v;
+    }
+    let base = format!("{}/", blog_url.trim_end_matches('/'));
+    v.strip_prefix(base.as_str()).unwrap_or(v).trim_start_matches('/')
+}
+
 /// ¿Vale como favicon? Una imagen del blog o un data URI en base64 de svg, png o ico (como mucho
 /// 20 KB, solo caracteres de base64: nada que pueda salirse del atributo).
 pub fn favicon_valido(f: &str) -> bool {
@@ -511,6 +523,21 @@ mod tests {
         assert_eq!(Settings::parse(r#"{"sidebar":false}"#).lateral_pos(), "ninguna");
         assert_eq!(Settings::parse("{}").lateral_pos(), "derecha");
         assert_eq!(Settings::parse(r#"{"sidebar":true,"lateral":"izquierda"}"#).lateral_pos(), "izquierda");
+    }
+
+    #[test]
+    fn limpiar_favicon_deja_rutas_del_blog() {
+        let url = "https://roge.zonalibre.org";
+        assert_eq!(limpiar_favicon(" imagenes/2026/12/i.png ", url), "imagenes/2026/12/i.png");
+        assert_eq!(limpiar_favicon("/imagenes/2026/12/i.png", url), "imagenes/2026/12/i.png");
+        assert_eq!(limpiar_favicon("https://roge.zonalibre.org/imagenes/2026/12/i.png", url), "imagenes/2026/12/i.png");
+        assert_eq!(limpiar_favicon("", url), "");
+        let svg = "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=";
+        assert_eq!(limpiar_favicon(svg, url), svg);
+        // la dirección de otro sitio no se convierte en ruta del blog, y no vale
+        let fuera = limpiar_favicon("https://otro.sitio/imagenes/x.png", url);
+        assert!(!favicon_valido(fuera));
+        assert!(!favicon_valido(limpiar_favicon("/../../etc/passwd", url)));
     }
 
     #[test]

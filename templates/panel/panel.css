@@ -181,6 +181,9 @@ span.mini b{width:14px;background:var(--acento);opacity:.7;border-radius:1px}
 .estilo-op .eo-cab{flex:1;align-items:flex-end}
 .estilo-op .eo-pag{height:40%;align-items:center;gap:.35em;font-weight:400}
 .estilos-cabecera{margin-bottom:12px}
+.imagenes-favicon{grid-template-columns:repeat(auto-fill,minmax(64px,1fr));max-height:min(240px,50vh)}
+.imagenes-favicon .imagen-op::before{padding-top:100%}
+.imagenes-favicon .imagen-op img{object-fit:contain;padding:6px;background:var(--carta)}
 .imagen-op:focus-within{outline:2px solid var(--acento);outline-offset:2px}
 .subir{font-weight:400!important;font-size:14px}
 .vista{position:sticky;top:12px}
