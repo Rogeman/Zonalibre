@@ -6,7 +6,8 @@
 <title>{% block title %}{{ blog.title }}{% endblock %}</title>
 <meta name="description" content="{% block description %}{{ blog.description }}{% endblock %}">
 <meta name="generator" content="zonalibre">
-<link rel="stylesheet" href="/estilo.css?v={{ css_version }}">
+{% if favicon %}<link rel="icon" href="{{ favicon }}">
+{% endif %}<link rel="stylesheet" href="/estilo.css?v={{ css_version }}">
 <link rel="alternate" type="application/atom+xml" title="{{ blog.title }}" href="/feed.xml">
 </head>
 <body class="tema-{{ blog.theme }}">
