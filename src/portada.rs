@@ -113,7 +113,7 @@ pub async fn generar(cfg: &Config, db: &Db) -> Result<()> {
         .await
         .unwrap_or(None);
     let visitas_mes = mes.map(|(h, r)| {
-        format!("Este mes nos han visitado {} humanos y {} robots.", crate::visitas::miles(h), crate::visitas::miles(r))
+        format!("Este mes nos han visitado {} humanos distintos y {} robots.", crate::visitas::miles(h), crate::visitas::miles(r))
     });
     let html = env().get_template("portada.html")?.render(context! {
         visitas_mes,
