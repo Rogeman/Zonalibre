@@ -545,6 +545,25 @@ ok "Conecta tu IA: sin sesión, a entrar" '[ "$(code $P/ia)" = 303 ]'
 OTID=$(curl -s $R -b $J1 $P/b/prueba/agentes | grep -o 'agentes/[0-9]*/revocar' | head -1 | cut -d/ -f2)
 ok "Desconectar desde /ia vuelve a /ia" '[ "$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/agentes/$OTID/revocar -d csrf=$T -d volver=ia)" = "$P/ia" ]'
 ok "OAuth: desconectar corta el acceso y la renovación" '[ "$(mcpcode $AT2 "$PING")" = 401 ]'
+# 13c. una conexión para todos los blogs del usuario: el agente elige el blog en cada llamada
+T=$(csrf $J1)
+code -b $J1 -X POST $P/blogs/nuevo -d csrf=$T -d nombre=segundo --data-urlencode "titulo=Segundo blog" >/dev/null
+ok "OAuth: la pantalla ofrece todos mis blogs" 'curl -s $R -b $J1 "$P/oauth/autorizar?$AQ" | grep -q "<option value=\"\*\" selected>Todos mis blogs"'
+CHT=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/oauth/autorizar -d "csrf=$T&client_id=$CID&redirect_uri=https%3A%2F%2Fcliente.example%2Fcb&code_challenge=$CH&state=xyz&scope=entradas&resource=&blog=*&p_entradas=on&p_aspecto=on&accion=autorizar" | grep -o 'code=[a-f0-9]*' | cut -d= -f2)
+ATT=$(tok -d grant_type=authorization_code -d code=$CHT -d client_id=$CID -d redirect_uri=https://cliente.example/cb -d code_verifier=$VER | grep -o '"access_token":"[^"]*"' | cut -d'"' -f4)
+ok "todos los blogs: código -> token" '[ -n "$ATT" ]'
+ok "todos los blogs: herramientas con el argumento blog obligatorio y listar_blogs" 'l=$(mcp $ATT "$LIST"); echo "$l" | grep -q listar_blogs && echo "$l" | grep -q "\"required\":\[\"blog\",\"titulo\",\"texto\"\]" && echo "$l" | grep -q cambiar_aspecto && ! echo "$l" | grep -q moderar_comentario'
+ok "todos los blogs: listar_blogs da los dos" 'r=$(mcp $ATT "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_blogs\",\"arguments\":{}}}"); echo "$r" | grep -q "segundo" && echo "$r" | grep -q "prueba"'
+ok "todos los blogs: las instrucciones nombran los blogs" 'mcp $ATT "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"e2e\",\"version\":\"1\"}}}" | grep -q "Segundo blog"'
+ok "todos los blogs: sin blog pide elegirlo" 'mcp $ATT "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"crear_entrada\",\"arguments\":{\"titulo\":\"x\",\"texto\":\"x\"}}}" | grep -q "Indica con qué blog"'
+ok "todos los blogs: un blog que no es suyo da error" 'mcp $ATT "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"ver_blog\",\"arguments\":{\"blog\":\"noexiste\"}}}" | grep -q "No puedes trabajar con ese blog"'
+ok "todos los blogs: crea la entrada en el blog elegido" 'mcp $ATT "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"crear_entrada\",\"arguments\":{\"blog\":\"segundo\",\"titulo\":\"Hola desde todos\",\"texto\":\"x\",\"publicar\":true}}}" | grep -q "\"isError\":false" && curl -s $R http://segundo.localhost:8080/ | grep -q "Hola desde todos" && ! curl -s $R http://prueba.localhost:8080/ | grep -q "Hola desde todos"'
+ok "todos los blogs: un permiso no concedido sigue fuera" 'mcp $ATT "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_comentarios\",\"arguments\":{\"blog\":\"prueba\"}}}" | grep -q "no está permitida"'
+SUBT=$(mcp $ATT '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"preparar_subida","arguments":{"blog":"segundo"}}}' | grep -o "$P/mcp/subir/[0-9a-f.]*" | head -1)
+ok "todos los blogs: la subida va al blog elegido" '[ -n "$SUBT" ] && printf "GIF89a\001\000\001\000\200\000\000\000\000\000\377\377\377!\371\004\001\000\000\000\000,\000\000\000\000\001\000\001\000\000\002\002D\001\000;" > $S/todosblogs.gif && curl -s $R -T $S/todosblogs.gif "$SUBT/" | grep -q "todosblogs" && mcp $ATT "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_imagenes\",\"arguments\":{\"blog\":\"segundo\"}}}" | grep -q todosblogs && ! mcp $ATT "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"listar_imagenes\",\"arguments\":{\"blog\":\"prueba\"}}}" | grep -q todosblogs'
+ok "todos los blogs: /ia la enseña" 'curl -s $R -b $J1 $P/ia | grep -q "en todos tus blogs"'
+TTID=$(curl -s $R -b $J1 $P/ia | grep -o '/ia/[0-9]*/revocar' | head -1 | cut -d/ -f3)
+ok "todos los blogs: desconectar desde /ia" '[ -n "$TTID" ] && [ "$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/ia/$TTID/revocar -d csrf=$T)" = "$P/ia" ] && [ "$(mcpcode $ATT "$PING")" = 401 ]'
 # 14. categorías
 T=$(csrf $J1)
 loc=$(curl -s $R -b $J1 -o /dev/null -w "%{redirect_url}" -X POST $P/b/prueba/post/nuevo -d csrf=$T --data-urlencode "titulo=Entreno del martes" -d formato=markdown -d texto=patadas --data-urlencode "categorias=Kung fu, Personal" -d accion=publicar)

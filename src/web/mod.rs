@@ -89,6 +89,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/agentes/{id}/revocar", post(agentes::revocar))
         // «Conecta tu IA» sin blog elegido (botón de la portada del panel)
         .route("/ia", get(agentes::ia))
+        .route("/ia/{id}/revocar", post(agentes::revocar_todos))
         // servidor MCP para los agentes de IA (las imágenes llegan en base64: hasta ~14 MB)
         // OAuth 2.1 para conectar agentes sin copiar tokens (claude.ai, ChatGPT...)
         .route("/.well-known/oauth-protected-resource", get(oauth::recurso_protegido).options(oauth::preflight))

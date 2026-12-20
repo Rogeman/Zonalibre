@@ -177,6 +177,9 @@ pub struct AutorizarQ {
     resource: String,
 }
 
+/// Valor del desplegable de blogs para una conexión que vale para todos (no es un nombre de blog válido)
+pub const TODOS: &str = "*";
+
 fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
@@ -295,23 +298,36 @@ pub async fn decidir(State(st): State<AppState>, MaybeAuth(s): MaybeAuth, header
     if f.accion != "autorizar" {
         return Ok(volver(&f.redirect_uri, &[("error", "access_denied"), ("state", &f.state)]));
     }
-    let Some(blog) = db::blog_by_name(&st.db, &f.blog).await? else { return Err(AppError::BadRequest("Elige uno de tus blogs.".into())) };
-    let role = match db::role_in_blog(&st.db, s.user.id, blog.id).await? {
-        Some(r) => r,
-        None if s.user.is_admin => "owner".into(),
-        None => return Err(AppError::Forbidden),
+    // TODOS: la conexión vale para todos los blogs de los que es miembro (blog_id NULL), con su
+    // rol en cada uno; los permisos se guardan tal cual y el MCP los recorta blog a blog
+    let (blog, role) = if f.blog == TODOS {
+        let blogs = super::panel::my_blogs(&st, s.user.id).await?;
+        if blogs.is_empty() {
+            return Err(AppError::BadRequest("Todavía no tienes ningún blog.".into()));
+        }
+        let role = if blogs.iter().any(|b| b.role == "owner") { "owner" } else { "author" };
+        (None, role.to_string())
+    } else {
+        let Some(blog) = db::blog_by_name(&st.db, &f.blog).await? else { return Err(AppError::BadRequest("Elige uno de tus blogs.".into())) };
+        let role = match db::role_in_blog(&st.db, s.user.id, blog.id).await? {
+            Some(r) => r,
+            None if s.user.is_admin => "owner".into(),
+            None => return Err(AppError::Forbidden),
+        };
+        (Some(blog), role)
     };
     let marcados = [("entradas", f.p_entradas.is_some()), ("comentarios", f.p_comentarios.is_some()), ("aspecto", f.p_aspecto.is_some())];
     let scopes: Vec<&str> = marcados.iter().filter(|(p, m)| *m && permitido(&role, p)).map(|(p, _)| *p).collect();
     if scopes.is_empty() {
         return Err(AppError::BadRequest("Marca al menos un permiso que tengas en ese blog.".into()));
     }
+    let blog_id = blog.as_ref().map(|b| b.id);
     let codigo = auth::random_token();
     sqlx::query("INSERT INTO oauth_codes (code_hash, client_id, user_id, blog_id, scopes, redirect_uri, challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(auth::sha(&codigo))
         .bind(&f.client_id)
         .bind(s.user.id)
-        .bind(blog.id)
+        .bind(blog_id)
         .bind(scopes.join(","))
         .bind(&f.redirect_uri)
         .bind(&f.code_challenge)
@@ -319,7 +335,8 @@ pub async fn decidir(State(st): State<AppState>, MaybeAuth(s): MaybeAuth, header
         .execute(&st.db)
         .await?;
     sqlx::query("DELETE FROM oauth_codes WHERE expires_at < ?").bind(db::now()).execute(&st.db).await?;
-    crate::actividad::registrar(&st.db, "agente_conectado", Some(s.user.id), Some(blog.id), &format!("{nombre} ({})", scopes.join(", "))).await;
+    let donde = if blog.is_none() { ", todos tus blogs" } else { "" };
+    crate::actividad::registrar(&st.db, "agente_conectado", Some(s.user.id), blog_id, &format!("{nombre} ({}{donde})", scopes.join(", "))).await;
     Ok(volver(&f.redirect_uri, &[("code", &codigo), ("state", &f.state)]))
 }
 
@@ -386,7 +403,7 @@ async fn token_r(st: &AppState, f: TokenForm) -> anyhow::Result<Response> {
     let ahora = db::now();
     match f.grant_type.as_str() {
         "authorization_code" => {
-            let fila: Option<(String, i64, i64, String, String, String, chrono::NaiveDateTime)> = sqlx::query_as(
+            let fila: Option<(String, i64, Option<i64>, String, String, String, chrono::NaiveDateTime)> = sqlx::query_as(
                 "SELECT client_id, user_id, blog_id, scopes, redirect_uri, challenge, expires_at FROM oauth_codes WHERE code_hash = ?",
             )
             .bind(auth::sha(&f.code))

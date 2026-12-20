@@ -76,8 +76,9 @@ struct Conexion {
     id: i64,
     name: String,
     scopes: String,
-    blog: String,
-    blog_title: String,
+    /// None: conexión para todos los blogs del usuario
+    blog: Option<String>,
+    blog_title: Option<String>,
     last_used_at: Option<chrono::NaiveDateTime>,
 }
 
@@ -85,8 +86,8 @@ struct Conexion {
 pub async fn ia(State(st): State<AppState>, Auth(s): Auth) -> R {
     let conexiones = sqlx::query_as::<_, Conexion>(
         "SELECT t.id, t.name, t.scopes, b.name AS blog, b.title AS blog_title, t.last_used_at
-         FROM api_tokens t JOIN blogs b ON b.id = t.blog_id
-         WHERE t.user_id = ? AND t.revoked_at IS NULL ORDER BY t.id DESC",
+         FROM api_tokens t LEFT JOIN blogs b ON b.id = t.blog_id
+         WHERE t.user_id = ? AND t.revoked_at IS NULL AND (t.blog_id IS NULL OR b.id IS NOT NULL) ORDER BY t.id DESC",
     )
     .bind(s.user.id)
     .fetch_all(&st.db)
@@ -170,4 +171,20 @@ pub async fn revocar(State(st): State<AppState>, Auth(s): Auth, Path((name, id))
         return Ok(Redirect::to("/ia").into_response());
     }
     Ok(Redirect::to(&format!("/b/{}/agentes", blog.name)).into_response())
+}
+
+/// POST /ia/{id}/revocar: desconectar una conexión de todos los blogs (no es de ningún blog)
+pub async fn revocar_todos(State(st): State<AppState>, Auth(s): Auth, Path(id): Path<i64>, headers: HeaderMap, Form(f): Form<RevocarForm>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let r = sqlx::query("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND blog_id IS NULL AND user_id = ? AND revoked_at IS NULL")
+        .bind(db::now())
+        .bind(id)
+        .bind(s.user.id)
+        .execute(&st.db)
+        .await?;
+    if r.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    crate::actividad::registrar(&st.db, "token_revocado", Some(s.user.id), None, "todos los blogs").await;
+    Ok(Redirect::to("/ia").into_response())
 }

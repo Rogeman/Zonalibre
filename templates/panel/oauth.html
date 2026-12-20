@@ -3,13 +3,14 @@
 {% block main %}
 <div class="carta estrecho">
   <h1>Conectar «{{ cliente }}»</h1>
-  <p><b>{{ cliente }}</b> quiere trabajar con uno de tus blogs de zonalibre en tu nombre. Al aceptar volverás a <code>{{ destino }}</code>.</p>
+  <p><b>{{ cliente }}</b> quiere trabajar con tus blogs de zonalibre en tu nombre. Al aceptar volverás a <code>{{ destino }}</code>.</p>
   {% if mis_blogs %}
   <form method="post" action="/oauth/autorizar">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% for k, v in q|items %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
     <label for="blog">Blog</label>
     <select id="blog" name="blog">
+      <option value="*" selected>Todos mis blogs, también los que crees más adelante</option>
       {% for b in mis_blogs %}<option value="{{ b.name }}">{{ b.title }} ({{ b.name }}){% if b.role != "owner" %} · autor{% endif %}</option>{% endfor %}
     </select>
     <p><b>Qué podrá hacer</b></p>
