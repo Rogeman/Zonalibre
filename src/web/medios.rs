@@ -426,8 +426,42 @@ pub async fn listo(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
     if hay != r.tam {
         return Err(bad("Al vídeo le falta un trozo. Vuelve a soltarlo y seguirá por donde iba."));
     }
+    // se aparta del sitio de la subida a trozos (y se suelta el candado) antes de procesarlo
+    let aparte = datos.with_extension(format!("listo-{}", std::process::id() as u64 ^ chrono::Utc::now().timestamp_micros() as u64));
+    std::fs::rename(&datos, &aparte)?;
+    let _ = std::fs::remove_file(&meta);
+    drop(_g);
+    match registrar(&st, &blog, s.user.id, &aparte, &r.nombre).await? {
+        Ok(v) => Ok(json(v)),
+        Err(m) => Err(bad(m)),
+    }
+}
+
+/// Un vídeo que llega entero en una petición (el enlace de subida de los agentes, hasta
+/// media::MAX_UPLOAD): se deja en disco y sigue como los del editor (registrar).
+pub async fn registrar_bytes(st: &AppState, blog: &crate::db::Blog, uid: i64, bytes: &[u8], nombre: &str) -> anyhow::Result<Result<serde_json::Value, String>> {
+    if formato_por_cabecera(bytes).is_none() {
+        return Ok(Err(format!("{nombre} no es un vídeo MP4, MOV o WebM.")));
+    }
+    let dir = carpeta(st, blog.id, uid);
+    std::fs::create_dir_all(&dir)?;
+    if let Err(m) = super::espacio::hay_sitio(&dir, 2 * bytes.len() as u64) {
+        return Ok(Err(m));
+    }
+    let mut r = [0u8; 8];
+    getrandom::fill(&mut r).expect("sin fuente de aleatoriedad");
+    let datos = dir.join(format!("agente-{}.dat", hex::encode(r)));
+    tokio::fs::write(&datos, bytes).await?;
+    registrar(st, blog, uid, &datos, nombre).await
+}
+
+/// Un vídeo entero ya en disco (`datos`, que se consume: se mueve a la cola o se borra) pasa a ser
+/// del blog: se comprueba, se reserva su sitio, se hace el póster y se pone en la cola para dejarlo
+/// listo. → Ok({id, url, poster, ancho, alto, convertir}) o Err(mensaje para el usuario).
+/// Lo usan el editor (listo) y el enlace de subida de los agentes (mcp::subir).
+pub async fn registrar(st: &AppState, blog: &crate::db::Blog, uid: i64, datos: &FsPath, nombre: &str) -> anyhow::Result<Result<serde_json::Value, String>> {
+    let datos = datos.to_path_buf();
     let descartar = || {
-        let _ = std::fs::remove_file(&meta);
         let _ = std::fs::remove_file(&datos);
     };
     let mut cab = [0u8; 16];
@@ -437,20 +471,20 @@ pub async fn listo(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
     }
     let Some(fmt) = formato_por_cabecera(&cab) else {
         descartar();
-        return Err(bad(format!("{} no es un vídeo MP4, MOV o WebM.", r.nombre)));
+        return Ok(Err(format!("{nombre} no es un vídeo MP4, MOV o WebM.")));
     };
     // ¿Ya se subió este mismo vídeo a este blog? (volver a soltarlo tras un guardado fallido, un
     // reintento...) Entonces vale el que hay, con su póster, en vez de otra copia «-2», «-3».
     let d2 = datos.clone();
     let h = tokio::task::spawn_blocking(move || huella_fichero(&d2)).await??;
-    if let Some((id, rel, ancho, alto)) = super::images::repetida(&st, &blog, &h).await? {
+    if let Some((id, rel, ancho, alto)) = super::images::repetida(st, blog, &h).await? {
         let fichero = st.cfg.uploads_dir.join(&blog.name).join(media::safe_rel(&rel)?);
         // ya preparado, o aún en la cola (estado dirá cuándo está)
-        if fichero.is_file() || ficheros_trabajo(&st, id).0.is_file() {
+        if fichero.is_file() || ficheros_trabajo(st, id).0.is_file() {
             descartar();
             let rp = crate::poster::ruta(&format!("/{rel}"));
             let poster = st.cfg.uploads_dir.join(&blog.name).join(rp.trim_start_matches('/')).is_file().then(|| format!("{}{rp}", st.cfg.blog_url(&blog.name)));
-            return Ok(json(serde_json::json!({
+            return Ok(Ok(serde_json::json!({
                 "id": id,
                 "url": format!("{}/{rel}", st.cfg.blog_url(&blog.name)),
                 "poster": poster,
@@ -465,27 +499,25 @@ pub async fn listo(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
         Ok(x) => x,
         Err(m) => {
             descartar();
-            return Err(bad(m));
+            return Ok(Err(m));
         }
     };
-    let rel = super::images::ruta_libre(&st, &blog, &media::carpeta_del_mes(), &media::nombre_base(Some(&r.nombre)), sonda.ext).await?;
+    let rel = super::images::ruta_libre(st, blog, &media::carpeta_del_mes(), &media::nombre_base(Some(nombre)), sonda.ext).await?;
     media::safe_rel(&rel)?;
     let id: i64 = sqlx::query_scalar("INSERT INTO media (blog_id, user_id, path, width, height, bytes, sha256) VALUES (?, ?, ?, ?, ?, 0, ?) RETURNING id")
         .bind(blog.id)
-        .bind(s.user.id)
+        .bind(uid)
         .bind(&rel)
         .bind(sonda.ancho as i32)
         .bind(sonda.alto as i32)
         .bind(&h)
         .fetch_one(&st.db)
         .await?;
-    std::fs::create_dir_all(cola(&st))?;
-    let (json_t, original) = ficheros_trabajo(&st, id);
+    std::fs::create_dir_all(cola(st))?;
+    let (json_t, original) = ficheros_trabajo(st, id);
     std::fs::rename(&datos, &original)?;
-    let _ = std::fs::remove_file(&meta);
     let t = Trabajo { media_id: id, blog_id: blog.id, plan: sonda.plan, fmt: fmt.into() };
     std::fs::write(&json_t, serde_json::to_vec(&t)?)?;
-    drop(_g);
     // el póster, ya, del original (con la extensión que poster.rs entiende)
     let rp = crate::poster::ruta(&format!("/{rel}"));
     let pfile = st.cfg.uploads_dir.join(&blog.name).join(rp.trim_start_matches('/'));
@@ -494,16 +526,16 @@ pub async fn listo(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
     let (e2, p2) = (enlace.clone(), pfile.clone());
     let poster = match tokio::task::spawn_blocking(move || crate::poster::generar(&e2, &p2)).await {
         Ok(Ok(_)) => {
-            let _ = super::images::enlazar_en_el_sitio(&st, &blog, rp.trim_start_matches('/'), &pfile);
+            let _ = super::images::enlazar_en_el_sitio(st, blog, rp.trim_start_matches('/'), &pfile);
             Some(format!("{}{rp}", st.cfg.blog_url(&blog.name)))
         }
         _ => None,
     };
     let _ = std::fs::remove_file(&enlace);
-    crate::actividad::registrar(&st.db, "imagen_subida", Some(s.user.id), Some(blog.id), &format!("{rel} (vídeo)")).await;
+    crate::actividad::registrar(&st.db, "imagen_subida", Some(uid), Some(blog.id), &format!("{rel} (vídeo)")).await;
     let plan = sonda.plan;
     lanzar(st.clone(), t);
-    Ok(json(serde_json::json!({
+    Ok(Ok(serde_json::json!({
         "id": id,
         "url": format!("{}/{rel}", st.cfg.blog_url(&blog.name)),
         "poster": poster,

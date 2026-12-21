@@ -413,7 +413,7 @@ fn herramientas(a: &Agente) -> Vec<Value> {
         }), &["datos_base64"], false));
         v.push(h("preparar_subida", "Preparar una subida de imágenes", "Da un enlace temporal (30 minutos) para subir imágenes a este blog sin pasarlas por base64: \
             cada imagen se envía con un PUT o POST del fichero tal cual, por ejemplo `curl -T foto.jpg '<enlace>/'` (con la barra final, curl añade el nombre del fichero), y la respuesta trae su URL y el markdown. \
-            El mismo enlace vale para varias imágenes. Se guardan en imagenes/AAAA/MM/ con su nombre, y al guardar una entrada que las use pasan solas a la carpeta de esa entrada (y su texto se corrige). JPEG, PNG, GIF (se conserva la animación) o WebP, hasta 15 MB. Tratalo como una contraseña: no lo publiques.", json!({}), &[], false));
+            El mismo enlace vale para varias imágenes. Se guardan en imagenes/AAAA/MM/ con su nombre, y al guardar una entrada que las use pasan solas a la carpeta de esa entrada (y su texto se corrige). JPEG, PNG, GIF (se conserva la animación) o WebP, hasta 15 MB. También vídeos MP4, MOV o WebM de hasta 15 MB: la respuesta trae el html del <video> para la entrada (los más grandes, desde el editor del panel). Tratalo como una contraseña: no lo publiques.", json!({}), &[], false));
         v.push(h("listar_imagenes", "Listar imágenes", "Imágenes subidas a este blog (desde el panel o por agentes), de la más nueva a la más antigua, con su URL, tamaño y el markdown para usarlas.", json!({
             "limite": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Por defecto 20" },
             "desde": { "type": "integer", "minimum": 0, "description": "Saltar las N primeras (para paginar)" }
@@ -716,7 +716,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             Ok(json!({
                 "enlace": enlace,
                 "caduca": chrono::DateTime::from_timestamp(caduca, 0).map(|d| d.to_rfc3339()),
-                "como": format!("curl -sS -T <fichero> '{enlace}/'  (con la barra final, curl añade el nombre del fichero; también vale POST con el fichero como cuerpo: curl -sS --data-binary @<fichero> '{enlace}/<nombre>'). Una petición por imagen; la respuesta es JSON con url, ancho, alto y markdown."),
+                "como": format!("curl -sS -T <fichero> '{enlace}/'  (con la barra final, curl añade el nombre del fichero; también vale POST con el fichero como cuerpo: curl -sS --data-binary @<fichero> '{enlace}/<nombre>'). Una petición por fichero; la respuesta es JSON con url, ancho, alto y markdown (en un vídeo, html con el <video> en vez de markdown)."),
                 "sin_comandos": format!("Si no puedes ejecutar comandos, pide al usuario que suba las imágenes en {}/b/{}/imagenes y luego búscalas con listar_imagenes.", st.cfg.panel_url.trim_end_matches('/'), blog.name),
             }))
         }
@@ -1177,6 +1177,22 @@ async fn subir(st: AppState, enlace: String, nombre: Option<String>, body: axum:
         }
         if !st.limiter.allow(&format!("subida-{}", a.user.id), std::net::Ipv4Addr::UNSPECIFIED.into(), 100, Duration::from_secs(3600)) {
             return Ok(respuesta_subida(StatusCode::TOO_MANY_REQUESTS, json!({ "error": "Demasiadas imágenes seguidas: espera un rato." })));
+        }
+        // un vídeo (MP4, MOV o WebM): como los del editor, con póster y preparado en segundo plano
+        if super::medios::formato_por_cabecera(&body).is_some() {
+            let n = nombre.as_deref().filter(|n| !n.is_empty() && n.len() <= 300).unwrap_or("video.mp4");
+            return Ok(match super::medios::registrar_bytes(&st, &a.blog, a.user.id, &body, n).await? {
+                Ok(v) => {
+                    let url = v["url"].as_str().unwrap_or("").to_string();
+                    let poster = v["poster"].as_str().map(|p| format!(" poster=\"{p}\"")).unwrap_or_default();
+                    let html = format!("<video controls preload=\"metadata\" playsinline{poster} src=\"{url}\"></video>");
+                    respuesta_subida(StatusCode::OK, json!({
+                        "url": url, "markdown": html.clone(), "poster": v["poster"], "ancho": v["ancho"], "alto": v["alto"], "video": true, "html": html,
+                        "nota": "Es un vídeo: ponlo en la entrada con este html (también en markdown). Se termina de preparar en segundo plano; hasta entonces puede no verse.",
+                    }))
+                }
+                Err(m) => respuesta_subida(StatusCode::BAD_REQUEST, json!({ "error": m })),
+            });
         }
         Ok(match super::images::guardar(&st, &a.blog, a.user.id, body.to_vec(), nombre.as_deref(), &a.via()).await? {
             Ok(g) => respuesta_subida(StatusCode::OK, imagen_json(&g)),
