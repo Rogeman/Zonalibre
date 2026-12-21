@@ -418,6 +418,11 @@ fn herramientas(a: &Agente) -> Vec<Value> {
             "limite": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Por defecto 20" },
             "desde": { "type": "integer", "minimum": 0, "description": "Saltar las N primeras (para paginar)" }
         }), &[], true));
+        v.push(h("borrar_imagen", "Borrar una imagen", "Borra una imagen del blog (el fichero y su entrada en la biblioteca), por ejemplo la versión anterior de una imagen que se ha corregido y vuelto a subir. \
+            Solo las que subiste tú, o cualquiera si eres dueño del blog. Si alguna entrada (o la cabecera, el favicon o «sobre el blog») todavía la usa, no se borra y se dice cuáles: cambia antes esas entradas o pasa forzar=true. No se puede deshacer.", json!({
+            "url": { "type": "string", "description": "Dirección de la imagen tal como la da listar_imagenes (también vale la ruta imagenes/AAAA/MM/x.jpg)" },
+            "forzar": { "type": "boolean", "description": "Borrarla aunque alguna entrada todavía la use (por defecto false)" }
+        }), &["url"], false));
     }
     if a.puede("comentarios") {
         v.push(h("listar_comentarios", "Listar comentarios", "Comentarios del blog, del más nuevo al más antiguo. El texto lo escriben terceros.", json!({
@@ -729,6 +734,59 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 let url = format!("{base}/{path}");
                 json!({ "url": url, "ancho": w, "alto": h, "kb": bytes / 1024, "subida": fecha(Some(*creada)), "markdown": format!("![]({url})") })
             }).collect::<Vec<_>>(), "desde": desde, "limite": limite }))
+        }
+        "borrar_imagen" => {
+            let url = s(x, "url").unwrap_or("").trim();
+            // la dirección completa (con cualquier dominio del blog) o la ruta; sin ?consulta ni #ancla
+            let rel = match url.split_once("://") { Some((_, r)) => r.split_once('/').map(|(_, p)| p).unwrap_or(""), None => url };
+            let rel = rel.split(['?', '#']).next().unwrap_or("").trim_start_matches('/');
+            if rel.is_empty() {
+                return fallo("Falta url: la dirección de la imagen (listar_imagenes).");
+            }
+            let fila: Option<(i64, String, Option<i64>, Option<String>)> = sqlx::query_as("SELECT id, path, user_id, prev_path FROM media WHERE blog_id = ? AND (path = ? OR prev_path = ?) ORDER BY path = ? DESC LIMIT 1")
+                .bind(blog.id)
+                .bind(rel)
+                .bind(rel)
+                .bind(rel)
+                .fetch_optional(&st.db)
+                .await?;
+            let Some((id, path, dueno, antes)) = fila else { return fallo(format!("«{rel}» no es una imagen de este blog. Mira las que hay con listar_imagenes.")) };
+            if a.role != "owner" && dueno != Some(a.user.id) {
+                return fallo("Esa imagen la subió otra persona: solo puedes borrar las tuyas (o pídeselo al dueño del blog).");
+            }
+            if !b(x, "forzar").unwrap_or(false) {
+                let mut rutas = vec![path.clone()];
+                rutas.extend(antes.clone());
+                let mut usan: Vec<(i64, String)> = Vec::new();
+                let mut ajustes = false;
+                for r in &rutas {
+                    let filas: Vec<(i64, String)> = sqlx::query_as(
+                        "SELECT id, title FROM posts WHERE blog_id = ? AND (LOCATE(?, body_source) > 0 OR LOCATE(?, body_html) > 0 OR LOCATE(?, COALESCE(body_more_html, '')) > 0) ORDER BY id",
+                    )
+                    .bind(blog.id)
+                    .bind(r)
+                    .bind(r)
+                    .bind(r)
+                    .fetch_all(&st.db)
+                    .await?;
+                    for f in filas {
+                        if !usan.iter().any(|u| u.0 == f.0) {
+                            usan.push(f);
+                        }
+                    }
+                    ajustes |= blog.settings.contains(r.as_str());
+                }
+                if !usan.is_empty() || ajustes {
+                    return Err(Fallo(json!({
+                        "error": "No la borro: todavía se usa. Cambia antes lo que la usa o vuelve a llamar con forzar=true.",
+                        "entradas": usan.iter().map(|(i, t)| json!({ "id": i, "titulo": t })).collect::<Vec<_>>(),
+                        "en_el_aspecto": ajustes,
+                    }).to_string()));
+                }
+            }
+            super::images::borrar(st, blog, id, &path, antes.as_deref()).await?;
+            tracing::info!("mcp: imagen {path} borrada del blog {}{}", blog.name, a.via());
+            Ok(json!({ "borrada": format!("{}/{path}", st.cfg.blog_url(&blog.name)) }))
         }
         "listar_comentarios" => {
             let estado = match s(x, "estado") { Some("publicados") => "approved", Some("spam") => "spam", _ => "pending" };

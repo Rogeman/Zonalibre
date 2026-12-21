@@ -219,17 +219,23 @@ pub async fn delete(State(st): State<AppState>, Auth(s): Auth, Path((name, id)):
     if role != "owner" && owner != Some(s.user.id) {
         return Err(AppError::Forbidden);
     }
-    let rel_path = media::safe_rel(&rel)?;
+    borrar(&st, &blog, id, &rel, antes.as_deref()).await?;
+    Ok(Redirect::to(&format!("/b/{}/imagenes?ok=imagen-borrada", blog.name)).into_response())
+}
+
+/// Borra una imagen del blog: su fichero (subidas y sitio generado, y la dirección que tenía antes
+/// de pasar a la carpeta de su entrada), su fila en media y la copia de la CDN. Panel y MCP.
+pub(crate) async fn borrar(st: &AppState, blog: &crate::db::Blog, id: i64, rel: &str, antes: Option<&str>) -> anyhow::Result<()> {
+    let rel_path = media::safe_rel(rel)?;
     for root in [&st.cfg.uploads_dir, &st.cfg.sites_dir] {
         let _ = std::fs::remove_file(root.join(&blog.name).join(rel_path));
     }
-    // y la dirección que tenía antes de pasar a la carpeta de su entrada
-    if let Some(a) = antes.as_deref().and_then(|a| media::safe_rel(a).ok()) {
+    if let Some(a) = antes.and_then(|a| media::safe_rel(a).ok()) {
         let _ = std::fs::remove_file(st.cfg.sites_dir.join(&blog.name).join(a));
     }
     sqlx::query("DELETE FROM media WHERE id = ?").bind(id).execute(&st.db).await?;
     crate::cdn::url_cambiada(&format!("{}/{rel}", st.cfg.blog_url(&blog.name)));
-    Ok(Redirect::to(&format!("/b/{}/imagenes?ok=imagen-borrada", blog.name)).into_response())
+    Ok(())
 }
 
 /// carpeta/nombre.ext, o carpeta/nombre-2.ext... si ya existe (en la base o en disco).
