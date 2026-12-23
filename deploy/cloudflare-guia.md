@@ -135,6 +135,9 @@ Además:
   ```
 
 - En **Estadísticas**, las visitas tienen que seguir saliendo con su país, no todas de Cloudflare.
+- **Antes de guardar el HTML en la caché de Cloudflare hay que cambiar el filtro de visitas:** desde el 23/12/2026 la
+  baliza solo cuenta si la misma IP ha cargado una página en Apache (`src/visitas.rs`), y las que sirva Cloudflare desde
+  su caché no llegan a Apache: esas visitas dejarían de contar.
 - Mándate un correo de recuperar contraseña desde el panel: tiene que llegar, porque Brevo sigue bien.
 
 ## 8. Volver atrás si algo falla

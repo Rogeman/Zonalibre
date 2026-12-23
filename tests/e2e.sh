@@ -1127,9 +1127,12 @@ kill $WPPID 2>/dev/null
 if [ -n "$ZL_BIN" ]; then
   H=$(LC_ALL=C date -u "+%d/%b/%Y:%H:%M:%S +0000"); LG=$S/blogs.log
   for i in 1 2 3 4 5; do echo "prueba.zonalibre.org 203.0.113.7 [$H] \"GET /$i.html HTTP/1.1\" 200 100 \"-\" \"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)\"" >> $LG; done
+  # la persona carga la página y su baliza; sin la página, la baliza no cuenta (robots que solo bajan imágenes)
+  for ip in 198.51.100.9 198.51.100.10; do echo "prueba.zonalibre.org $ip [$H] \"GET / HTTP/1.1\" 200 900 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15\" \"es-ES\"" >> $LG; done
+  echo "prueba.zonalibre.org 192.0.2.60 [$H] \"GET /zl-visita.gif?p=/&s=o&t=c HTTP/1.1\" 200 43 \"-\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36\" \"en-US\"" >> $LG
   echo "prueba.zonalibre.org 198.51.100.9 [$H] \"GET /zl-visita.gif?p=/&s=o&t=c HTTP/1.1\" 200 43 \"-\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15\" \"es-ES\"" >> $LG
   # robot disfrazado: un Chrome normal que pide la baliza en 8 blogs distintos el mismo día
-  for b in prueba b2 b3 b4 b5 b6 b7 b8; do echo "$b.zonalibre.org 192.0.2.50 [$H] \"GET /zl-visita.gif?p=/&s=o&t=c HTTP/1.1\" 200 43 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Granja\" \"en-US\"" >> $LG; done
+  for b in prueba b2 b3 b4 b5 b6 b7 b8; do echo "$b.zonalibre.org 192.0.2.50 [$H] \"GET / HTTP/1.1\" 200 900 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0.0.0 Granja\" \"en-US\"" >> $LG; echo "$b.zonalibre.org 192.0.2.50 [$H] \"GET /zl-visita.gif?p=/&s=o&t=c HTTP/1.1\" 200 43 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Granja\" \"en-US\"" >> $LG; done
   $ZL_BIN ingest-log --file $LG >/dev/null
   recalc
   ok "monitor: con robots se ve el Googlebot" 'curl -s $R -b $J1 "$P/admin/monitor?robots=1" | grep -q "Googlebot"'

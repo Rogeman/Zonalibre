@@ -8,6 +8,10 @@
 //! Una página vista cuenta cuando el navegador pide la «baliza»: una imagen invisible de 1 píxel
 //! (/zl-visita.gif?p=<ruta de la página>) que el generador pone en cada página. Los rastreadores
 //! que solo bajan el HTML (muchos se hacen pasar por un Chrome) no la piden, así que no cuentan.
+//! Otros sacan las direcciones de las imágenes del HTML y las piden después desde miles de IPs
+//! distintas (redes de proxies), baliza incluida: por eso la baliza solo cuenta si esa misma IP ha
+//! cargado alguna página de ese blog ese día o el anterior (ver `anotar_cargas`). OJO: depende de
+//! que el HTML pase siempre por Apache; con una caché delante (Cloudflare) no se vería la carga.
 //! Los blogs no admiten JavaScript, por eso es una imagen. Es un <picture>: según el tamaño de
 //! pantalla y si el lector usa modo oscuro, el navegador pide una URL u otra (parámetros s y t).
 //!
@@ -19,8 +23,8 @@
 use crate::db::Db;
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Timelike};
-use std::collections::{BTreeSet, HashMap};
-use std::io::{Read, Seek, SeekFrom};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -148,6 +152,9 @@ fn re_bot() -> &'static regex::Regex {
 /// en el monitor con «Ocultar robots».
 pub const DISFRAZ_BLOGS: i64 = 8;
 pub const DISFRAZ_PAGINAS: i64 = 300;
+
+/// Nombre, en la lista de robots, de los que piden la baliza sin cargar la página
+const ROBOT_SIN_PAGINA: &str = "Disfrazados (solo bajan imágenes)";
 
 /// Condición SQL (sobre una tabla con columnas day y vhash) que deja fuera a los robots
 /// disfrazados desde el día que se pase como parámetro (?). Salen de visit_disguised, que se
@@ -378,9 +385,31 @@ struct Totales {
     lectores: HashMap<(String, String, String), NaiveDate>,
     /// (día, IP, blog) -> (páginas, robots, navegador). La IP solo vive en memoria: se guarda su huella.
     ips: HashMap<(NaiveDate, String, String), (i64, i64, String)>,
+    /// (IP, blog) que han cargado alguna página: sin eso, la baliza no cuenta
+    cargas: HashSet<(String, String)>,
+    /// (día, IP, blog) -> páginas (HTML) cargadas
+    cargadas: HashMap<(NaiveDate, String, String), i64>,
+}
+
+/// ¿Ha cargado un navegador (no un robot declarado) una página con esta petición?
+fn carga_pagina(l: &Linea) -> bool {
+    l.metodo == "GET" && matches!(l.estado, 200 | 304) && l.ruta != BALIZA && es_pagina(&l.ruta) && !es_bot(&l.ua)
+}
+
+/// ¿Es una petición a la baliza que contaría como página vista?
+fn pide_baliza(l: &Linea) -> bool {
+    matches!(l.metodo.as_str(), "GET" | "HEAD") && matches!(l.estado, 200 | 304) && l.ruta == BALIZA && !es_bot(&l.ua) && ruta_de_baliza(&l.query).is_some()
 }
 
 impl Totales {
+    /// Apunta quién ha cargado páginas en estas líneas. Va antes de `sumar`, con todas las líneas:
+    /// en el log la baliza puede salir antes que su página.
+    fn anotar_cargas(&mut self, l: &Linea) {
+        if carga_pagina(l) {
+            self.cargas.insert((l.ip.clone(), l.blog.clone()));
+        }
+    }
+
     fn dim(&mut self, dia: NaiveDate, blog: &str, d: &'static str, v: &str) {
         *self.dims.entry((dia, blog.to_string(), d, v.chars().take(100).collect())).or_default() += 1;
     }
@@ -418,6 +447,13 @@ impl Totales {
                 return;
             }
             let Some(ruta) = ruta_de_baliza(&l.query) else { return };
+            // baliza sin haber cargado ninguna página del blog: un robot que solo baja imágenes
+            if !self.cargas.contains(&(l.ip.clone(), l.blog.clone())) {
+                self.horas.entry((hora, l.blog.clone())).or_default().1 += 1;
+                self.ips.entry((dia, l.ip.clone(), l.blog.clone())).or_default().1 += 1;
+                self.dim(dia, &l.blog, "robot", ROBOT_SIN_PAGINA);
+                return;
+            }
             self.horas.entry((hora, l.blog.clone())).or_default().0 += 1;
             self.ips.entry((dia, l.ip.clone(), l.blog.clone())).or_default().0 += 1;
             *self.dias.entry((dia, l.blog.clone())).or_default() += 1;
@@ -444,6 +480,9 @@ impl Totales {
             *primero = (*primero).min(dia);
             self.vistas.push((l.cuando, l.blog.clone(), l.ip.clone(), ruta));
             return;
+        }
+        if carga_pagina(l) {
+            *self.cargadas.entry((dia, l.ip.clone(), l.blog.clone())).or_default() += 1;
         }
         // la página en sí: solo para saber de dónde viene
         if l.estado == 200 && es_pagina(&l.ruta) {
@@ -512,8 +551,9 @@ impl Totales {
             if h.hash.is_empty() {
                 continue;
             }
-            sqlx::query("INSERT INTO visit_visitors (day, vhash, blog, views, bots, ua, country, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE views = views + VALUES(views), bots = bots + VALUES(bots), ua = VALUES(ua)")
-                .bind(dia).bind(&h.hash).bind(blog).bind(v).bind(b).bind(ua).bind(&h.pais).bind(&h.ciudad).execute(&mut *tx).await?;
+            let cargadas = self.cargadas.get(&(*dia, ip.clone(), blog.clone())).copied().unwrap_or(0);
+            sqlx::query("INSERT INTO visit_visitors (day, vhash, blog, views, bots, pages, ua, country, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE views = views + VALUES(views), bots = bots + VALUES(bots), pages = pages + VALUES(pages), ua = VALUES(ua)")
+                .bind(dia).bind(&h.hash).bind(blog).bind(v).bind(b).bind(cargadas).bind(ua).bind(&h.pais).bind(&h.ciudad).execute(&mut *tx).await?;
         }
         guardar_lectores(&mut tx, &self.lectores, &mut huellas).await?;
         // visitas: páginas seguidas del mismo visitante con menos de 30 minutos entre ellas
@@ -594,6 +634,7 @@ async fn guardar_lectores(
 /// (las copias rotadas, descomprimidas): solo eso, sin sumar visitas otra vez. Se puede repetir.
 pub async fn rellenar_lectores(db: &Db, texto: &str) -> Result<usize> {
     let mut tot = Totales::default();
+    texto.lines().filter_map(parse_linea).for_each(|l| tot.anotar_cargas(&l));
     for l in texto.lines() {
         if let Some(linea) = parse_linea(l) {
             tot.sumar(&linea);
@@ -645,6 +686,32 @@ pub async fn ingest(db: &Db, log: &Path) -> Result<usize> {
         nueva_pos = p;
     }
     let mut tot = Totales::default();
+    // antes de sumar: quién ha cargado páginas, en lo nuevo del log o en lecturas anteriores
+    let mut balizas: HashMap<(String, String), NaiveDate> = HashMap::new();
+    for linea in textos.iter().flat_map(|t| t.lines()).filter_map(parse_linea) {
+        tot.anotar_cargas(&linea);
+        if pide_baliza(&linea) {
+            let dia = linea.cuando.date();
+            let d = balizas.entry((linea.ip, linea.blog)).or_insert(dia);
+            *d = (*d).min(dia);
+        }
+    }
+    for ((ip, blog), dia) in balizas {
+        if tot.cargas.contains(&(ip.clone(), blog.clone())) {
+            continue;
+        }
+        let hash = crate::geo::huella(&ip).hash;
+        let antes: Option<i64> = sqlx::query_scalar("SELECT 1 FROM visit_visitors WHERE day IN (?, ?) AND vhash = ? AND blog = ? AND pages > 0 LIMIT 1")
+            .bind(dia)
+            .bind(dia - chrono::Duration::days(1))
+            .bind(&hash)
+            .bind(&blog)
+            .fetch_optional(db)
+            .await?;
+        if antes.is_some() {
+            tot.cargas.insert((ip, blog));
+        }
+    }
     let mut n = 0;
     for t in &textos {
         for l in t.lines() {
@@ -665,10 +732,70 @@ pub async fn ingest(db: &Db, log: &Path) -> Result<usize> {
         .bind(crate::db::now())
         .execute(db)
         .await?;
+    if let Err(e) = repasar_logs(db, log).await {
+        eprintln!("no se pudieron repasar los logs guardados: {e:#}");
+    }
     if let Err(e) = actualizar_mes(db).await {
         eprintln!("no se pudieron contar los visitantes del mes: {e:#}");
     }
     Ok(n)
+}
+
+/// Una sola vez, al estrenar el filtro de la baliza: con los logs que guarda Apache (el actual,
+/// .1 y .N.gz) apunta en visit_disguised (reason = 1) a quien pidió la baliza un día sin haber
+/// cargado ninguna página, de ningún blog, ese día ni el anterior. No borra visitas: se deshace con
+/// DELETE FROM visit_disguised WHERE reason = 1.
+async fn repasar_logs(db: &Db, log: &Path) -> Result<()> {
+    let hecho: i64 = sqlx::query_scalar("SELECT CAST(reviewed AS SIGNED) FROM ingest_state WHERE id = 1").fetch_one(db).await?;
+    if hecho != 0 {
+        return Ok(());
+    }
+    let mut balizas: HashSet<(NaiveDate, String)> = HashSet::new();
+    let mut cargas: HashSet<(NaiveDate, String)> = HashSet::new();
+    let mut primero: Option<NaiveDate> = None;
+    let mut ficheros = vec![log.to_path_buf(), PathBuf::from(format!("{}.1", log.display()))];
+    ficheros.extend((2..60).map(|i| PathBuf::from(format!("{}.{i}.gz", log.display()))));
+    for f in ficheros.iter().filter(|f| f.exists()) {
+        let fichero = std::fs::File::open(f)?;
+        let lector: Box<dyn Read + Send> = if f.extension().is_some_and(|e| e == "gz") {
+            Box::new(flate2::read::MultiGzDecoder::new(fichero))
+        } else {
+            Box::new(fichero)
+        };
+        // línea a línea: descomprimidos ocupan más memoria de la que tiene el servicio
+        for l in BufReader::new(lector).split(b'\n') {
+            let Some(l) = parse_linea(&String::from_utf8_lossy(&l?)) else { continue };
+            let dia = l.cuando.date();
+            primero = Some(primero.map_or(dia, |p| p.min(dia)));
+            if carga_pagina(&l) {
+                cargas.insert((dia, l.ip));
+            } else if pide_baliza(&l) {
+                balizas.insert((dia, l.ip));
+            }
+        }
+    }
+    let disfrazados = sin_pagina(&balizas, &cargas, primero);
+    let mut tx = db.begin().await?;
+    for (dia, ip) in &disfrazados {
+        let h = crate::geo::huella(ip).hash;
+        if !h.is_empty() {
+            sqlx::query("INSERT IGNORE INTO visit_disguised (day, vhash, reason) VALUES (?, ?, 1)").bind(dia).bind(&h).execute(&mut *tx).await?;
+        }
+    }
+    sqlx::query("UPDATE ingest_state SET reviewed = 1 WHERE id = 1").execute(&mut *tx).await?;
+    tx.commit().await?;
+    println!("logs guardados repasados: {} visitantes (por día) pidieron la baliza sin cargar ninguna página", disfrazados.len());
+    Ok(())
+}
+
+/// (día, IP) con baliza y sin página cargada ese día ni el anterior. El primer día de los logs se
+/// deja fuera: puede estar a medias y faltar la carga de la página.
+fn sin_pagina(balizas: &HashSet<(NaiveDate, String)>, cargas: &HashSet<(NaiveDate, String)>, primero: Option<NaiveDate>) -> Vec<(NaiveDate, String)> {
+    balizas
+        .iter()
+        .filter(|(d, ip)| Some(*d) != primero && !cargas.contains(&(*d, ip.clone())) && !cargas.contains(&(*d - chrono::Duration::days(1), ip.clone())))
+        .cloned()
+        .collect()
 }
 
 /// Visitantes únicos (huellas distintas) del mes en curso en todo zonalibre, para el pie de la
@@ -765,6 +892,7 @@ mod tests {
         let mut t = Totales::default();
         let pag = parse_linea(r#"roge.zonalibre.org 83.1.2.3 [28/Nov/2026:19:02:00 +0100] "GET /2026/11/x.html HTTP/1.1" 200 900 "https://www.google.com/" "Mozilla/5.0 (Macintosh)""#).unwrap();
         let falso = parse_linea(r#"roge.zonalibre.org 9.9.9.9 [28/Nov/2026:19:02:00 +0100] "GET /2026/11/x.html HTTP/1.1" 200 900 "https://spam.example/" "Mozilla/5.0 (Windows NT 10.0) Chrome/157""#).unwrap();
+        [&pag, &falso, &l].into_iter().for_each(|x| t.anotar_cargas(x));
         t.sumar(&pag);
         t.sumar(&falso);
         t.sumar(&l);
@@ -795,6 +923,8 @@ mod tests {
             linea("83.1.2.6", "29", "/2026/11/a.html", ua),
             linea("83.1.2.7", "29", "/_lectores.json", ua),
         ] {
+            // los dos primeros han cargado la página
+            t.cargas.extend(["83.1.2.3", "83.1.2.4", "83.1.2.5"].map(|ip| (ip.to_string(), "roge".to_string())));
             t.sumar(&l);
         }
         let mut v: Vec<_> = t.lectores.iter().map(|((b, r, ip), d)| (b.as_str(), r.as_str(), ip.as_str(), d.to_string())).collect();
@@ -802,6 +932,41 @@ mod tests {
         assert_eq!(v, vec![("roge", "/2026/11/a.html", "83.1.2.3", "2026-11-28".into()), ("roge", "/2026/11/a.html", "83.1.2.4", "2026-11-29".into())]);
         // pedir el JSON de los lectores no es una página vista
         assert_eq!(t.dias.values().sum::<i64>(), 3);
+    }
+
+    #[test]
+    fn baliza_sin_pagina() {
+        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+        let linea = |blog: &str, ip: &str, dia: &str, ruta: &str, estado: u16, ua: &str| {
+            parse_linea(&format!(r#"{blog}.zonalibre.org {ip} [{dia}/Nov/2026:19:02:01 +0100] "GET {ruta} HTTP/1.1" {estado} 43 "-" "{ua}""#)).unwrap()
+        };
+        const B: &str = "/zl-visita.gif?p=/a.html&s=o&t=c";
+        let lineas = [
+            linea("roge", "83.1.2.3", "29", B, 200, ua), // la baliza sale antes que su página: cuenta
+            linea("roge", "83.1.2.3", "29", "/a.html", 200, ua),
+            linea("roge", "83.1.2.4", "29", "/a.html", 304, ua), // página de la caché del navegador
+            linea("roge", "83.1.2.4", "29", B, 200, ua),
+            linea("roge", "9.9.9.9", "29", B, 200, ua), // solo la imagen
+            linea("roge", "9.9.9.9", "29", "/img/a.jpg", 200, ua),
+            linea("otro", "83.1.2.3", "29", B, 200, ua), // cargó páginas, pero de otro blog
+            linea("roge", "9.9.9.8", "29", "/a.html", 404, ua), // la página no existía
+            linea("roge", "9.9.9.8", "29", B, 200, ua),
+        ];
+        let mut t = Totales::default();
+        lineas.iter().for_each(|l| t.anotar_cargas(l));
+        lineas.iter().for_each(|l| t.sumar(l));
+        assert_eq!(t.dias.values().sum::<i64>(), 2);
+        assert_eq!(t.vistas.len(), 2);
+        assert_eq!(t.dims.iter().filter(|(k, _)| k.2 == "robot" && k.3 == ROBOT_SIN_PAGINA).map(|(_, n)| n).sum::<i64>(), 3);
+        assert_eq!(t.cargadas.values().sum::<i64>(), 2);
+
+        let d = |x| NaiveDate::from_ymd_opt(2026, 11, x).unwrap();
+        let k = |x, ip: &str| (d(x), ip.to_string());
+        let balizas = HashSet::from([k(27, "a"), k(28, "a"), k(28, "b"), k(29, "b"), k(29, "c"), k(30, "b")]);
+        let cargas = HashSet::from([k(28, "b"), k(29, "a")]);
+        let mut v = sin_pagina(&balizas, &cargas, Some(d(27)));
+        v.sort();
+        assert_eq!(v, vec![k(28, "a"), k(29, "c"), k(30, "b")]);
     }
 
     #[test]
