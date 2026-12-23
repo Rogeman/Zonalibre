@@ -7,7 +7,7 @@ mod comments;
 pub(crate) mod editar;
 mod editor;
 pub(crate) mod espacio;
-mod estadisticas;
+pub mod estadisticas;
 mod historial;
 pub(crate) mod images;
 mod importar;
@@ -343,7 +343,7 @@ pub fn panel_env() -> &'static Environment<'static> {
             "layout.html", "pestanas.html", "home.html", "login.html", "register.html", "message.html", "forgot.html",
             "reset.html", "account.html", "new_blog.html", "blog_home.html", "entradas_filas.html", "imagenes_items.html", "comentarios_items.html", "post_form.html",
             "appearance.html", "settings.html", "comments.html", "images.html", "importar.html", "importar_inicio.html", "importar_ayuda.html",
-            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "actividad.html", "comentar.html", "agentes.html", "conecta_ia.html", "ia.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html", "espacio.html"
+            "admin_blogs.html", "admin_users.html", "plantillas.html", "monitor.html", "actividad.html", "comentar.html", "agentes.html", "conecta_ia.html", "ia.html", "oauth.html", "estadisticas.html", "historial.html", "baja.html", "espacio.html", "lugares.html"
         );
         e
     })

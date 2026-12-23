@@ -336,11 +336,16 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
 
     // blogs en cuarentena (pocos): al momento, con su puntuación de sospecha
     let (sospechosos, en_cuarentena): (Vec<_>, Vec<_>) = crate::cuarentena::en_cuarentena_todos(&st.cfg, dbp).await?.into_iter().partition(|f| f.sospechoso);
+    // desde qué países se conectan los dueños de los blogs que salen en las tablas
+    let todos = crate::enlaces::ultimo();
+    let mut nombres: Vec<String> = sospechosos.iter().chain(&en_cuarentena).map(|f| f.nombre.clone()).collect();
+    nombres.extend(todos.iter().flat_map(|a| a.sospechosos.iter().chain(&a.vigilar)).map(|f| f.nombre.clone()));
+    let lugares = crate::conexiones::de_blogs(dbp, &nombres).await?;
 
     page("monitor.html", merge_maps([
         context! {
             sospechosos => Serde(sospechosos), en_cuarentena => Serde(en_cuarentena), umbral => crate::cuarentena::UMBRAL,
-            todos => Serde(crate::enlaces::ultimo()), todos_hace => crate::enlaces::ultimo().and_then(|a| a.hecho).map(super::espacio::hace), todos_entradas => crate::cuarentena::ENTRADAS_MIRADAS, vigilar => crate::enlaces::VIGILAR,
+            lugares => Serde(lugares), todos_hace => todos.as_ref().and_then(|a| a.hecho).map(super::espacio::hace), todos => Serde(todos), todos_entradas => crate::cuarentena::ENTRADAS_MIRADAS, vigilar => crate::enlaces::VIGILAR,
             cuarentena_dias => crate::cuarentena::DIAS, cuarentena_entradas => crate::cuarentena::ENTRADAS,
             ok => &q.ok, ok_blog => &q.blog,
             sin_robots => sin_robots, discos => Serde(super::espacio::para_monitor(st.cfg.clone()).await), copia => Serde(super::espacio::ultima_copia(&st.cfg)),

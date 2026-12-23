@@ -6,6 +6,7 @@ mod aviso;
 mod bajas;
 mod categorias;
 mod cdn;
+mod conexiones;
 mod config;
 mod cuarentena;
 mod db;

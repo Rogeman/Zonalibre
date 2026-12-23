@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% from "lugares.html" import lugares as ver_lugares %}
 {% block title %}Administración · usuarios{% endblock %}
 {% block main %}
 <h1>Administración</h1>
@@ -24,7 +25,7 @@
 {% if filas %}
 <p class="ayuda">Ordenados por su último post; los que no han escrito ninguno, al final y de más nuevo a más viejo.</p>
 <table class="lista admin-lista">
-  <tr><th>Usuario</th><th>Último post</th><th>Email</th><th>Blogs</th><th></th></tr>
+  <tr><th>Usuario</th><th>Último post</th><th>Se conecta desde</th><th>Email</th><th>Blogs</th><th></th></tr>
   {% for u in filas %}
   <tr>
     <td><b>{{ u.username }}</b><br><span class="ayuda">{{ u.display_name }}</span>
@@ -32,6 +33,7 @@
       {% if u.importado %}<span class="etiqueta">antiguo</span>{% endif %}
       {% if u.disabled %}<span class="etiqueta">desactivado</span>{% endif %}</td>
     <td class="ultima" data-et="Último post">{% if u.ultimo_post %}<span class="fecha">{{ u.ultimo_post.fecha }}</span>{% if u.ultimo_post.url %}<br><a href="{{ u.ultimo_post.url }}" target="_blank" rel="noopener">{{ u.ultimo_post.titulo }}</a>{% endif %}{% else %}—{% endif %}</td>
+    <td data-et="Se conecta desde">{{ ver_lugares(u.lugares) }}</td>
     <td class="email">{{ u.email }}<br><span class="ayuda">{% if u.email_verified %}confirmado{% else %}sin confirmar{% endif %}{% if u.sin_clave %} · aún no ha entrado{% endif %}</span></td>
     <td data-et="Blogs">{% for b in u.lista_blogs %}<a href="/b/{{ b.nombre }}">{{ b.texto }}</a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
     <td>{% if not u.disabled %}

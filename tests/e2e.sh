@@ -627,6 +627,8 @@ ok "monitor con la casilla de ocultar robots (sin JS en línea, que la CSP bloqu
 ok "monitor: por defecto oculta los robots (casilla marcada)" 'm=$(curl -s $R -b $J1 $P/admin/monitor); echo "$m" | grep -q "value=\"0\" checked" && ! echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "name=\"filtro\" value=\"1\""'
 ok "monitor: ?robots=0 también oculta" 'curl -s $R -b $J1 "$P/admin/monitor?robots=0" | grep -q "value=\"0\" checked"'
 ok "monitor: desmarcar la casilla (filtro=1 sin robots) muestra los robots" 'm=$(curl -s $R -b $J1 "$P/admin/monitor?filtro=1"); ! echo "$m" | grep -q "value=\"0\" checked" && echo "$m" | grep -q "Peticiones de robots hoy" && echo "$m" | grep -q "tipo=editores&\(amp;\)\{0,1\}robots=1"'
+# desde qué país se conectan (en local la IP no tiene país: solo se mira que esté la columna)
+ok "administración: columna «Se conecta desde» en blogs y usuarios" 'curl -s $R -b $J1 $P/admin | grep -q "Se conecta desde" && curl -s $R -b $J1 $P/admin/usuarios | grep -q "Se conecta desde"'
 # copia precalculada del monitor (cada 5 min y con «Recalcular ahora»), privada
 ok "monitor: dice cuándo se calculó y tiene «Recalcular ahora»" 'm=$(curl -s $R -b $J1 $P/admin/monitor); echo "$m" | grep -q "Actualizado hace" && echo "$m" | grep -q "action=\"/admin/monitor/recalcular\""'
 ok "monitor: recalcular solo admins y con CSRF" '[ "$(code -b $J2 -X POST $P/admin/monitor/recalcular -d csrf=$T2)" = 403 ] && [ "$(code -b $J1 -X POST $P/admin/monitor/recalcular -d csrf=malo)" = 400 ]'

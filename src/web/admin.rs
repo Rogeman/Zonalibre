@@ -104,6 +104,7 @@ pub async fn blogs(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<Li
     .bind((pagina - 1) * POR_PAGINA)
     .fetch_all(&st.db)
     .await?;
+    let lugares = crate::conexiones::de_blogs(&st.db, &filas.iter().map(|b| b.name.clone()).collect::<Vec<_>>()).await?;
     let filas: Vec<Value> = filas
         .iter()
         .map(|b| {
@@ -111,6 +112,7 @@ pub async fn blogs(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<Li
             context! {
                 ultima_entrada => ultima(&url, b.ultima, b.ult_titulo.as_deref(), b.ult_slug.as_deref(), b.ult_legacy.as_deref()),
                 url => url,
+                lugares => Serde(lugares.get(&b.name)),
                 ..Value::from(Serde(b))
             }
         })
@@ -185,6 +187,7 @@ async fn usuarios_pagina(st: &AppState, s: &Session, q: &UsuariosQ, enlace: Opti
     .fetch_all(&st.db)
     .await?;
     let paginas = (total + POR_PAGINA - 1) / POR_PAGINA;
+    let lugares = crate::conexiones::de_usuarios(&st.db, &filas.iter().map(|u| u.username.clone()).collect::<Vec<_>>()).await?;
     let filas: Vec<Value> = filas
         .iter()
         .map(|u| {
@@ -201,7 +204,7 @@ async fn usuarios_pagina(st: &AppState, s: &Session, q: &UsuariosQ, enlace: Opti
                 Some(blog) => ultima(&st.cfg.blog_url(blog), u.ultimo, u.ult_titulo.as_deref(), u.ult_slug.as_deref(), u.ult_legacy.as_deref()),
                 None => ultima("", u.ultimo, None, None, None),
             };
-            context! { lista_blogs => lista, ultimo_post => ult, ..Value::from(Serde(u)) }
+            context! { lugares => Serde(lugares.get(&u.username)), lista_blogs => lista, ultimo_post => ult, ..Value::from(Serde(u)) }
         })
         .collect();
     page("admin_users.html", context! {

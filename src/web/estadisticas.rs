@@ -67,13 +67,19 @@ fn nombre_pais(c: &str) -> &str {
         "MY" => "Malasia", "PK" => "Pakistán", "BD" => "Bangladés", "NG" => "Nigeria", "KE" => "Kenia", "AE" => "Emiratos Árabes",
         "SA" => "Arabia Saudí", "IR" => "Irán", "SK" => "Eslovaquia", "SI" => "Eslovenia", "HR" => "Croacia", "RS" => "Serbia",
         "LT" => "Lituania", "LV" => "Letonia", "EE" => "Estonia", "IS" => "Islandia", "MT" => "Malta", "CY" => "Chipre",
-        "GQ" => "Guinea Ecuatorial", "DZ" => "Argelia", "TN" => "Túnez",
+        "GQ" => "Guinea Ecuatorial", "DZ" => "Argelia", "TN" => "Túnez", "LK" => "Sri Lanka", "NP" => "Nepal", "KH" => "Camboya",
+        "GH" => "Ghana", "CI" => "Costa de Marfil", "CM" => "Camerún", "SN" => "Senegal", "ET" => "Etiopía", "TZ" => "Tanzania",
+        "UG" => "Uganda", "BY" => "Bielorrusia", "KZ" => "Kazajistán", "UZ" => "Uzbekistán", "GE" => "Georgia", "AM" => "Armenia",
+        "AZ" => "Azerbaiyán", "MD" => "Moldavia", "AL" => "Albania", "MK" => "Macedonia del Norte", "BA" => "Bosnia y Herzegovina",
+        "ME" => "Montenegro", "IQ" => "Irak", "JO" => "Jordania", "LB" => "Líbano", "KW" => "Kuwait", "QA" => "Catar", "OM" => "Omán",
+        "BH" => "Baréin", "MM" => "Birmania", "LA" => "Laos", "MN" => "Mongolia", "SC" => "Seychelles", "HT" => "Haití", "JM" => "Jamaica",
         "" => "Desconocido",
         x => x,
     }
 }
 
-fn pais(c: &str) -> String {
+/// Bandera y nombre de un país por su código
+pub fn pais(c: &str) -> String {
     let bandera: String = if c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase()) {
         c.chars().filter_map(|ch| char::from_u32(0x1F1E6 + (ch as u32 - 'A' as u32))).collect()
     } else {

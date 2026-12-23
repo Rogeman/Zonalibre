@@ -1,0 +1,2 @@
+{# Países desde los que se conecta un usuario o el dueño de un blog (ver conexiones.rs) #}
+{% macro lugares(lista) %}{% for l in lista or [] %}{% if loop.index <= 4 %}<div class="lugar">{{ l.pais }}{% if l.ciudad %} <span class="ayuda">({{ l.ciudad }})</span>{% endif %}<br><span class="ayuda">{{ l.detalle }}</span></div>{% elif loop.last %}<span class="ayuda">y {{ lista|length - 4 }} país{% if lista|length > 5 %}es{% endif %} más</span>{% endif %}{% else %}<span class="ayuda" title="Sin accesos con país conocido">—</span>{% endfor %}{% endmacro %}
