@@ -12,7 +12,7 @@
 //!
 //! El servicio no corre como root y no puede usar sudo (NoNewPrivileges), así que lo deja todo en
 //! su propia carpeta (`<data_dir>/copias/archivar`, 700) y el cron de root
-//! deploy/cron-zonalibre-archivados lo mueve a /var/lib/zonalibre/archivados (root 700) y la copia
+//! deploy/cron-zonalibre-archivados lo mueve a /var/backups/zonalibre-archivados (root 700) y la copia
 //! completa a /var/backups/zonalibre-puntuales, de donde claudiobox la recoge.
 
 use crate::config::Config;

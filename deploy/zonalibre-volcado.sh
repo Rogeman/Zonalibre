@@ -9,6 +9,7 @@
 #       - la base de datos de zonalibre (mysqldump coherente, sin bloquear) y su usuario de MySQL
 #       - /var/lib/zonalibre sin las imágenes subidas (van aparte por rsync) ni la base GeoIP
 #       - configuración: /etc/zonalibre, /etc/apache2, /etc/letsencrypt, /etc/cron.d, systemd, /usr/local/sbin
+#       - blogs archivados (/var/backups/zonalibre-archivados)
 #       - analíticas de lledias (sin la base GeoIP)
 #   rsync --server --sender ...  rsync de solo lectura de una de las carpetas de RSYNC_PERMITIDAS
 #   hecho <resumen>   claudiobox avisa de que la copia de hoy está completa y comprobada:
@@ -28,11 +29,12 @@ volcado)
     mysqldump --single-transaction --quick --routines --triggers --default-character-set=utf8mb4 zonalibre > "$T/zonalibre.sql"
     mysql -N -e "SELECT CONCAT('CREATE USER IF NOT EXISTS ', QUOTE(user), '@', QUOTE(host), ' IDENTIFIED BY PASSWORD ', QUOTE(authentication_string), ';') FROM mysql.user WHERE user = 'zonalibre'" > "$T/usuarios-mysql.sql"
     echo "GRANT ALL PRIVILEGES ON zonalibre.* TO 'zonalibre'@'localhost';" >> "$T/usuarios-mysql.sql"
+    ARCHIVADOS=(); [ -d /var/backups/zonalibre-archivados ] && ARCHIVADOS=(--exclude='var/backups/zonalibre-archivados/.entrada' var/backups/zonalibre-archivados)
     tar -C / --warning=no-file-changed -cf - \
         --exclude='var/lib/zonalibre/geo' --exclude='var/lib/zonalibre/uploads' --exclude='var/lib/lledias-analiticas/*.mmdb' \
         var/lib/zonalibre etc/zonalibre etc/apache2 etc/letsencrypt etc/cron.d \
         etc/systemd/system/zonalibre.service etc/systemd/system/zonalibre-visitas.service etc/systemd/system/zonalibre-visitas.timer \
-        usr/local/sbin var/lib/lledias-analiticas opt/lledias-analiticas \
+        usr/local/sbin var/lib/lledias-analiticas opt/lledias-analiticas "${ARCHIVADOS[@]}" \
         -C "$T" zonalibre.sql usuarios-mysql.sql \
       | zstd -q -T2 -10
     ;;
@@ -49,9 +51,9 @@ hecho\ *)
     R=${ORDEN#hecho }
     [[ "$R" =~ ^[A-Za-z0-9\ .,:=_/+-]{1,300}$ ]] || { echo "zonalibre-volcado: resumen no válido" >&2; exit 1; }
     # una línea: segundos desde 1970, fecha legible y el resumen que manda claudiobox
-    printf '%s %s %s\n' "$(date +%s)" "$(date -Is)" "$R" > /var/lib/zonalibre/ultima-copia.nuevo
-    chmod 644 /var/lib/zonalibre/ultima-copia.nuevo
-    mv /var/lib/zonalibre/ultima-copia.nuevo /var/lib/zonalibre/ultima-copia
+    # (se escribe como zonalibre: la carpeta es suya y root no debe seguir enlaces de ahí)
+    printf '%s %s %s\n' "$(date +%s)" "$(date -Is)" "$R" | runuser -u zonalibre -- sh -c \
+        'umask 022; cd /var/lib/zonalibre && rm -f ultima-copia.nuevo && cat > ultima-copia.nuevo && mv -f ultima-copia.nuevo ultima-copia'
     ;;
 puntual-borrar\ *)
     read -r _ NOMBRE SUMA <<< "$ORDEN"

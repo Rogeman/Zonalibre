@@ -11,5 +11,6 @@ mide copias /root
 mide mtzl37 /opt/zonalibre/mtzl37
 # mtzl38 (segunda copia de MT) se borró el 2026-12-04; está en claudiobox:~/zonalibre-archivo/
 mide opt_home /opt/zonalibre/home
-install -m 644 -o zonalibre -g zonalibre "$TMP" "$OUT"
+# Como zonalibre: la carpeta es suya y root no debe escribir ahí (podría haber un enlace)
+runuser -u zonalibre -- sh -c 'umask 022; rm -f "$1.nuevo" && cat > "$1.nuevo" && mv -f "$1.nuevo" "$1"' sh "$OUT" < "$TMP"
 rm -f "$TMP"
