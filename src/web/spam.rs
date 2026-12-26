@@ -31,15 +31,16 @@ pub struct SpamF {
     confirmar: String,
 }
 
-/// POST /admin/blogs/{blog}/spam: hay que escribir el nombre del blog para confirmar
+/// POST /admin/blogs/{blog}/spam: si está en cuarentena basta con el botón; si ya está aprobado hay
+/// que escribir el nombre del blog para confirmar
 pub async fn borrar(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<SpamF>) -> Result<Redirect, AppError> {
     if !s.user.is_admin {
         return Err(AppError::Forbidden);
     }
     check_csrf(&st, &s, &headers, &f.csrf)?;
     let blog = crate::db::blog_by_name(&st.db, &name).await?.ok_or(AppError::NotFound)?;
-    if f.confirmar.trim() != blog.name {
-        return Err(AppError::BadRequest("Para borrarlo como spam escribe el nombre exacto del blog.".into()));
+    if f.confirmar.trim() != blog.name && !crate::cuarentena::en_cuarentena(&st.db, blog.id).await? {
+        return Err(AppError::BadRequest("Este blog no está en cuarentena: para borrarlo como spam escribe el nombre exacto del blog.".into()));
     }
     let b = crate::cuarentena::borrar_como_spam(&st.cfg, &st.db, &blog, s.user.id).await?;
     tracing::info!("blog {} borrado como spam por {}; cuentas desactivadas: {:?}; copia en {}", blog.name, s.user.username, b.desactivados, b.copia.display());

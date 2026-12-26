@@ -339,12 +339,15 @@ pub async fn monitor(State(st): State<AppState>, Auth(s): Auth, Query(q): Query<
     // desde qué países se conectan los dueños de los blogs que salen en las tablas
     let todos = crate::enlaces::ultimo();
     let mut nombres: Vec<String> = sospechosos.iter().chain(&en_cuarentena).map(|f| f.nombre.clone()).collect();
+    // la revisión de todos es de hace unas horas: quién sigue en cuarentena, según la lista de ahora
+    let en_cuarentena_ahora = nombres.clone();
     nombres.extend(todos.iter().flat_map(|a| a.sospechosos.iter().chain(&a.vigilar)).map(|f| f.nombre.clone()));
     let lugares = crate::conexiones::de_blogs(dbp, &nombres).await?;
 
     page("monitor.html", merge_maps([
         context! {
             sospechosos => Serde(sospechosos), en_cuarentena => Serde(en_cuarentena), umbral => crate::cuarentena::UMBRAL,
+            en_cuarentena_ahora => en_cuarentena_ahora,
             lugares => Serde(lugares), todos_hace => todos.as_ref().and_then(|a| a.hecho).map(super::espacio::hace), todos => Serde(todos), todos_entradas => crate::cuarentena::ENTRADAS_MIRADAS, vigilar => crate::enlaces::VIGILAR,
             cuarentena_dias => crate::cuarentena::DIAS, cuarentena_entradas => crate::cuarentena::ENTRADAS,
             ok => &q.ok, ok_blog => &q.blog,
