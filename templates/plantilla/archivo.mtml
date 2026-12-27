@@ -1,0 +1,13 @@
+<$MTSetVar name="titulo" value="Archivo"$><$MTInclude module="Cabecera"$>
+<h1>Archivo</h1>
+<section class="mes">
+  <h2>Por categorías</h2>
+  <ul><MTCategories><li><a href="<$MTCategoryArchiveLink$>"><$MTCategoryLabel$></a> <span class="fecha"><$MTCategoryCount$></span></li></MTCategories></ul>
+</section>
+<MTArchiveList archive_type="Monthly">
+<section class="mes">
+  <h2><$MTArchiveTitle$></h2>
+  <ul><MTEntries><li><a href="<$MTEntryPermalink$>"><$MTEntryTitle$></a> <span class="fecha archivo-meta"><$MTEntryDate format="%e %b"$></span></li></MTEntries></ul>
+</section>
+</MTArchiveList>
+<$MTInclude module="Pie"$>

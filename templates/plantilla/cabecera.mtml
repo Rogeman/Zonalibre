@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="<$MTBlogLanguage$>">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title><MTIf name="titulo"><$MTGetVar name="titulo"$> · </MTIf><$MTBlogName remove_html="1"$></title>
+<meta name="description" content="<MTIf name="descripcion"><$MTGetVar name="descripcion"$><MTElse><$MTBlogDescription$></MTIf>">
+{{FAVICON}}<link rel="stylesheet" href="<$MTLink template="Estilos"$>?v={{VERSION}}">
+<link rel="alternate" type="application/atom+xml" title="<$MTBlogName remove_html="1"$>" href="<$MTBlogURL$>feed.xml">
+</head>
+<body class="tema-{{TEMA}}">
+<header class="cabecera{{CLASES_CABECERA}}">
+  <div class="ancho">
+    <a class="titulo-blog" href="<$MTBlogURL$>"><$MTBlogName$></a>
+    <MTIfNonEmpty tag="BlogDescription"><p class="lema"><$MTBlogDescription$></p></MTIfNonEmpty>
+  </div>
+</header>
+<div class="ancho contenedor{{CLASES_CONTENEDOR}}">
+  <main class="principal">

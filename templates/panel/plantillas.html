@@ -3,7 +3,7 @@
 {% block main %}
 {% from "pestanas.html" import pestanas %}{{ pestanas(blog, role, "plantillas") }}
 <p class="carta historial-aviso">🕘 <b>Prueba sin miedo:</b> cada cambio guarda una versión. En el <a href="/b/{{ blog.name }}/historial">historial</a> puedes ver cualquier aspecto anterior y volver a él.</p>
-{% if blog.design != "mt" %}
+{% if blog.design != "mt" and plantillas %}
 <p class="error">Ahora mismo el blog usa un tema de zonalibre: estas plantillas no se están usando. Puedes activarlas en <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>.</p>
 {% endif %}
 <div class="plantillas">
@@ -15,27 +15,56 @@
     {% else %}
       <p class="vacio">Este blog no tiene plantillas propias.</p>
     {% endfor %}
+    <details{% if not plantillas %} open{% endif %}><summary>Plantilla nueva</summary>
+    <form method="post" action="/b/{{ blog.name }}/plantillas">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="accion" value="crear">
+      <label>Tipo <select name="tipo"><option value="pagina">Página (un fichero)</option><option value="modulo">Módulo (un trozo)</option><option value="entrada">Entrada</option><option value="categoria">Categoría</option><option value="mes">Mes</option></select></label>
+      <label>Nombre <input name="nombre" required maxlength="100"></label>
+      <label>Fichero <input name="fichero" maxlength="200" placeholder="en/index.html"></label>
+      <p class="ayuda">El fichero solo hace falta en las páginas: index.html es la portada.</p>
+      <button class="secundario">Crear</button>
+    </form></details>
   </aside>
   <section>
   {% if actual %}
     <form class="carta" method="post" action="/b/{{ blog.name }}/plantillas/{{ actual.id }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ actual.id }}">
       <h2 style="margin-top:0">{{ actual.name }}{% if actual.out_file %} <span class="ayuda">→ {{ actual.out_file }}</span>{% endif %}</h2>
       {% if desconocidas %}
       <p class="ayuda"><b>Estas etiquetas no se reconocen</b> y salen vacías: {{ desconocidas|join(", ") }}</p>
       {% endif %}
       <textarea name="texto" class="codigo" rows="30" spellcheck="false" style="min-height:520px">{{ actual.text }}</textarea>
-      <p class="ayuda">Etiquetas de Movable Type: &lt;$MTEntryTitle$&gt;, &lt;MTEntries lastn="5"&gt;…&lt;/MTEntries&gt;, &lt;$MTEntryDate format="%x"$&gt;… Por seguridad, al publicar se quitan los &lt;script&gt;, los iframes de otras webs y los atributos on*.</p>
+      <p class="ayuda">Etiquetas de Movable Type: &lt;$MTEntryTitle$&gt;, &lt;MTEntries lastn="5"&gt;…&lt;/MTEntries&gt;, &lt;$MTEntryDate format="%x"$&gt;… {% if js_propio %}Este blog puede llevar JavaScript: ficheros .js o &lt;script&gt;; los atributos on* no funcionan.{% else %}Por seguridad, al publicar se quitan los &lt;script&gt;, los iframes de otras webs y los atributos on*.{% endif %}</p>
       <div class="acciones">
         <button class="secundario" formaction="/b/{{ blog.name }}/plantillas/{{ actual.id }}/vista" formtarget="_blank">Vista previa sin guardar ↗</button>
         <button>Guardar y regenerar el blog</button>
-        <button class="secundario" name="restaurar" value="1" data-confirmar="¿Volver a la plantilla original importada? Se perderán los cambios.">Volver a la original</button>
+        <button class="secundario" name="accion" value="borrar" formaction="/b/{{ blog.name }}/plantillas" formnovalidate data-confirmar="¿Borrar esta plantilla? Se puede recuperar desde el historial.">Borrar</button>
+        <button class="secundario" name="restaurar" value="1" data-confirmar="¿Volver al texto original de esta plantilla? Se perderán los cambios.">Volver a la original</button>
         <span class="ayuda">La vista previa enseña la portada con esta plantilla tal como está ahora en el cuadro, sin cambiar el blog. Al guardar se guarda una versión en el <a href="/b/{{ blog.name }}/historial">historial</a>.</span>
       </div>
     </form>
   {% else %}
     <div class="carta"><p>Elige una plantilla de la lista para verla o editarla.</p>
-    <p class="ayuda">Son las plantillas de Movable Type con las que se hacía este blog. zonalibre las sigue usando para generar sus páginas con el mismo aspecto de siempre.</p></div>
+    <p class="ayuda">Con ellas se hace todo el HTML del blog, con etiquetas de Movable Type para sacar las entradas.</p>
+    {% if not plantillas %}
+    <form method="post" action="/b/{{ blog.name }}/plantillas"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button name="accion" value="empezar">Empezar desde el tema actual</button>
+      <p class="ayuda">Crea un juego completo que se ve como ahora, para cambiar solo lo que quieras. No se publica hasta que lo elijas en <a href="/b/{{ blog.name }}/aspecto">Aspecto</a>. También puede hacerlo tu IA si la has conectado.</p>
+    </form>
+    {% else %}
+    <form method="post" action="/b/{{ blog.name }}/plantillas" target="_blank"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="secundario" name="accion" value="vista">Ver el blog con estas plantillas ↗</button>
+      <p class="ayuda">En una dirección aparte que caduca en un día, sin cambiar el blog.</p>
+    </form>
+    {% endif %}
+    {% if user.is_admin %}
+    <form method="post" action="/b/{{ blog.name }}/plantillas"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="accion" value="js">
+      <label class="check"><input type="checkbox" name="permitir"{% if js_propio %} checked{% endif %}> <b>Permitir JavaScript propio</b> en las plantillas de este blog</label>
+      <p class="ayuda">Solo lo ves tú, que administras zonalibre. Actívalo solo en blogs de confianza: ese código se ejecuta en el navegador de quien los visita, también si tiene la sesión del panel abierta.</p>
+      <button class="secundario">Guardar permiso</button>
+    </form>
+    {% endif %}
+    </div>
   {% endif %}
   </section>
 </div>

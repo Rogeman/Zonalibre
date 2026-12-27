@@ -1,0 +1,27 @@
+<MTSetVarBlock name="titulo"><$MTEntryTitle remove_html="1"$></MTSetVarBlock><MTSetVarBlock name="descripcion"><$MTEntryExcerpt words="30" encode_html="1"$></MTSetVarBlock><$MTInclude module="Cabecera"$>
+<article class="entrada" data-post-id="<$MTEntryZLID$>">
+  <h1 class="entrada-titulo"><$MTEntryTitle$></h1>
+  <p class="fecha"><$MTEntryDate format="%d/%m/%Y"$> · <$MTEntryAuthor$><MTEntryIfCategory> · <MTEntryCategories glue=", "><a class="categoria" href="<$MTCategoryArchiveLink$>"><$MTCategoryLabel$></a></MTEntryCategories></MTEntryIfCategory></p>
+  <div class="cuerpo"><$MTEntryBody$><div id="more"></div><$MTEntryMore$></div>
+</article>
+<MTEntryIfAllowComments>
+<section class="comentarios" id="comentarios">
+  <h2><$MTEntryCommentCount$> <MTIf tag="EntryCommentCount" eq="1">comentario<MTElse>comentarios</MTIf></h2>
+  <MTComments>
+  <div class="comentario" id="c<$MTCommentID$>">
+    <p class="comentario-autor"><$MTCommentAuthorLink$> <span class="fecha"><$MTCommentDate format="%d/%m/%Y"$></span></p>
+    <div class="comentario-cuerpo"><$MTCommentBody$></div>
+  </div>
+  </MTComments>
+  <MTEntryIfCommentsOpen>
+  <p class="form-comentario zl-comentar"><a class="boton-comentar" href="<$MTEntryCommentURL$>" rel="nofollow">Escribe un comentario</a></p>
+  <MTElse>
+  <p class="aviso">Los comentarios están cerrados.</p>
+  </MTEntryIfCommentsOpen>
+</section>
+</MTEntryIfAllowComments>
+<nav class="entre-entradas">
+  <MTEntryPrevious><a class="entrada-anterior" rel="prev" href="<$MTEntryPermalink$>">← <$MTEntryTitle$></a></MTEntryPrevious>
+  <MTEntryNext><a class="entrada-siguiente" rel="next" href="<$MTEntryPermalink$>"><$MTEntryTitle$> →</a></MTEntryNext>
+</nav>
+<$MTInclude module="Pie"$>

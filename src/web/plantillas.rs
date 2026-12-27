@@ -1,10 +1,11 @@
-//! Plantillas propias de Movable Type: editar, volver a la original y elegir el modo de diseño.
+//! Plantillas propias (importadas de Movable Type o hechas aquí): crear, editar, borrar, volver a la
+//! original, ver antes de publicar, elegir el modo de diseño y, quien administra, permitir JavaScript.
 
 use super::panel::{base, CsrfOnly};
 use super::{check_csrf, page, AppError, AppState, Auth};
 use crate::auth::Session;
 use crate::db::{self, Blog};
-use crate::generator;
+use crate::{generator, nuevas};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -41,6 +42,15 @@ pub struct VerQ {
     ok: String,
 }
 
+impl From<nuevas::Error> for AppError {
+    fn from(e: nuevas::Error) -> Self {
+        match e {
+            nuevas::Error::No(m) => AppError::BadRequest(m),
+            nuevas::Error::Interno(e) => AppError::Internal(e),
+        }
+    }
+}
+
 const ORDEN: &str = "FIELD(kind, 'index', 'individual', 'archive', 'module', 'widget', 'category', 'page'), name";
 
 /// GET /b/{blog}/plantillas[?id=N]
@@ -72,6 +82,7 @@ pub async fn lista(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<S
     }
     page("plantillas.html", context! {
         blog => Serde(&blog), role => "owner", plantillas => Serde(&filas), actual => actual, desconocidas => desconocidas,
+        js_propio => nuevas::js_propio(&st.db, blog.id).await?,
         ok => q.ok, blog_url => st.cfg.blog_url(&blog.name),
         ..base(&st, &s).await?
     })
@@ -93,6 +104,7 @@ pub async fn guardar(State(st): State<AppState>, Auth(s): Auth, Path((name, id))
     if f.texto.len() > 2_000_000 {
         return Err(AppError::BadRequest("La plantilla no puede pasar de 2 MB.".into()));
     }
+    nuevas::permitido(&st.db, &blog).await?;
     crate::versiones::al_dia(&st.db, blog.id).await;
     let q = if f.restaurar.is_some() {
         sqlx::query("UPDATE mt_templates SET text = original, updated_at = ? WHERE id = ? AND blog_id = ?").bind(db::now()).bind(id).bind(blog.id)
@@ -127,10 +139,7 @@ pub async fn diseno(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
     let blog = owner(&st, &s, &name).await?;
     let d = if f.diseno == "mt" { "mt" } else { "zl" };
     if d == "mt" {
-        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mt_templates WHERE blog_id = ?").bind(blog.id).fetch_one(&st.db).await?;
-        if n == 0 {
-            return Err(AppError::BadRequest("Este blog no tiene plantillas propias.".into()));
-        }
+        nuevas::activable(&st.db, &blog).await?;
     }
     // el scroll continuo también vale con la plantilla propia (en las entradas)
     let mut ajustes = crate::themes::Settings::parse(&blog.settings);
@@ -146,6 +155,68 @@ pub async fn diseno(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<
     crate::versiones::despues(&st.db, blog.id, Some(s.user.id), "panel", None).await;
     crate::actividad::registrar(&st.db, "diseno_cambiado", Some(s.user.id), Some(blog.id), d).await;
     Ok(Redirect::to(&format!("/b/{}/aspecto?ok=diseno", blog.name)).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct NuevaForm {
+    csrf: String,
+    accion: String,
+    #[serde(default)]
+    id: i64,
+    #[serde(default)]
+    tipo: String,
+    #[serde(default)]
+    nombre: String,
+    #[serde(default)]
+    fichero: String,
+    #[serde(default)]
+    permitir: Option<String>,
+}
+
+/// POST /b/{blog}/plantillas: empezar (desde el tema), crear, borrar, vista (con dirección propia) o
+/// js (permitir JavaScript propio: solo quien administra zonalibre)
+pub async fn accion(State(st): State<AppState>, Auth(s): Auth, Path(name): Path<String>, headers: HeaderMap, Form(f): Form<NuevaForm>) -> R {
+    check_csrf(&st, &s, &headers, &f.csrf)?;
+    let blog = owner(&st, &s, &name).await?;
+    let mut ver = 0;
+    let (ok, detalle) = match f.accion.as_str() {
+        "vista" => {
+            let v = nuevas::vista(&st.cfg, &st.db, &blog, &[]).await?;
+            return Ok(Redirect::to(&v.url).into_response());
+        }
+        "js" => {
+            if !s.user.is_admin {
+                return Err(AppError::Forbidden);
+            }
+            let si = f.permitir.is_some();
+            sqlx::query("UPDATE blogs SET js_propio = ? WHERE id = ?").bind(si).bind(blog.id).execute(&st.db).await?;
+            generator::build_blog(&st.cfg, &st.db, blog.id).await?;
+            crate::actividad::registrar(&st.db, "js_propio", Some(s.user.id), Some(blog.id), if si { "permitido" } else { "quitado" }).await;
+            return Ok(Redirect::to(&format!("/b/{}/plantillas?ok=js", blog.name)).into_response());
+        }
+        "empezar" => {
+            crate::versiones::al_dia(&st.db, blog.id).await;
+            nuevas::empezar(&st.cfg, &st.db, &blog).await?;
+            ("plantilla-empezada", "empezada desde el tema".to_string())
+        }
+        "crear" => {
+            crate::versiones::al_dia(&st.db, blog.id).await;
+            ver = nuevas::crear(&st.db, &blog, &f.tipo, &f.nombre, Some(&f.fichero), "").await?;
+            ("plantilla-creada", format!("creada «{}»", f.nombre.trim()))
+        }
+        "borrar" => {
+            crate::versiones::al_dia(&st.db, blog.id).await;
+            ("plantilla-borrada", format!("borrada «{}»", nuevas::borrar(&st.db, &blog, f.id).await?))
+        }
+        _ => return Err(AppError::BadRequest("Acción desconocida.".into())),
+    };
+    if blog.design == "mt" {
+        generator::build_blog(&st.cfg, &st.db, blog.id).await?;
+    }
+    crate::versiones::despues(&st.db, blog.id, Some(s.user.id), "panel", None).await;
+    crate::actividad::registrar(&st.db, "plantilla-guardada", Some(s.user.id), Some(blog.id), &detalle).await;
+    let id = if ver > 0 { format!("id={ver}&") } else { String::new() };
+    Ok(Redirect::to(&format!("/b/{}/plantillas?{id}ok={ok}", blog.name)).into_response())
 }
 
 /// ¿Tiene el blog plantillas propias? (para mostrar las opciones en el panel)

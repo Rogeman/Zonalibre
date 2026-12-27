@@ -22,6 +22,7 @@ mod import_mt_templates;
 mod mailer;
 mod media;
 mod mt;
+mod nuevas;
 mod og;
 mod poster;
 mod portada;

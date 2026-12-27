@@ -232,7 +232,7 @@ struct CommentView {
 /// Imagen para la tarjeta de una entrada, de su HTML ya saneado (vacío si no hay): lo primero que
 /// aparezca de una imagen, un vídeo subido (la tarjeta enseña su primer fotograma) o un vídeo de
 /// YouTube incrustado (su miniatura).
-fn primera_imagen(html: &str) -> String {
+pub(crate) fn primera_imagen(html: &str) -> String {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
         regex::Regex::new(r#"(?i)<(?:img|video)\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']|<iframe\b[^>]*?\ssrc\s*=\s*["'](?:https?:)?//(?:www\.)?youtube(?:-nocookie)?\.com/embed/([A-Za-z0-9_-]{6,20})"#).unwrap()
@@ -1397,6 +1397,8 @@ async fn construir(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<()> {
         // scroll continuo en las entradas (las que enlazan a la anterior con rel="prev")
         let entradas: std::collections::HashSet<String> = if settings.scroll_continuo { posts.iter().map(post_path).collect() } else { Default::default() };
         let js = format!("{}{}", cfg.panel_url, scroll_js_ruta());
+        // tipografías de zonalibre que usan sus hojas de estilo (/fuentes/x.woff2): van con el blog
+        crate::nuevas::poner_fuentes(&tmp, &files)?;
         for (path, content) in &files {
             let con_js;
             let content = if entradas.contains(path) && enlaza_anterior(content) {
@@ -1491,6 +1493,11 @@ async fn construir(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<()> {
     // Blogs recuperados del HTML de la copia antigua (importar-html-mt): tienen carpeta antigua pero
     // no venían de la base de MT. Con esta marca, Apache lleva www.zonalibre.org/blog/<nombre>/...
     // al blog nuevo en vez de servir la copia vieja (con su publicidad).
+    // JavaScript propio permitido (lo activa quien administra zonalibre): con esta marca, Apache pone a
+    // este blog la CSP que deja sus ficheros .js (deploy/apache-zonalibre-blogs-nuevos.conf)
+    if sqlx::query_scalar::<_, bool>("SELECT js_propio FROM blogs WHERE id = ?").bind(blog.id).fetch_one(db).await? {
+        std::fs::write(tmp.join(".con-js"), "")?;
+    }
     if legacy.is_none() && carpeta_vieja.as_deref() == Some(blog.name.as_str()) {
         std::fs::write(tmp.join(".desde-html"), "")?;
     }
@@ -1519,6 +1526,8 @@ async fn construir(cfg: &Config, db: &db::Db, blog: &Blog) -> Result<()> {
     }
     fase("imagenes", &mut fases);
 
+    // las vistas previas de plantillas que siguen vivas (ver nuevas.rs)
+    crate::nuevas::conservar_vistas(&root, &tmp);
     // Cambiar la carpeta vieja por la nueva
     let old = cfg.sites_dir.join(format!(".old-{}", blog.name));
     if old.exists() {

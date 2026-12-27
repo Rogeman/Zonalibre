@@ -8,11 +8,13 @@
 <form class="carta" method="post" action="/b/{{ blog.name }}/diseno">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <h2 style="margin-top:0">Diseño</h2>
-  <label class="check"><input type="radio" name="diseno" value="mt" {% if blog.design == "mt" %}checked{% endif %}> <b>Plantilla propia</b> — el diseño de siempre de este blog, hecho con sus plantillas de Movable Type (se editan en <a href="/b/{{ blog.name }}/plantillas">Plantillas</a>)</label>
+  <label class="check"><input type="radio" name="diseno" value="mt" {% if blog.design == "mt" %}checked{% endif %}> <b>Plantilla propia</b> — el HTML del blog hecho con sus propias plantillas (se editan en <a href="/b/{{ blog.name }}/plantillas">Plantillas</a>)</label>
   <label class="check"><input type="radio" name="diseno" value="zl" {% if blog.design != "mt" %}checked{% endif %}> <b>Tema de zonalibre</b> — los temas y ajustes de esta página</label>
   <label class="check" title="Al acabar de leer una entrada, debajo aparece la anterior (con la plantilla propia, en las entradas; con los temas de zonalibre, también en la portada)."><input type="checkbox" name="scroll_continuo" {% if settings.scroll_continuo %}checked{% endif %}> Scroll continuo</label>
   <div class="acciones"><button>Cambiar diseño y regenerar</button></div>
 </form>
+{% else %}
+<p class="carta">¿Los temas se te quedan cortos? <a href="/b/{{ blog.name }}/plantillas">Haz tu propia plantilla</a>: controlas todo el HTML y el CSS, tú o tu IA.</p>
 {% endif %}
 {% if blog.design == "mt" %}<p class="carta aviso-mt">Este blog usa su <b>plantilla propia</b>. Aquí puedes probar cómo se vería con un tema moderno de zonalibre: la vista previa lo enseña tal cual. Para usarlo de verdad, elige «Tema de zonalibre» en el recuadro de arriba (y si no te convence, vuelves con el historial).</p>{% endif %}
 {% set t = themes|selectattr("id", "equalto", blog.theme)|first %}

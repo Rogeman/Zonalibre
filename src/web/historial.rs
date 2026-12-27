@@ -88,14 +88,7 @@ pub(super) async fn ficheros_version(st: &AppState, blog: &Blog, id: i64, url_vi
     b.theme = foto.theme.clone();
     b.settings = foto.settings.clone();
     let plantillas = if b.design == "mt" {
-        // tipo y fichero de salida, de las plantillas de hoy; el texto, el de la versión
-        let hoy: Vec<(i64, String, String, Option<String>)> =
-            sqlx::query_as("SELECT id, kind, name, out_file FROM mt_templates WHERE blog_id = ? ORDER BY id").bind(blog.id).fetch_all(&st.db).await?;
-        Some(
-            hoy.into_iter()
-                .filter_map(|(tid, kind, name, outfile)| foto.plantillas.iter().find(|p| p.0 == tid).map(|p| crate::mt::Tpl { kind, name, outfile, text: p.2.clone() }))
-                .collect(),
-        )
+        Some(foto.plantillas.iter().filter(|p| !p.kind.is_empty()).map(|p| crate::mt::Tpl { kind: p.kind.clone(), name: p.name.clone(), outfile: p.out_file.clone(), text: p.text.clone() }).collect())
     } else {
         None
     };

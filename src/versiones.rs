@@ -19,15 +19,31 @@ pub struct Foto {
     pub design: String,
     pub theme: String,
     pub settings: String,
-    /// (id de la plantilla, nombre, texto), por id
-    pub plantillas: Vec<(i64, String, String)>,
+    /// por id
+    pub plantillas: Vec<Plantilla>,
+}
+
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Plantilla {
+    pub id: i64,
+    /// vacío: de una versión antigua cuya plantilla ya no existe (solo se guardó su texto)
+    pub kind: String,
+    pub name: String,
+    pub out_file: Option<String>,
+    pub text: String,
+}
+
+impl Plantilla {
+    fn linea(&self) -> String {
+        format!("{}:{}:{}:{}:{}\n", self.id, self.kind, self.name, self.out_file.as_deref().unwrap_or(""), sha(&self.text))
+    }
 }
 
 impl Foto {
     fn huella(&self) -> String {
         let mut s = format!("{}\n{}\n{}\n", self.design, self.theme, self.settings);
-        for (id, _, t) in &self.plantillas {
-            s.push_str(&format!("{id}:{}\n", sha(t)));
+        for p in &self.plantillas {
+            s.push_str(&p.linea());
         }
         sha(&s)
     }
@@ -36,8 +52,8 @@ impl Foto {
     /// diferencian en el orden de las claves o en un ajuste nuevo con su valor por defecto son iguales.
     fn huella_normalizada(&self) -> String {
         let mut s = format!("{}\n{}\n{}\n", self.design, self.theme, ajustes_normalizados(&self.settings));
-        for (id, _, t) in &self.plantillas {
-            s.push_str(&format!("{id}:{}\n", sha(t)));
+        for p in &self.plantillas {
+            s.push_str(&p.linea());
         }
         sha(&s)
     }
@@ -65,7 +81,7 @@ pub struct Version {
 pub async fn foto_actual(db: &Db, blog_id: i64) -> Result<Foto> {
     let (design, theme, settings): (String, String, String) =
         sqlx::query_as("SELECT design, theme, settings FROM blogs WHERE id = ?").bind(blog_id).fetch_one(db).await?;
-    let plantillas = sqlx::query_as("SELECT id, name, text FROM mt_templates WHERE blog_id = ? ORDER BY id").bind(blog_id).fetch_all(db).await?;
+    let plantillas = sqlx::query_as("SELECT id, kind, name, out_file, text FROM mt_templates WHERE blog_id = ? ORDER BY id").bind(blog_id).fetch_all(db).await?;
     Ok(Foto { design, theme, settings, plantillas })
 }
 
@@ -78,9 +94,8 @@ pub async fn foto_version(db: &Db, blog_id: i64, version_id: i64) -> Result<Opti
         .await?;
     let Some((design, theme, settings)) = v else { return Ok(None) };
     let plantillas = sqlx::query_as(
-        "SELECT vp.template_id, COALESCE(m.name, CONCAT('#', vp.template_id)), t.text FROM aspecto_version_plantillas vp
+        "SELECT vp.template_id AS id, COALESCE(vp.kind, '') AS kind, COALESCE(vp.name, CONCAT('#', vp.template_id)) AS name, vp.out_file, t.text FROM aspecto_version_plantillas vp
          JOIN aspecto_textos t ON t.blog_id = ? AND t.hash = vp.hash
-         LEFT JOIN mt_templates m ON m.id = vp.template_id
          WHERE vp.version_id = ? ORDER BY vp.template_id",
     )
     .bind(blog_id)
@@ -109,10 +124,18 @@ async fn insertar(db: &Db, blog_id: i64, f: &Foto, user_id: Option<i64>, via: &s
         .execute(&mut *tx)
         .await?
         .last_insert_id() as i64;
-    for (tid, _, text) in &f.plantillas {
-        let h = sha(text);
-        sqlx::query("INSERT IGNORE INTO aspecto_textos (blog_id, hash, text) VALUES (?, ?, ?)").bind(blog_id).bind(&h).bind(text).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO aspecto_version_plantillas (version_id, template_id, hash) VALUES (?, ?, ?)").bind(id).bind(tid).bind(&h).execute(&mut *tx).await?;
+    for p in &f.plantillas {
+        let h = sha(&p.text);
+        sqlx::query("INSERT IGNORE INTO aspecto_textos (blog_id, hash, text) VALUES (?, ?, ?)").bind(blog_id).bind(&h).bind(&p.text).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO aspecto_version_plantillas (version_id, template_id, hash, kind, name, out_file) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(id)
+            .bind(p.id)
+            .bind(&h)
+            .bind(&p.kind)
+            .bind(&p.name)
+            .bind(&p.out_file)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
     Ok(id)
@@ -210,14 +233,37 @@ pub async fn lista(db: &Db, blog_id: i64, limite: i64) -> Result<Vec<Version>> {
 
 /// Deja el aspecto del blog como en la versión `version_id`. No regenera ni guarda versión nueva:
 /// eso lo hace quien llama (con [`despues`]). Devuelve la fecha de la versión, o None si no existe.
-/// Las plantillas que hoy existen y no estaban en esa versión se quedan como están.
+/// Las plantillas quedan como en esa versión: vuelven las borradas y se quitan las creadas después
+/// (están en la versión de ahora: se puede deshacer). Si la versión era de un tema de zonalibre, las
+/// creadas después se quedan: no se ven, y pueden ser una plantilla a medio hacer.
 pub async fn volver(db: &Db, blog_id: i64, version_id: i64) -> Result<Option<NaiveDateTime>> {
     let Some(f) = foto_version(db, blog_id, version_id).await? else { return Ok(None) };
     let fecha: NaiveDateTime = sqlx::query_scalar("SELECT created_at FROM aspecto_versiones WHERE id = ?").bind(version_id).fetch_one(db).await?;
     let mut tx = db.begin().await?;
-    // si la versión era de plantilla propia pero el blog ya no tiene plantillas, se queda en temas
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mt_templates WHERE blog_id = ?").bind(blog_id).fetch_one(&mut *tx).await?;
-    let design = if f.design == "mt" && n > 0 { "mt" } else { "zl" };
+    let hoy: Vec<(i64, String, String, String)> = sqlx::query_as("SELECT id, kind, name, original FROM mt_templates WHERE blog_id = ?").bind(blog_id).fetch_all(&mut *tx).await?;
+    let suyas: Vec<&Plantilla> = f.plantillas.iter().filter(|p| !p.kind.is_empty()).collect();
+    for (id, kind, name, _) in &hoy {
+        let en_version = suyas.iter().any(|p| p.id == *id || p.kind == *kind && p.name.to_lowercase() == name.to_lowercase());
+        if f.design == "mt" || en_version {
+            sqlx::query("DELETE FROM mt_templates WHERE id = ? AND blog_id = ?").bind(id).bind(blog_id).execute(&mut *tx).await?;
+        }
+    }
+    for p in &suyas {
+        let original = hoy.iter().find(|h| h.0 == p.id).map(|h| h.3.as_str()).unwrap_or(&p.text);
+        sqlx::query("INSERT INTO mt_templates (id, blog_id, kind, name, out_file, text, original, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(p.id)
+            .bind(blog_id)
+            .bind(&p.kind)
+            .bind(&p.name)
+            .bind(&p.out_file)
+            .bind(&p.text)
+            .bind(original)
+            .bind(crate::db::now())
+            .execute(&mut *tx)
+            .await?;
+    }
+    // si la versión era de plantilla propia pero no guardó ninguna, se queda en temas
+    let design = if f.design == "mt" && !suyas.is_empty() { "mt" } else { "zl" };
     sqlx::query("UPDATE blogs SET design = ?, theme = ?, settings = ? WHERE id = ?")
         .bind(design)
         .bind(crate::themes::theme(&f.theme).id)
@@ -225,16 +271,6 @@ pub async fn volver(db: &Db, blog_id: i64, version_id: i64) -> Result<Option<Nai
         .bind(blog_id)
         .execute(&mut *tx)
         .await?;
-    for (tid, _, text) in &f.plantillas {
-        sqlx::query("UPDATE mt_templates SET text = ?, updated_at = ? WHERE id = ? AND blog_id = ? AND text <> ?")
-            .bind(text)
-            .bind(crate::db::now())
-            .bind(tid)
-            .bind(blog_id)
-            .bind(text)
-            .execute(&mut *tx)
-            .await?;
-    }
     tx.commit().await.context("volver a la versión")?;
     Ok(Some(fecha))
 }
@@ -284,14 +320,20 @@ pub fn resumir(a: &Foto, b: &Foto) -> String {
     let cambiadas: Vec<&str> = b
         .plantillas
         .iter()
-        .filter(|(id, _, t)| a.plantillas.iter().find(|p| p.0 == *id).is_none_or(|p| &p.2 != t))
-        .map(|p| p.1.as_str())
+        .filter(|p| a.plantillas.iter().find(|q| q.id == p.id).is_none_or(|q| q != *p))
+        .map(|p| p.name.as_str())
         .collect();
     match cambiadas.len() {
         0 => {}
         1 => partes.push(format!("plantilla «{}»", cambiadas[0])),
         2 | 3 => partes.push(format!("plantillas {}", cambiadas.iter().map(|n| format!("«{n}»")).collect::<Vec<_>>().join(", "))),
         n => partes.push(format!("{n} plantillas")),
+    }
+    let borradas: Vec<String> = a.plantillas.iter().filter(|p| !b.plantillas.iter().any(|q| q.id == p.id)).map(|p| format!("«{}»", p.name)).collect();
+    match borradas.len() {
+        0 => {}
+        n if n > 3 => partes.push(format!("{n} plantillas borradas")),
+        _ => partes.push(format!("borrada {}", borradas.join(", "))),
     }
     if partes.is_empty() {
         return "Sin cambios".into();
@@ -339,7 +381,7 @@ mod tests {
             design: "zl".into(),
             theme: theme.into(),
             settings: settings.into(),
-            plantillas: pl.iter().map(|(i, n, t)| (*i, n.to_string(), t.to_string())).collect(),
+            plantillas: pl.iter().map(|(i, n, t)| Plantilla { id: *i, kind: "index".into(), name: n.to_string(), out_file: None, text: t.to_string() }).collect(),
         }
     }
 
@@ -385,7 +427,7 @@ mod tests {
         let a = foto("clasico", "{}", &[(1, "a", "x")]);
         let mut b = a.clone();
         assert_eq!(a.huella(), b.huella());
-        b.plantillas[0].2 = "y".into();
+        b.plantillas[0].text = "y".into();
         assert_ne!(a.huella(), b.huella());
     }
 }

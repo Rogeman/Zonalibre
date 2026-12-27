@@ -78,7 +78,7 @@ pub async fn serve(cfg: Config, db: crate::db::Db) -> Result<()> {
         .route("/b/{blog}/historial/{id}/vista/", get(historial::vista))
         .route("/b/{blog}/historial/{id}/vista/{*ruta}", get(historial::vista_ruta))
         .route("/b/{blog}/historial/{id}/volver", post(historial::volver))
-        .route("/b/{blog}/plantillas", get(plantillas::lista))
+        .route("/b/{blog}/plantillas", get(plantillas::lista).post(plantillas::accion))
         .route("/b/{blog}/plantillas/{id}", post(plantillas::guardar).layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024)))
         .route("/b/{blog}/ajustes", get(panel::settings_form).post(panel::settings))
         .route("/b/{blog}/categorias/{id}/{accion}", post(panel::categoria))
@@ -303,7 +303,7 @@ async fn serve_blog_file(cfg: &Config, blog: &str, path: &str) -> Response {
         _ => "application/octet-stream",
     };
     match tokio::fs::read(&file).await {
-        Ok(b) => ([(header::CONTENT_TYPE, ct)], b).into_response(),
+        Ok(b) => ([(header::CONTENT_TYPE, ct.to_string()), (header::CONTENT_SECURITY_POLICY, crate::nuevas::csp(&cfg.panel_url, root.join(".con-js").exists()))], b).into_response(),
         Err(_) => match tokio::fs::read(root.join("404.html")).await {
             Ok(b) => (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], b).into_response(),
             Err(_) => (StatusCode::NOT_FOUND, "no encontrado").into_response(),

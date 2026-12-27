@@ -468,6 +468,15 @@ ok "MCP: el tema con lo que propone (colores y ancho)" 'echo "$ma" | grep -q gua
 ok "MCP: el tema con lo que propone (modo oscuro)" 'echo "$c" | grep -q "prefers-color-scheme:dark"'
 ok "MCP: el tema con lo que propone (cabecera y columna)" 'echo "$pg" | grep -q "<header class=\"cabecera[a-z -]* centrada\">" && ! echo "$pg" | grep -q "con-lateral"'
 ok "MCP: sin plantilla propia no se puede pasar a ella" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"tools/call\",\"params\":{\"name\":\"cambiar_aspecto\",\"arguments\":{\"diseno\":\"plantilla\"}}}" | grep -q "no tiene plantilla propia"'
+herr(){ mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":79,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; }
+antes=$(curl -s $R http://prueba.localhost:8080/ | md5sum)
+ok "plantillas: empezar desde el tema no cambia el blog" 'herr empezar_plantilla "{}" | grep -q "creadas" && [ "$(curl -s $R http://prueba.localhost:8080/ | md5sum)" = "$antes" ]'
+VP=$(herr vista_previa_plantilla "{\"cambios\":[{\"tipo\":\"modulo\",\"nombre\":\"Pie\",\"texto\":\"<b>pie nuevo</b><script>alert(1)</script></body></html>\"}]}" | grep -o 'http://prueba.localhost:8080/_vista/[0-9a-f]*/' | head -1)
+ok "plantillas: vista previa pública, noindex y sin <script> si no está permitido" 'v=$(curl -s $R "$VP"); echo "$v" | grep -q "pie nuevo" && echo "$v" | grep -q noindex && ! echo "$v" | grep -q "alert(1)"'
+ok "plantillas: fichero fuera de sitio rechazado" 'herr crear_plantilla "{\"tipo\":\"pagina\",\"nombre\":\"x\",\"fichero\":\"../x.html\",\"texto\":\"\"}" | grep -q "\"isError\":true"'
+ok "plantillas: publicarla y volver al tema" 'herr cambiar_aspecto "{\"diseno\":\"plantilla\"}" | grep -q guardado && [ "$(code http://prueba.localhost:8080/archivo/)" = 200 ] && herr cambiar_aspecto "{\"diseno\":\"tema\"}" | grep -q guardado && [ "$(curl -s $R http://prueba.localhost:8080/ | md5sum)" = "$antes" ]'
+for i in $(herr listar_plantillas "{}" | grep -o 'id\\": [0-9]*' | grep -o '[0-9]*'); do herr borrar_plantilla "{\"id\":$i}" >/dev/null; done
+ok "plantillas: borradas todas" 'herr listar_plantillas "{}" | grep -q "No hay ninguna"'
 ok "MCP: las instrucciones explican cómo diseñar" 'mcp $TOK "{\"jsonrpc\":\"2.0\",\"id\":78,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"e2e\",\"version\":\"1\"}}}" | grep -q "DISEÑAR EL BLOG"'
 mcp $TOK '{"jsonrpc":"2.0","id":73,"method":"tools/call","params":{"name":"cambiar_aspecto","arguments":{"cabecera_imagen":"","cabecera_estilo":"","lateral":true,"tema":"clasico","oscuro":false,"listado":"completo","cabecera_centrada":false,"ancho":1000}}}' >/dev/null
 echo "$PNG" | base64 -d > $S/p.png

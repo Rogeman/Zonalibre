@@ -41,9 +41,25 @@ pub struct MtConfig {
     pub theme: String,
     /// Descripción del blog tal cual en MT (puede llevar HTML, p. ej. un logo)
     pub description_html: String,
+    /// Los enlaces a categorías y meses acaban en la carpeta, sin «index.html» (plantillas nuevas)
+    pub enlaces_limpios: bool,
 }
 
 impl MtConfig {
+    /// La de un blog que estrena plantillas propias en zonalibre: categorías en la misma dirección
+    /// que con los temas (/categoria/<nombre>/), para que cambiar de diseño no rompa enlaces.
+    pub fn nueva(entradas_en_portada: usize) -> Self {
+        MtConfig {
+            language: "es".into(),
+            entries_on_index: entradas_en_portada as i64,
+            maps: HashMap::from([
+                ("Category".to_string(), "categoria/<MTCategoryBasename separator=\"-\">/%i".to_string()),
+                ("Monthly".to_string(), "archivo/%y/%m/%i".to_string()),
+            ]),
+            enlaces_limpios: true,
+            ..Default::default()
+        }
+    }
     pub fn parse(s: Option<&str>) -> Self {
         s.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
     }
@@ -86,6 +102,8 @@ struct MCat {
     label: String,
     /// como el dirify de MT: «Kung fu» -> «kung_fu» (rutas de los archivos de categoría)
     base: String,
+    /// el de su dirección con los temas de zonalibre: «kung-fu»
+    slug: String,
     description: String,
     /// entradas (índices en Data::entries), de la más nueva a la más antigua
     entries: Vec<usize>,
@@ -128,6 +146,64 @@ pub struct Data {
     /// La plantilla que se genera usa <MTEntryMore> / <MTEntryIfExtended> (si no, MTEntryBody se apaña)
     tpl_mas: Cell<bool>,
     tpl_ext: Cell<bool>,
+    /// JavaScript propio permitido en este blog (blogs.js_propio): la marca al azar que llevan los
+    /// <script> y <iframe> escritos en las plantillas, para no confundirlos con los que se colaran
+    /// por una entrada o un comentario (esos se quitan siempre). None: no permitido.
+    marca_js: Option<String>,
+    /// los <script> escritos dentro de las páginas salen a ficheros aparte (la CSP no deja código en línea)
+    js_sueltos: RefCell<BTreeMap<String, String>>,
+    /// Plantillas nuevas sin JavaScript propio: tampoco formularios hacia fuera ni redirecciones
+    restringido: bool,
+    /// Lo que lleva gastado la página, y el blog entero (ver `gastar`)
+    gasto: Cell<u64>,
+    gasto_total: Cell<u64>,
+    /// <MTEntries paginar="1">: página que se genera (desde 1), cuántas hay y la carpeta de la lista
+    pagina: Cell<usize>,
+    paginas: Cell<usize>,
+    pagina_base: RefCell<String>,
+}
+
+/// Topes de una página y del blog entero: unos bucles dentro de otros (<MTEntries> en <MTEntries>...) no
+/// pueden comerse la memoria ni la CPU del panel. Muy por encima de lo que gasta cualquier blog real.
+const GASTO_PAGINA: u64 = 4_000_000;
+const GASTO_TOTAL: u64 = 2_000_000_000;
+const MAX_PAGINA: usize = 20 * 1024 * 1024;
+
+fn marcar_js(texto: &str, marca: &Option<String>) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    match marca {
+        None => texto.to_string(),
+        Some(m) => RE.get_or_init(|| regex::Regex::new(r"(?i)<(script|iframe)\b").unwrap()).replace_all(texto, format!("<$1 data-zl-ok=\"{m}\"").as_str()).into_owned(),
+    }
+}
+
+impl Data {
+    /// Plantilla -> nodos, con sus <script> marcados como del autor (si puede llevarlos)
+    fn nodos(&self, texto: &str) -> Vec<Node> {
+        parse::parse(&marcar_js(texto, &self.marca_js))
+    }
+    /// Apunta trabajo hecho; false si la página (o el blog) se pasa de los topes
+    fn gastar(&self, n: u64) -> bool {
+        self.gasto.set(self.gasto.get() + n);
+        self.gasto_total.set(self.gasto_total.get() + n);
+        let bien = self.gasto.get() < GASTO_PAGINA && self.gasto_total.get() < GASTO_TOTAL;
+        if !bien {
+            // a la cuarta página que se pasa, se deja de generar: no son despistes de una sola
+            if self.gasto.get() < 2 * GASTO_PAGINA {
+                self.gasto.set(2 * GASTO_PAGINA);
+                self.gasto_total.set(self.gasto_total.get() + GASTO_TOTAL / 4);
+            }
+            self.unknown.borrow_mut().insert("(página cortada: demasiados bucles unos dentro de otros)".into());
+        }
+        bien
+    }
+    fn sin_marca(&self, s: String) -> String {
+        match &self.marca_js {
+            Some(m) => s.replace(&format!(" data-zl-ok=\"{m}\""), ""),
+            None => s,
+        }
+    }
 }
 
 /// Identificador que ven las plantillas (MTEntryID): el de MT si se importó; si no, 10.000.000 + id.
@@ -140,7 +216,9 @@ pub async fn load(cfg: &Config, db: &Db, blog: &Blog) -> Result<Data> {
 /// Como [`load`], pero con otras plantillas (las de una versión del historial, o sin guardar) y
 /// otra dirección del blog (la de la vista previa), si se dan.
 pub async fn load_con(cfg: &Config, db: &Db, blog: &Blog, plantillas: Option<Vec<Tpl>>, blog_url: Option<String>) -> Result<Data> {
-    let mt_json: Option<String> = sqlx::query_scalar("SELECT mt_config FROM blogs WHERE id = ?").bind(blog.id).fetch_one(db).await?;
+    let (mt_json, js_propio, importado): (Option<String>, bool, bool) =
+        sqlx::query_as("SELECT mt_config, js_propio, legacy_mt_id IS NOT NULL FROM blogs WHERE id = ?").bind(blog.id).fetch_one(db).await?;
+    let marca_js = js_propio.then(crate::auth::random_token);
     let mt = MtConfig::parse(mt_json.as_deref());
     let templates = match plantillas {
         Some(t) => t,
@@ -214,7 +292,7 @@ pub async fn load_con(cfg: &Config, db: &Db, blog: &Blog, plantillas: Option<Vec
     let modules = templates
         .iter()
         .filter(|t| t.kind == "module" || t.kind == "widget")
-        .map(|t| (t.name.to_lowercase(), Rc::new(parse::parse(&t.text))))
+        .map(|t| (t.name.to_lowercase(), Rc::new(parse::parse(&marcar_js(&t.text, &marca_js)))))
         .collect();
     let widgetsets = templates
         .iter()
@@ -232,7 +310,7 @@ pub async fn load_con(cfg: &Config, db: &Db, blog: &Blog, plantillas: Option<Vec
     recent_comments.sort_by(|a, b| b.2.cmp(&a.2));
     let mut cats: Vec<MCat> = del_blog
         .iter()
-        .map(|c| MCat { id: c.id, label: c.name.clone(), base: dirify(&c.name), description: c.description.clone().unwrap_or_default(), entries: Vec::new() })
+        .map(|c| MCat { id: c.id, label: c.name.clone(), base: dirify(&c.name), slug: c.slug.clone(), description: c.description.clone().unwrap_or_default(), entries: Vec::new() })
         .collect();
     let mut entry_cats: Vec<Vec<usize>> = vec![Vec::new(); entries.len()];
     for (i, e) in entries.iter().enumerate() {
@@ -266,13 +344,22 @@ pub async fn load_con(cfg: &Config, db: &Db, blog: &Blog, plantillas: Option<Vec
         salida_html: Cell::new(true),
         tpl_mas: Cell::new(true),
         tpl_ext: Cell::new(true),
+        restringido: !js_propio && !importado,
+        marca_js,
+        js_sueltos: RefCell::new(BTreeMap::new()),
+        gasto: Cell::new(0),
+        gasto_total: Cell::new(0),
+        pagina: Cell::new(1),
+        paginas: Cell::new(1),
+        pagina_base: RefCell::new("/".into()),
     })
 }
 
 /// Todos los ficheros del blog: (ruta relativa, contenido)
 pub fn render_all(d: &Data) -> Vec<(String, String)> {
     let mut out = indices(d);
-    out.extend(resto(d));
+    out.extend(resto(d, usize::MAX));
+    out.extend(js_sueltos(d));
     enlaces_sin_php(&d.blog_url, &mut out);
     out
 }
@@ -280,8 +367,58 @@ pub fn render_all(d: &Data) -> Vec<(String, String)> {
 /// Solo las plantillas índice (portada, hoja de estilo, feeds...): para la vista previa
 pub fn render_indices(d: &Data) -> Vec<(String, String)> {
     let mut out = indices(d);
+    out.extend(js_sueltos(d));
     enlaces_sin_php(&d.blog_url, &mut out);
     out
+}
+
+/// Una muestra navegable del blog, para la vista previa con dirección propia: las plantillas índice,
+/// las `n` entradas más nuevas, los `n` últimos meses y las categorías.
+pub fn render_muestra(d: &Data, n: usize) -> Vec<(String, String)> {
+    let mut out = indices(d);
+    out.extend(resto(d, n));
+    out.extend(js_sueltos(d));
+    enlaces_sin_php(&d.blog_url, &mut out);
+    out
+}
+
+fn js_sueltos(d: &Data) -> Vec<(String, String)> {
+    d.js_sueltos.borrow().iter().map(|(r, t)| (r.clone(), t.clone())).collect()
+}
+
+/// Una página o, si la plantilla lista con <MTEntries paginar="1">, todas las suyas: la primera en su
+/// dirección y las demás en <carpeta>/pagina/N/, como con los temas de zonalibre.
+fn paginado(d: &Data, texto: &str, page: Page, vars: &[&str], ruta: &str) -> Vec<(String, String)> {
+    let nodes = d.nodos(texto);
+    let usa = |t: &str| t.to_ascii_lowercase().contains("paginar");
+    d.pagina.set(1);
+    d.paginas.set(1);
+    if !(usa(texto) || d.templates.iter().any(|t| t.kind == "module" && usa(&t.text))) {
+        return vec![(ruta.to_string(), finish(d, ruta, render_page_vars(d, &nodes, page, vars)))];
+    }
+    let base = match ruta.strip_suffix("index.html") {
+        Some(b) => b.to_string(),
+        None => format!("{}/", ruta.rsplit_once('.').map(|x| x.0).unwrap_or(ruta)),
+    };
+    *d.pagina_base.borrow_mut() = base.clone();
+    // la primera vez, solo para saber cuántas hay (los enlaces pueden ir antes que la lista)
+    render_page_vars(d, &nodes, page, vars);
+    let n = d.paginas.get().max(1);
+    let mut out = Vec::new();
+    for i in 1..=n {
+        d.pagina.set(i);
+        let r = if i == 1 { ruta.to_string() } else { format!("{base}pagina/{i}/index.html") };
+        let h = finish(d, &r, render_page_vars(d, &nodes, page, vars));
+        out.push((r, h));
+    }
+    d.pagina.set(1);
+    d.paginas.set(1);
+    out
+}
+
+fn enlace_pagina(d: &Data, i: usize) -> String {
+    let base = d.pagina_base.borrow();
+    if i <= 1 { format!("{}{base}", d.blog_url) } else { format!("{}{base}pagina/{i}/", d.blog_url) }
 }
 
 fn indices(d: &Data) -> Vec<(String, String)> {
@@ -293,15 +430,15 @@ fn indices(d: &Data) -> Vec<(String, String)> {
         let portada = t.name.eq_ignore_ascii_case("Main Index") || of.trim_start_matches('/').to_ascii_lowercase().starts_with("index.");
         let vars: &[&str] = if portada { &["main_index"] } else { &["archive_index"] };
         let ext = of.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-        d.salida_html.set(!matches!(ext.as_str(), "xml" | "rdf" | "rss" | "atom" | "css" | "js" | "txt" | "json"));
+        d.salida_html.set(!matches!(ext.as_str(), "xml" | "rdf" | "rss" | "atom" | "css" | "js" | "txt" | "json" | "webmanifest"));
         marcar_plantilla(d, &t.text);
-        let page = render_page_vars(d, &parse::parse(&t.text), Page::Index, vars);
-        out.push((format!("/{}", of.trim_start_matches('/')), finish(d, of, page)));
+        out.extend(paginado(d, &t.text, Page::Index, vars, &format!("/{}", of.trim_start_matches('/'))));
     }
     out
 }
 
-fn resto(d: &Data) -> Vec<(String, String)> {
+/// Entradas, categorías y meses (como mucho `n` entradas y `n` meses)
+fn resto(d: &Data, n_max: usize) -> Vec<(String, String)> {
     let mut out = Vec::new();
     // Páginas de entrada. Si el blog no tiene plantilla de entrada (comentaba en ventana emergente o
     // nunca la tuvo), se usa la de archivo o la portada mostrando solo esa entrada; sin ninguna, una página mínima.
@@ -314,9 +451,9 @@ fn resto(d: &Data) -> Vec<(String, String)> {
     });
     let tpl_entrada = propia.or(prestada.flatten());
     marcar_plantilla(d, tpl_entrada.map(|t| t.text.as_str()).unwrap_or(""));
-    let nodes = tpl_entrada.map(|t| parse::parse(&t.text));
+    let nodes = tpl_entrada.map(|t| d.nodos(&t.text));
     d.solo_entrada.set(propia.is_none());
-    for (i, e) in d.entries.iter().enumerate() {
+    for (i, e) in d.entries.iter().enumerate().take(n_max) {
         d.comentarios_vistos.set(false);
         let html = match &nodes {
             Some(n) => finish(d, &e.path, render_page_vars(d, n, Page::Individual(i), &["entry_archive", "archive_template"])),
@@ -332,17 +469,16 @@ fn resto(d: &Data) -> Vec<(String, String)> {
         });
         if let Some(t) = tpl {
             marcar_plantilla(d, &t.text);
-            let nodes = parse::parse(&t.text);
             for c in (0..d.cats.len()).filter(|&c| !d.cats[c].entries.is_empty()) {
                 let path = category_path(d, c);
-                out.push((path.clone(), finish(d, &path, render_page_vars(d, &nodes, Page::Category(c), &["archive_template", "category_archive", "archive_listing"]))));
+                out.extend(paginado(d, &t.text, Page::Category(c), &["archive_template", "category_archive", "archive_listing"], &path));
             }
         }
     }
     if let Some(t) = find_tpl(d, "archive", d.mt.monthly_template.as_deref()) {
         marcar_plantilla(d, &t.text);
-        let nodes = parse::parse(&t.text);
-        for &(y, m) in &d.months {
+        let nodes = d.nodos(&t.text);
+        for &(y, m) in d.months.iter().take(n_max) {
             let path = monthly_path(d, y, m);
             out.push((path.clone(), finish(d, &path, render_page_vars(d, &nodes, Page::Monthly(y, m), &["archive_template", "datebased_archive", "monthly_archive", "archive_listing"]))));
         }
@@ -537,13 +673,108 @@ fn find_tpl<'a>(d: &'a Data, kind: &str, name: Option<&str>) -> Option<&'a Tpl> 
 fn finish(d: &Data, path: &str, body: String) -> String {
     let p = path.to_ascii_lowercase();
     if p.ends_with(".css") {
-        sanitize_css_output(&body)
-    } else if p.ends_with(".xml") || p.ends_with(".rdf") || p.ends_with(".js") {
-        body
+        sanitize_css_output(&d.sin_marca(body))
+    } else if [".xml", ".rdf", ".js", ".json", ".txt", ".webmanifest"].iter().any(|e| p.ends_with(e)) {
+        d.sin_marca(body)
     } else {
-        let html = formularios_comentarios(&d.cfg.panel_url, |id| d.entries.iter().find(|e| e.out_id == id).map(|e| (e.id, e.comments_enabled)), &sanitize_html_output(&body));
-        adaptar_a_pantalla(&imagenes_a_su_ancho(&titulo_sin_etiquetas(&html)))
+        let (body, guardados) = guardar_js(d, body);
+        let mut limpio = sanitize_html_output(&body);
+        if d.restringido {
+            limpio = sin_salidas(&limpio);
+        }
+        let html = formularios_comentarios(&d.cfg.panel_url, |id| d.entries.iter().find(|e| e.out_id == id).map(|e| (e.id, e.comments_enabled)), &limpio);
+        let mut html = adaptar_a_pantalla(&imagenes_a_su_ancho(&titulo_sin_etiquetas(&html)));
+        for (hueco, etiqueta) in guardados {
+            html = html.replace(&hueco, &etiqueta);
+        }
+        d.sin_marca(html)
     }
+}
+
+/// Con JavaScript propio permitido: aparta los <script> y los <iframe> https escritos en las
+/// plantillas (los que llevan la marca de esta generación) y deja en su sitio un hueco, que
+/// `finish` rellena después de limpiar la página. Lo que no lleve la marca (algo colado en una
+/// entrada, un título o un comentario) se queda, y la limpieza lo quita como en cualquier blog.
+/// El código en línea pasa a un fichero /js/zl-<huella>.js: la CSP solo deja ficheros.
+fn guardar_js(d: &Data, html: String) -> (String, Vec<(String, String)>) {
+    let Some(marca) = &d.marca_js else { return (html, Vec::new()) };
+    let ok = format!("data-zl-ok=\"{marca}\"");
+    if !html.contains(&ok) {
+        return (html, Vec::new());
+    }
+    use std::sync::OnceLock;
+    static RE: OnceLock<(regex::Regex, regex::Regex, regex::Regex)> = OnceLock::new();
+    let (re, src, tipo) = RE.get_or_init(|| {
+        (
+            regex::Regex::new(r#"(?is)<script (data-zl-ok="[0-9a-f]+")((?:"[^"]*"|'[^']*'|[^>"'])*)>(.*?)</script\s*>|<iframe (data-zl-ok="[0-9a-f]+")((?:"[^"]*"|'[^']*'|[^>"'])*)>.*?</iframe\s*>"#).unwrap(),
+            regex::Regex::new(r#"(?is)\ssrc\s*=\s*["']?([^"'\s>]+)"#).unwrap(),
+            regex::Regex::new(r#"(?is)\stype\s*=\s*["']?([^"'\s>]+)"#).unwrap(),
+        )
+    });
+    let mut guardados = Vec::new();
+    let out = re
+        .replace_all(&html, |c: &regex::Captures| {
+            let es_iframe = c.get(4).is_some();
+            if c.get(1).or(c.get(4)).map(|m| m.as_str()) != Some(ok.as_str()) {
+                return c[0].to_string();
+            }
+            let attrs = c.get(2).or(c.get(5)).map(|m| m.as_str()).unwrap_or("").trim_end().trim_end_matches('/');
+            // los on* no valen con la CSP: fuera, para que no parezca que funcionan
+            let etiqueta = if es_iframe {
+                let u = src.captures(attrs).map(|m| m[1].to_ascii_lowercase()).unwrap_or_default();
+                if !u.starts_with("https://") {
+                    return c[0].to_string();
+                }
+                format!("<iframe{attrs}></iframe>")
+            } else {
+                let cuerpo = c.get(3).map(|m| m.as_str()).unwrap_or("");
+                let t = tipo.captures(attrs).map(|m| m[1].to_ascii_lowercase()).unwrap_or_default();
+                if src.is_match(attrs) {
+                    format!("<script{attrs}></script>")
+                } else if !(t.is_empty() || t == "module" || t.contains("javascript") || t.contains("ecmascript")) {
+                    // datos (JSON-LD, plantillas...): no se ejecutan, se quedan en la página
+                    format!("<script{attrs}>{cuerpo}</script>")
+                } else {
+                    let cuerpo = cuerpo.replace(&format!(" {ok}"), "");
+                    let ruta = format!("/js/zl-{}.js", &crate::auth::sha(&cuerpo)[..12]);
+                    let e = format!("<script{attrs} src=\"{}{ruta}\"></script>", d.blog_url);
+                    d.js_sueltos.borrow_mut().insert(ruta, cuerpo);
+                    e
+                }
+            };
+            let hueco = format!("[[zl-{marca}-{}]]", guardados.len());
+            guardados.push((hueco.clone(), etiqueta));
+            hueco
+        })
+        .into_owned();
+    (out, guardados)
+}
+
+/// Plantillas nuevas de blogs sin JavaScript propio: ni formularios que manden lo que se escriba a otra
+/// web, ni campos de contraseña, ni redirecciones (lo que serviría para suplantar otra página).
+fn sin_salidas(html: &str) -> String {
+    use std::sync::OnceLock;
+    static RE: OnceLock<(regex::Regex, regex::Regex, regex::Regex, regex::Regex)> = OnceLock::new();
+    let (refresco, clave, form, accion) = RE.get_or_init(|| {
+        (
+            regex::Regex::new(r#"(?is)<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh[^>]*>"#).unwrap(),
+            regex::Regex::new(r#"(?is)<input\b[^>]*type\s*=\s*["']?\s*password[^>]*>"#).unwrap(),
+            regex::Regex::new(r"(?is)<(?:form|button|input)\b[^>]*>").unwrap(),
+            regex::Regex::new(r#"(?is)\s(?:form)?action\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#).unwrap(),
+        )
+    });
+    let s = refresco.replace_all(html, "");
+    let s = clave.replace_all(&s, "");
+    form.replace_all(&s, |c: &regex::Captures| {
+        accion
+            .replace_all(&c[0], |a: &regex::Captures| {
+                let u = a.get(1).or(a.get(2)).or(a.get(3)).map(|m| m.as_str().trim().to_ascii_lowercase()).unwrap_or_default();
+                let dentro = !u.contains(':') && !u.starts_with("//") && !u.starts_with('\\') && !u.contains('&') || u.starts_with("https://") && host_is_zonalibre(&u);
+                if dentro { a[0].to_string() } else { " action=\"#\"".to_string() }
+            })
+            .into_owned()
+    })
+    .into_owned()
 }
 
 /// Cambia los formularios de comentarios de las plantillas (POST a mt-comments.cgi o /comentar/)
@@ -652,11 +883,18 @@ fn dirify(s: &str) -> String {
 fn category_path(d: &Data, c: usize) -> String {
     use std::sync::OnceLock;
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)<\$?mt(categorylabel|categorybasename|subcategorypath|categorypath)[^>]*>").unwrap());
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)<\$?mt(?:categorylabel|categorybasename|subcategorypath|categorypath)([^>]*)>").unwrap());
     let fmt = d.mt.maps.get("Category").filter(|f| !f.trim().is_empty()).cloned().unwrap_or_else(|| "cat_<MTCategoryLabel dirify=\"1\">%x".into());
-    let fmt = re.replace_all(&fmt, d.cats[c].base.as_str()).to_string();
+    let guion = |a: &str| a.contains("separator=\"-\"");
+    let fmt = re.replace_all(&fmt, |m: &regex::Captures| if guion(&m[1]) { d.cats[c].slug.clone() } else { d.cats[c].base.clone() }).to_string();
     let fecha = NaiveDate::from_ymd_opt(2000, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
     generator::sin_php(&format!("/{}{}", d.mt.archive_path.trim_start_matches('/'), file_tpl(&fmt, fecha, 0, &d.cats[c].base, &d.mt.ext())))
+}
+
+/// Dirección completa de un archivo de categoría o de mes
+fn enlace_archivo(d: &Data, ruta: &str) -> String {
+    let ruta = if d.mt.enlaces_limpios { ruta.strip_suffix("index.html").unwrap_or(ruta) } else { ruta };
+    format!("{}{ruta}", d.blog_url)
 }
 
 fn monthly_path(d: &Data, y: i32, m: u32) -> String {
@@ -770,6 +1008,7 @@ fn render_page_with(d: &Data, nodes: &[Node], page: Page, pre: HashMap<String, S
         vars: Rc::new(RefCell::new(pre)),
         depth: 0,
     };
+    d.gasto.set(0);
     let mut out = String::new();
     render(d, nodes, &ctx, &mut out);
     out
@@ -777,10 +1016,14 @@ fn render_page_with(d: &Data, nodes: &[Node], page: Page, pre: HashMap<String, S
 
 fn render(d: &Data, nodes: &[Node], ctx: &Ctx, out: &mut String) {
     for n in nodes {
+        if !d.gastar(1) || out.len() > MAX_PAGINA {
+            return;
+        }
         match n {
             Node::Text(t) => out.push_str(t),
             Node::Func { name, attrs } => {
                 if let Some(v) = func(d, short(name), attrs, ctx) {
+                    d.gastar(v.len() as u64 / 64);
                     out.push_str(&modifiers(v, attrs));
                 }
             }
@@ -895,9 +1138,18 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
                 "categorydescription" => render::escape(&c.description),
                 "categorycount" => c.entries.len().to_string(),
                 "categoryid" => c.id.to_string(),
-                _ => format!("{}{}", d.blog_url, category_path(d, ctx.category.unwrap())),
+                _ => enlace_archivo(d, &category_path(d, ctx.category.unwrap())),
             }
         }
+        // páginas de una lista (<MTEntries paginar="1">): «siguiente» es la de entradas más antiguas
+        "nextlink" => if d.pagina.get() < d.paginas.get() { enlace_pagina(d, d.pagina.get() + 1) } else { String::new() },
+        "previouslink" => if d.pagina.get() > 1 { enlace_pagina(d, d.pagina.get() - 1) } else { String::new() },
+        "currentpage" => d.pagina.get().to_string(),
+        "totalpages" => d.paginas.get().to_string(),
+        // propias de zonalibre
+        "entryzlid" => e?.id.to_string(),
+        "entrycommenturl" => format!("{}/comentar/{}", d.cfg.panel_url, e?.id),
+        "entryimage" => render::escape(&generator::primera_imagen(&e?.html)),
         "entrycategory" => cur_entry(ctx).and_then(|i| d.entry_cats[i].first()).map(|&c| render::escape(&d.cats[c].label)).unwrap_or_default(),
         "searchmaxresults" => "20".into(),
         "searchincludeblogs" => d.blog.id.to_string(),
@@ -1050,9 +1302,9 @@ fn func(d: &Data, name: &str, a: &Attrs, ctx: &Ctx) -> Option<String> {
             if let Some(i) = ctx.arch_entry {
                 d.entries[i].url.clone()
             } else if let Some((y, m)) = ctx.month {
-                format!("{}{}", d.blog_url, monthly_path(d, y, m))
+                enlace_archivo(d, &monthly_path(d, y, m))
             } else if let Some(c) = ctx.category {
-                format!("{}{}", d.blog_url, category_path(d, c))
+                enlace_archivo(d, &category_path(d, c))
             } else {
                 format!("{}/", d.blog_url)
             }
@@ -1141,6 +1393,21 @@ fn entries_for(d: &Data, a: &Attrs, ctx: &Ctx) -> Vec<usize> {
         let nombres: Vec<String> = l.split(" OR ").flat_map(|x| x.split(" or ")).map(|x| x.trim().to_lowercase()).collect();
         (0..d.cats.len()).filter(|&c| nombres.contains(&d.cats[c].label.to_lowercase())).collect::<Vec<_>>()
     });
+    if truthy(a, "paginar") {
+        let todas: Vec<usize> = match (por_nombre, ctx.category) {
+            (Some(cs), _) => {
+                let mut v: Vec<usize> = cs.iter().flat_map(|&c| d.cats[c].entries.iter().copied()).collect();
+                v.sort();
+                v.dedup();
+                v
+            }
+            (None, Some(c)) => d.cats[c].entries.clone(),
+            _ => (0..d.entries.len()).collect(),
+        };
+        let n = attr(a, "lastn").and_then(|x| x.parse().ok()).unwrap_or(if d.mt.entries_on_index > 0 { d.mt.entries_on_index as usize } else { 10 }).max(1);
+        d.paginas.set(d.paginas.get().max(todas.len().div_ceil(n)));
+        return todas.into_iter().skip((d.pagina.get() - 1) * n).take(n).collect();
+    }
     let de_categoria = match (por_nombre, ctx.category) {
         (Some(cs), _) => Some(cs),
         (None, Some(c)) if ctx.cat_loop || attr(a, "lastn").is_none() => Some(vec![c]),
@@ -1163,6 +1430,10 @@ fn entries_for(d: &Data, a: &Attrs, ctx: &Ctx) -> Vec<usize> {
     }
     let mut v: Vec<usize> = if let Some(day) = ctx.day {
         d.by_day.get(&day).cloned().unwrap_or_default()
+    } else if let (true, Page::Index, Some(k), None) = (d.mt.enlaces_limpios, ctx.page, ctx.month, attr(a, "lastn")) {
+        // <MTEntries> dentro de <MTArchiveList archive_type="Monthly">: las de ese mes. Solo en las
+        // plantillas nuevas: las importadas siguen saliendo como siempre.
+        d.by_month.get(&k).cloned().unwrap_or_default()
     } else if let (Page::Monthly(y, m), None) = (ctx.page, attr(a, "lastn")) {
         d.by_month.get(&(y, m)).cloned().unwrap_or_default()
     } else if let Some(n) = attr(a, "lastn").and_then(|x| x.parse::<usize>().ok()) {
@@ -1236,6 +1507,8 @@ fn block(d: &Data, name: &str, a: &Attrs, body: &[Node], else_body: &[Node], ctx
         | "ifallowcommenthtml" | "entryiftagged" | "iftagsearch" | "ifcommentparent" | "ifregistrationrequired" | "ifexternaluserregistrationallowed"
         | "ifcommenterregistrationallowed" | "ifnonempty_tags" | "ifisancestor" | "ifstraightsearch"
         | "ifdynamic" | "ifloggedin" | "ifcommentsmoderated" | "ifneedemail" | "blogifcommentsmoderated" | "iftypekeytoken" | "pageifnotvisible" => cond(false, out),
+        "ifmoreresults" => cond(d.pagina.get() < d.paginas.get(), out),
+        "ifpreviousresults" => cond(d.pagina.get() > 1, out),
         "blogifcommentsopen" | "ifcommentsactive" | "ifcommentsallowed" | "ifcommentsaccepted" | "ifblog" => cond(true, out),
         "entryifallowcomments" => {
             let i = cur_entry(ctx);
@@ -1640,6 +1913,19 @@ mod tests {
         let sin_cierre = formularios_comentarios("https://panel.x", entrada, r#"<form action="mt-comments.cgi" method="post"><input name="entry_id" value="100"><textarea></textarea>"#);
         assert!(sin_cierre.starts_with(r#"<p class="zl-comentar"><a href="https://panel.x/comentar/1""#));
         assert!(sin_cierre.contains(r##"<form hidden style="display:none" action="#">"##) && !sin_cierre.contains("mt-comments"));
+    }
+
+    #[test]
+    fn plantillas_nuevas_sin_salidas() {
+        let h = sin_salidas(r#"<meta http-equiv="refresh" content="0;url=//x"><form action="https://evil.com/a"><input type=password name=p><button formaction='//evil.com'>x</button></form><form action="/buscar"><form action="https://panel.zonalibre.org/mt-search.cgi"><form action="javas&#99;ript:x()">"#);
+        assert!(!h.contains("refresh") && !h.contains("password") && !h.contains("evil") && !h.contains("javas"));
+        assert!(h.contains("<form action=\"/buscar\">") && h.contains("panel.zonalibre.org/mt-search.cgi"));
+    }
+
+    #[test]
+    fn marca_solo_lo_escrito_en_la_plantilla() {
+        assert_eq!(marcar_js("<Script src=a></script><iframe>", &Some("m".into())), "<Script data-zl-ok=\"m\" src=a></script><iframe data-zl-ok=\"m\">");
+        assert_eq!(marcar_js("<script>", &None), "<script>");
     }
 
     #[test]

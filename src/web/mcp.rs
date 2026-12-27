@@ -11,7 +11,7 @@ use super::agentes::permitido;
 use super::panel::{guardar_entrada, rebuild, DatosEntrada};
 use super::{AppState};
 use crate::db::{self, Blog, BlogWithRole, Post, User};
-use crate::{generator, render, themes, versiones};
+use crate::{generator, nuevas, render, themes, versiones};
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -59,6 +59,18 @@ impl<E: std::fmt::Display> From<E> for Fallo {
     fn from(e: E) -> Self {
         tracing::warn!("mcp: {e}");
         Fallo("Error interno del servidor.".into())
+    }
+}
+
+impl From<crate::nuevas::Error> for Fallo {
+    fn from(e: crate::nuevas::Error) -> Self {
+        match e {
+            crate::nuevas::Error::No(m) => Fallo(m),
+            crate::nuevas::Error::Interno(e) => {
+                tracing::error!("mcp, plantillas: {e:#}");
+                Fallo("Error interno: inténtalo otra vez.".into())
+            }
+        }
     }
 }
 
@@ -350,12 +362,15 @@ const GUIA_DISENO: &str = "\n\nDISEÑAR EL BLOG. Puedes cambiar todo su aspecto 
 que propone cada uno), tipografías, paletas y formas de portada; mira también el blog en su dirección y unas cuantas \
 entradas (listar_entradas) para saber de qué va y en qué idioma está. 2) Imágenes: listar_imagenes; para subir las tuyas \
 (una cabecera apaisada de al menos 1600 px, una imagen para «sobre el blog»...) usa preparar_subida. 3) cambiar_aspecto: \
-si el blog usa su plantilla de Movable Type, pasa diseno=\"tema\" para usar los temas de zonalibre (con diseno=\"plantilla\" \
+si el blog usa su plantilla propia, pasa diseno=\"tema\" para usar los temas de zonalibre (con diseno=\"plantilla\" \
 se vuelve a la suya). Con tema y aplicar_sugerencias=true el blog queda como el tema está pensado y luego afinas lo que \
 quieras: colores (#rrggbb), fuente y fuente_titulos, ancho, tamano, lateral, listado, cabecera_imagen, favicon, cabecera_estilo, cabecera_alto, \
 cabecera_centrada, oscuro, sobre (markdown, admite imágenes del blog) y, solo si hace falta, css. 4) Comprueba el resultado \
 abriendo el blog (también en móvil si puedes) y corrige. Cuida el contraste del texto y que la portada en tarjetas \
-(listado=resumen) solo luce si las entradas tienen imágenes que cargan. Escribe los textos del blog en su idioma.";
+(listado=resumen) solo luce si las entradas tienen imágenes que cargan. Si el tema no da para lo que se pide (otra cabecera, menús, \
+otra estructura, páginas nuevas, un selector de idioma...), haz una PLANTILLA PROPIA: controlas todo el HTML y el CSS y, si el blog lo \
+tiene permitido, el JavaScript. Lee guia_plantillas, parte de empezar_plantilla (el tema actual, escrito como plantilla) y enséñala con \
+vista_previa_plantilla antes de publicarla con diseno=\"plantilla\". Escribe los textos del blog en su idioma.";
 
 fn herramientas(a: &Agente) -> Vec<Value> {
     let mut estilos_cabecera: Vec<&str> = vec![""];
@@ -441,8 +456,8 @@ fn herramientas(a: &Agente) -> Vec<Value> {
     }
     if a.puede("aspecto") {
         v.push(h("ver_aspecto", "Ver el aspecto", "Diseño (tema de zonalibre o plantilla propia), tema y ajustes del blog, con los temas (y lo que propone cada uno), tipografías, paletas y formas de portada disponibles.", json!({}), &[], true));
-        v.push(h("cambiar_aspecto", "Cambiar el aspecto", "Cambia el aspecto del blog (solo lo que se indica), lo regenera y guarda una versión en el historial. Colores en formato #rrggbb; vacío = el del tema. En blogs con plantilla de Movable Type, diseno=\"tema\" pasa a los temas de zonalibre.", json!({
-            "diseno": { "type": "string", "enum": ["tema", "plantilla"], "description": "\"tema\": los temas de zonalibre (lo que se cambia aquí); \"plantilla\": la plantilla de Movable Type del blog, si la tiene" },
+        v.push(h("cambiar_aspecto", "Cambiar el aspecto", "Cambia el aspecto del blog (solo lo que se indica), lo regenera y guarda una versión en el historial. Colores en formato #rrggbb; vacío = el del tema. diseno=\"plantilla\" publica la plantilla propia del blog (ver guia_plantillas) y diseno=\"tema\" vuelve a los temas de zonalibre.", json!({
+            "diseno": { "type": "string", "enum": ["tema", "plantilla"], "description": "\"tema\": los temas de zonalibre (lo que se cambia aquí); \"plantilla\": la plantilla propia del blog, si la tiene" },
             "tema": { "type": "string", "description": "id del tema (ver_aspecto)" },
             "aplicar_sugerencias": { "type": "boolean", "description": "Con tema: deja colores, letra y disposición como propone ese tema (lo que además se indique en esta llamada manda)" },
             "fondo": { "type": "string" }, "texto": { "type": "string" },
@@ -470,15 +485,32 @@ fn herramientas(a: &Agente) -> Vec<Value> {
         v.push(h("volver_a_version", "Volver a una versión del aspecto", "Deja el aspecto del blog (diseño, tema, ajustes y plantillas) como en esa versión del historial y lo regenera. Se guarda como versión nueva: se puede deshacer.", json!({
             "version": { "type": "integer", "description": "id de la versión (de historial_aspecto)" }
         }), &["version"], false));
-        if a.blog.design == "mt" {
-            v.push(h("listar_plantillas", "Listar plantillas", "Plantillas de Movable Type del blog.", json!({}), &[], true));
-            v.push(h("leer_plantilla", "Leer una plantilla", "Texto de una plantilla de Movable Type.", json!({ "id": { "type": "integer" } }), &["id"], true));
-            v.push(h("guardar_plantilla", "Guardar una plantilla", "Cambia el texto de una plantilla de Movable Type (o la devuelve a la original con restaurar=true) y regenera el blog.", json!({
-                "id": { "type": "integer" },
-                "texto": { "type": "string" },
-                "restaurar": { "type": "boolean" }
-            }), &["id"], false));
-        }
+        let tipos: Vec<&str> = nuevas::TIPOS.iter().map(|t| t.0).collect();
+        let fichero = json!({ "type": "string", "maxLength": 200, "description": "Solo en las de tipo pagina: dónde se publica (index.html es la portada; en/index.html, estilo.css, js/menu.js...)" });
+        v.push(h("guia_plantillas", "Guía de plantillas", "Cómo se escribe una plantilla propia: pasos, tipos, etiquetas para sacar las entradas, categorías y comentarios, blogs en dos idiomas y JavaScript. Léela antes de tocar plantillas.", json!({}), &[], true));
+        v.push(h("listar_plantillas", "Listar plantillas", "Las plantillas propias del blog, si se están usando y si pueden llevar JavaScript.", json!({}), &[], true));
+        v.push(h("leer_plantilla", "Leer una plantilla", "Texto de una plantilla del blog.", json!({ "id": { "type": "integer" } }), &["id"], true));
+        v.push(h("empezar_plantilla", "Empezar una plantilla propia", "Crea de una vez un juego completo de plantillas que se ve como el tema que usa ahora el blog (cabecera, portada, entrada, categorías, archivo, estilos), para cambiar solo lo que haga falta. No cambia nada en público. Solo si el blog no tiene plantillas.", json!({}), &[], false));
+        v.push(h("crear_plantilla", "Crear una plantilla", "Crea una plantilla nueva con el HTML, CSS o JavaScript que quieras. Mientras el blog use un tema de zonalibre no se ve en público; si ya usa su plantilla, se publica al momento.", json!({
+            "tipo": { "type": "string", "enum": tipos, "description": "pagina: un fichero suelto; entrada: la página de cada entrada; categoria: la de cada categoría; mes: la de cada mes; modulo: un trozo que se incluye en otras" },
+            "nombre": { "type": "string", "maxLength": 100 },
+            "fichero": fichero,
+            "texto": { "type": "string", "description": "El contenido, con las etiquetas de guia_plantillas" }
+        }), &["tipo", "nombre", "texto"], false));
+        v.push(h("guardar_plantilla", "Guardar una plantilla", "Cambia el texto de una plantilla, su nombre o su fichero (o la devuelve a su texto original con restaurar=true). Si el blog usa su plantilla, se publica al momento.", json!({
+            "id": { "type": "integer" },
+            "texto": { "type": "string" },
+            "nombre": { "type": "string", "maxLength": 100 },
+            "fichero": fichero,
+            "restaurar": { "type": "boolean" }
+        }), &["id"], false));
+        v.push(h("borrar_plantilla", "Borrar una plantilla", "Borra una plantilla del blog. Se puede deshacer con volver_a_version.", json!({ "id": { "type": "integer" } }), &["id"], false));
+        v.push(h("vista_previa_plantilla", "Vista previa de la plantilla", "Genera el blog con sus plantillas en una dirección aparte, que se abre sin contraseña y caduca en un día, sin cambiar el blog. Dice también qué etiquetas no existen. Con «cambios» se prueban textos sin guardarlos.", json!({
+            "cambios": { "type": "array", "maxItems": 30, "description": "Plantillas nuevas o cambiadas solo para esta vista (las que coincidan en tipo y nombre sustituyen a las guardadas)", "items": {
+                "type": "object", "required": ["tipo", "nombre", "texto"], "additionalProperties": false,
+                "properties": { "tipo": { "type": "string", "enum": tipos }, "nombre": { "type": "string" }, "fichero": { "type": "string" }, "texto": { "type": "string" } }
+            } }
+        }), &[], false));
     }
     v
 }
@@ -547,7 +579,7 @@ fn url_entrada(st: &AppState, a: &Agente, p: &Post) -> Value {
 }
 
 async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Value, Fallo> {
-    let escritura = !matches!(nombre, "ver_blog" | "ver_visitas" | "listar_entradas" | "listar_categorias" | "leer_entrada" | "listar_comentarios" | "ver_aspecto" | "historial_aspecto" | "listar_plantillas" | "leer_plantilla" | "listar_imagenes" | "preparar_subida");
+    let escritura = !matches!(nombre, "ver_blog" | "ver_visitas" | "listar_entradas" | "listar_categorias" | "leer_entrada" | "listar_comentarios" | "ver_aspecto" | "historial_aspecto" | "listar_plantillas" | "leer_plantilla" | "guia_plantillas" | "listar_imagenes" | "preparar_subida");
     if escritura && !st.limiter.allow(&format!("mcp-w-{}", a.token_id), std::net::Ipv4Addr::UNSPECIFIED.into(), 60, Duration::from_secs(600)) {
         return fallo("Demasiados cambios seguidos: espera unos minutos.");
     }
@@ -566,7 +598,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 .await?;
             Ok(json!({
                 "nombre": blog.name, "titulo": blog.title, "descripcion": blog.description, "url": st.cfg.blog_url(&blog.name),
-                "diseno": if blog.design == "mt" { "plantillas de Movable Type" } else { "tema de zonalibre" },
+                "diseno": if blog.design == "mt" { "plantilla propia" } else { "tema de zonalibre" },
                 "entradas_publicadas": publicadas.unwrap_or(0), "borradores": borradores.unwrap_or(0), "comentarios_pendientes": pendientes,
                 "tu_rol": if a.role == "owner" { "dueño" } else { "autor (solo tus entradas)" },
                 "permisos": a.scopes.iter().filter(|s| permitido(&a.role, s)).collect::<Vec<_>>(),
@@ -857,7 +889,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             Ok(json!({
                 "diseno": if blog.design == "mt" { "plantilla" } else { "tema" },
                 "tema": blog.theme, "ajustes": set,
-                "nota": if blog.design == "mt" { "Este blog usa su plantilla de Movable Type: los ajustes de tema solo se ven si pasas a los temas de zonalibre con cambiar_aspecto diseno=\"tema\" (se puede volver con diseno=\"plantilla\" o con el historial). La plantilla se edita con las herramientas de plantillas." } else { "" },
+                "nota": if blog.design == "mt" { "Este blog usa su plantilla propia: los ajustes de tema solo se ven si pasas a los temas de zonalibre con cambiar_aspecto diseno=\"tema\" (se puede volver con diseno=\"plantilla\" o con el historial). La plantilla se edita con las herramientas de plantillas." } else { "" },
                 "temas": themes::THEMES.iter().map(|t| json!({
                     "id": t.id, "nombre": t.name, "descripcion": t.description, "fondo": t.fondo, "texto": t.texto, "titulo": t.titulo, "acento": t.acento,
                     "fuente": t.fuente, "fuente_titulos": t.fuente_titulos, "modo_oscuro": t.oscuro.is_some(),
@@ -883,10 +915,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 None => blog.design.clone(),
                 Some("tema") => "zl".to_string(),
                 Some("plantilla") => {
-                    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mt_templates WHERE blog_id = ?").bind(blog.id).fetch_one(&st.db).await?;
-                    if n == 0 {
-                        return fallo("Este blog no tiene plantilla propia de Movable Type: solo puede usar los temas de zonalibre.");
-                    }
+                    nuevas::activable(&st.db, blog).await?;
                     "mt".to_string()
                 }
                 Some(o) => return fallo(format!("diseno: \"tema\" o \"plantilla\", no «{o}».")),
@@ -994,7 +1023,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             Ok(json!({
                 "resultado": "guardado", "diseno": if diseno == "mt" { "plantilla" } else { "tema" }, "tema": tema_id, "ajustes": set, "version": version,
                 "url": st.cfg.blog_url(&blog.name),
-                "nota": if diseno == "mt" { "El blog usa su plantilla de Movable Type: estos ajustes solo se ven con diseno=\"tema\"." } else { "" },
+                "nota": if diseno == "mt" { "El blog usa su plantilla propia: estos ajustes solo se ven con diseno=\"tema\"." } else { "" },
             }))
         }
         "historial_aspecto" => {
@@ -1025,7 +1054,49 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                     .bind(blog.id)
                     .fetch_all(&st.db)
                     .await?;
-            Ok(json!({ "plantillas": filas.iter().map(|f| json!({ "id": f.0, "tipo": f.1, "nombre": f.2, "fichero": f.3, "bytes": f.4 })).collect::<Vec<_>>() }))
+            let js = nuevas::js_propio(&st.db, blog.id).await?;
+            Ok(json!({
+                "en_uso": blog.design == "mt",
+                "javascript": if js { "permitido" } else { "no permitido: los <script> se quitan (lo activa quien administra zonalibre en el panel, en Plantillas)" },
+                "plantillas": filas.iter().map(|f| json!({ "id": f.0, "tipo": nuevas::tipo_visible(&f.1), "nombre": f.2, "fichero": f.3, "bytes": f.4 })).collect::<Vec<_>>(),
+                "nota": if filas.is_empty() { "No hay ninguna: empezar_plantilla crea un juego completo a partir del tema actual, o crea las tuyas con crear_plantilla (lee antes guia_plantillas)." } else { "" },
+            }))
+        }
+        "guia_plantillas" => Ok(json!({ "guia": nuevas::GUIA })),
+        "empezar_plantilla" | "crear_plantilla" | "borrar_plantilla" => {
+            versiones::al_dia(&st.db, blog.id).await;
+            let (hecho, detalle) = match nombre {
+                "empezar_plantilla" => {
+                    let n = nuevas::empezar(&st.cfg, &st.db, blog).await?;
+                    (json!({ "resultado": format!("creadas {n} plantillas") }), "empezada desde el tema".to_string())
+                }
+                "crear_plantilla" => {
+                    let (tipo, nom) = (s(x, "tipo").unwrap_or(""), s(x, "nombre").unwrap_or(""));
+                    let id = nuevas::crear(&st.db, blog, tipo, nom, s(x, "fichero"), s(x, "texto").unwrap_or("")).await?;
+                    (json!({ "resultado": "creada", "id": id }), format!("creada «{nom}»"))
+                }
+                _ => {
+                    let nom = nuevas::borrar(&st.db, blog, n(x, "id").unwrap_or(0)).await?;
+                    (json!({ "resultado": format!("borrada «{nom}»") }), format!("borrada «{nom}»"))
+                }
+            };
+            plantillas_cambiadas(st, a, "plantilla-guardada", &detalle, hecho).await
+        }
+        "vista_previa_plantilla" => {
+            let mut cambios = Vec::new();
+            for c in x.get("cambios").and_then(Value::as_array).into_iter().flatten().take(30) {
+                cambios.push(nuevas::Cambio {
+                    tipo: s(c, "tipo").unwrap_or("").into(),
+                    nombre: s(c, "nombre").unwrap_or("").into(),
+                    fichero: s(c, "fichero").map(String::from),
+                    texto: s(c, "texto").unwrap_or("").into(),
+                });
+            }
+            let v = nuevas::vista(&st.cfg, &st.db, blog, &cambios).await?;
+            Ok(json!({
+                "url": v.url, "paginas": v.paginas, "etiquetas_que_no_existen": v.avisos,
+                "nota": "El blog no ha cambiado. La dirección caduca en un día. Para publicarla: cambiar_aspecto diseno=\"plantilla\".",
+            }))
         }
         "leer_plantilla" => {
             let id = n(x, "id").unwrap_or(0);
@@ -1035,7 +1106,7 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
                 .fetch_optional(&st.db)
                 .await?;
             let Some(f) = f else { return fallo(format!("No existe la plantilla {id} en este blog.")) };
-            Ok(json!({ "id": id, "tipo": f.0, "nombre": f.1, "fichero": f.2, "texto": f.3 }))
+            Ok(json!({ "id": id, "tipo": nuevas::tipo_visible(&f.0), "nombre": f.1, "fichero": f.2, "texto": f.3 }))
         }
         "guardar_plantilla" => {
             let id = n(x, "id").unwrap_or(0);
@@ -1044,24 +1115,43 @@ async fn llamar(st: &AppState, a: &Agente, nombre: &str, x: &Value) -> Result<Va
             if existe.is_none() {
                 return fallo(format!("No existe la plantilla {id} en este blog."));
             }
+            nuevas::permitido(&st.db, blog).await?;
+            let texto = s(x, "texto");
+            let (nom, fich) = (s(x, "nombre"), s(x, "fichero"));
+            if !restaurar && texto.is_none() && nom.is_none() && fich.is_none() {
+                return fallo("Falta qué cambiar: texto, nombre o fichero (o restaurar=true).");
+            }
+            if texto.is_some_and(|t| t.len() > nuevas::MAX_TEXTO) {
+                return fallo("La plantilla no puede pasar de 2 MB.");
+            }
             versiones::al_dia(&st.db, blog.id).await;
+            if nom.is_some() || fich.is_some() {
+                nuevas::renombrar(&st.db, blog, id, nom, fich).await?;
+            }
             if restaurar {
                 sqlx::query("UPDATE mt_templates SET text = original, updated_at = ? WHERE id = ?").bind(db::now()).bind(id).execute(&st.db).await?;
-            } else {
-                let Some(texto) = s(x, "texto") else { return fallo("Falta el texto (o restaurar=true).") };
-                if texto.len() > 2_000_000 {
-                    return fallo("La plantilla no puede pasar de 2 MB.");
-                }
+            } else if let Some(texto) = texto {
                 sqlx::query("UPDATE mt_templates SET text = ?, updated_at = ? WHERE id = ?").bind(texto.replace("\r\n", "\n")).bind(db::now()).bind(id).execute(&st.db).await?;
             }
-            rebuild(st, blog.id).await.map_err(|_| Fallo("No se pudo regenerar el blog.".into()))?;
-            let version = versiones::despues(&st.db, blog.id, Some(a.user.id), &format!("agente «{}»", a.nombre), None).await;
             let kind = if restaurar { "plantilla-restaurada" } else { "plantilla-guardada" };
-            crate::actividad::registrar(&st.db, kind, Some(a.user.id), Some(blog.id), &format!("#{id}{}", a.via())).await;
-            Ok(json!({ "id": id, "resultado": if restaurar { "restaurada" } else { "guardada" }, "version": version, "url": st.cfg.blog_url(&blog.name) }))
+            plantillas_cambiadas(st, a, kind, &format!("#{id}"), json!({ "id": id, "resultado": if restaurar { "restaurada" } else { "guardada" } })).await
         }
         _ => fallo(format!("Herramienta desconocida: {nombre}")),
     }
+}
+
+/// Tras tocar las plantillas: regenera el blog si las está usando, guarda la versión y lo apunta
+async fn plantillas_cambiadas(st: &AppState, a: &Agente, tipo: &str, detalle: &str, mut r: Value) -> Result<Value, Fallo> {
+    let en_uso = a.blog.design == "mt";
+    if en_uso {
+        rebuild(st, a.blog.id).await.map_err(|_| Fallo("No se pudo regenerar el blog.".into()))?;
+    }
+    let version = versiones::despues(&st.db, a.blog.id, Some(a.user.id), &format!("agente «{}»", a.nombre), None).await;
+    crate::actividad::registrar(&st.db, tipo, Some(a.user.id), Some(a.blog.id), &format!("{detalle}{}", a.via())).await;
+    r["version"] = json!(version);
+    r["url"] = json!(st.cfg.blog_url(&a.blog.name));
+    r["nota"] = json!(if en_uso { "El blog usa su plantilla: el cambio ya está publicado." } else { "Aún no se ve en público. Mírala con vista_previa_plantilla y publícala con cambiar_aspecto diseno=\"plantilla\"." });
+    Ok(r)
 }
 
 /// Base64 estándar (con o sin relleno, ignora espacios y saltos de línea)
